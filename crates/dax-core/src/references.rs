@@ -1,6 +1,8 @@
-use crate::{NodeId, NodeKind as N, ParseArena, TokenKind as K, TokenState, Trivia, TriviaKind};
-use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec::Vec};
-use core::{cmp::Ordering, iter};
+use crate::{
+    NodeId, NodeKind as N, ParseArena, TaggedChild, TokenKind as K, TokenState, Trivia, TriviaKind,
+};
+use alloc::{borrow::Cow, string::String, vec::Vec};
+use core::iter;
 
 /// Syntactic categories, not model binding. `T[X]` is a column candidate
 /// and `[X]` a measure candidate; a semantic model can override either.
@@ -26,33 +28,125 @@ pub struct Reference<'a> {
     pub qualifier: Option<Cow<'a, str>>,
 }
 
-enum Visit {
-    Node(NodeId),
+#[derive(Clone, Copy)]
+enum Visit<'a> {
+    Siblings(&'a [TaggedChild]),
     Bind(NodeId),
     Leave(usize),
 }
 
-// DAX binding names are ASCII. Compare borrowed slices without allocating a
-// normalized copy for every lookup or scanning every visible declaration.
-#[derive(Clone, Copy, Eq)]
-struct Binding<'a>(&'a str);
+#[derive(Default)]
+struct Pending<'a> {
+    inline: [Option<Visit<'a>>; 24],
+    len: usize,
+    spill: Vec<Visit<'a>>,
+}
 
-impl PartialEq for Binding<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.eq_ignore_ascii_case(other.0)
+impl<'a> Pending<'a> {
+    fn push(&mut self, visit: Visit<'a>) {
+        if self.len < self.inline.len() {
+            self.inline[self.len] = Some(visit);
+            self.len += 1;
+        } else {
+            self.spill.push(visit);
+        }
+    }
+
+    fn pop(&mut self) -> Option<Visit<'a>> {
+        if let Some(visit) = self.spill.pop() {
+            return Some(visit);
+        }
+        self.len = self.len.checked_sub(1)?;
+        self.inline[self.len]
+    }
+
+    // Keep one continuation per level, not one entry per child of a wide list.
+    fn descend(&mut self, children: &'a [TaggedChild]) -> Option<NodeId> {
+        let mut rest = children.iter();
+        let first = rest.find_map(|c| c.node())?;
+        if rest.len() > 1 || rest.as_slice().first().is_some_and(|c| c.node().is_some()) {
+            self.push(Visit::Siblings(rest.as_slice()));
+        }
+        Some(first)
     }
 }
 
-impl Ord for Binding<'_> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let lower = |b: u8| b.to_ascii_lowercase();
-        self.0.bytes().map(lower).cmp(other.0.bytes().map(lower))
-    }
+#[derive(Default)]
+struct Scope<'a> {
+    inline: [Option<(&'a str, NodeId)>; 16],
+    len: usize,
+    // Index only overflow entries so large DEFINE lists don't turn quadratic.
+    spill: Vec<Binding<'a>>,
+    heads: Vec<usize>,
 }
 
-impl PartialOrd for Binding<'_> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
+struct Binding<'a> {
+    name: &'a str,
+    id: NodeId,
+    hash: usize,
+    previous: usize,
+}
+
+impl<'a> Scope<'a> {
+    fn hash(name: &str) -> usize {
+        name.bytes().fold(0usize, |h, b| {
+            h.wrapping_mul(16777619) ^ b.to_ascii_lowercase() as usize
+        })
+    }
+
+    fn bind(&mut self, name: &'a str, id: NodeId) {
+        if self.len < self.inline.len() {
+            self.inline[self.len] = Some((name, id));
+        } else {
+            if self.spill.len() == self.heads.len() {
+                self.heads.resize((2 * self.heads.len()).max(32), 0);
+                self.heads.fill(0);
+                let mask = self.heads.len() - 1;
+                for (i, entry) in self.spill.iter_mut().enumerate() {
+                    entry.previous = core::mem::replace(&mut self.heads[entry.hash & mask], i + 1);
+                }
+            }
+            let hash = Self::hash(name);
+            let bucket = hash & (self.heads.len() - 1);
+            let previous = core::mem::replace(&mut self.heads[bucket], self.spill.len() + 1);
+            self.spill.push(Binding {
+                name,
+                id,
+                hash,
+                previous,
+            });
+        }
+        self.len += 1;
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.spill.len() > len.saturating_sub(self.inline.len()) {
+            let entry = self.spill.pop().unwrap();
+            let bucket = entry.hash & (self.heads.len() - 1);
+            self.heads[bucket] = entry.previous;
+        }
+        self.len = len;
+    }
+
+    fn lookup(&self, name: &str) -> Option<NodeId> {
+        if !self.spill.is_empty() {
+            let hash = Self::hash(name);
+            let mut link = self.heads[hash & (self.heads.len() - 1)];
+            while link != 0 {
+                let entry = &self.spill[link - 1];
+                if entry.hash == hash && entry.name.eq_ignore_ascii_case(name) {
+                    return Some(entry.id);
+                }
+                link = entry.previous;
+            }
+        }
+        self.inline[..self.len.min(self.inline.len())]
+            .iter()
+            .rev()
+            .find_map(|entry| {
+                let (key, id) = (*entry)?;
+                key.eq_ignore_ascii_case(name).then_some(id)
+            })
     }
 }
 
@@ -145,40 +239,49 @@ impl ParseArena {
         &'tree self,
         source: &'src str,
     ) -> impl Iterator<Item = Reference<'src>> + 'tree {
-        let mut pending: Vec<_> = self.root().map(Visit::Node).into_iter().collect();
-        let mut bindings = BTreeMap::new();
-        let mut introduced = Vec::new();
+        self.references_from(self.root(), source)
+    }
+
+    /// Replace `out` with references under `root`, reusing its capacity.
+    /// Only declarations within this subtree participate in binding.
+    pub fn references_into<'src>(
+        &self,
+        root: NodeId,
+        source: &'src str,
+        out: &mut Vec<Reference<'src>>,
+    ) {
+        out.clear();
+        out.extend(self.references_from(Some(root), source));
+    }
+
+    fn references_from<'tree, 'src: 'tree>(
+        &'tree self,
+        mut next: Option<NodeId>,
+        source: &'src str,
+    ) -> impl Iterator<Item = Reference<'src>> + 'tree {
+        let mut pending = Pending::default();
+        let mut scope = Scope::default();
         iter::from_fn(move || {
             loop {
-                let node = match pending.pop()? {
-                    Visit::Node(id) => id,
-                    Visit::Bind(id) => {
-                        let name = self.declaration(id).unwrap().name.token().unwrap();
-                        let t = self.tokens[name.index()];
-                        if t.state != TokenState::Missing {
-                            let key = Binding(t.span.text(source));
-                            introduced.push((key, bindings.insert(key, id)));
-                        }
-                        continue;
-                    }
-                    Visit::Leave(len) => {
-                        // Unwind in reverse even for repeated names in one scope.
-                        for (key, previous) in introduced.drain(len..).rev() {
-                            if let Some(outer) = previous {
-                                bindings.insert(key, outer);
-                            } else {
-                                bindings.remove(&key);
+                let Some(node) = next.take() else {
+                    match pending.pop()? {
+                        Visit::Siblings(rest) => next = pending.descend(rest),
+                        Visit::Bind(id) => {
+                            let name = self.declaration(id).unwrap().name.token().unwrap();
+                            let t = self.tokens[name.index()];
+                            if t.state != TokenState::Missing {
+                                scope.bind(t.span.text(source), id);
                             }
                         }
-                        continue;
+                        Visit::Leave(len) => scope.truncate(len),
                     }
+                    continue;
                 };
-                let children = self.children(node);
                 let kind = self.nodes[node.index()].kind;
                 let mut skip = 0;
                 match kind {
                     N::VariableExpression | N::LambdaExpression => {
-                        pending.push(Visit::Leave(introduced.len()))
+                        pending.push(Visit::Leave(scope.len))
                     }
                     N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
                         pending.push(Visit::Bind(node));
@@ -191,7 +294,7 @@ impl ParseArena {
                     | N::EntityDefinition
                     | N::VisualAxisClause => skip = 2,
                     N::FormulaDefinitionCompilationUnit => {
-                        if let Some(i) = children.iter().position(|c| {
+                        if let Some(i) = self.children(node).iter().position(|c| {
                             c.token()
                                 .is_some_and(|t| self.tokens[t.index()].kind == K::EqualsToken)
                         }) {
@@ -203,19 +306,14 @@ impl ParseArena {
                     | N::BracketedName
                     | N::IdentifierName
                     | N::DottedName => {
-                        if let Some(reference) = self.name_reference(node, source, &bindings) {
+                        if let Some(reference) = self.name_reference(node, source, &scope) {
                             return Some(reference);
                         }
                         continue;
                     }
                     _ => {}
                 }
-                pending.extend(
-                    children[skip..]
-                        .iter()
-                        .rev()
-                        .filter_map(|c| c.node().map(Visit::Node)),
-                );
+                next = pending.descend(&self.children(node)[skip..]);
             }
         })
     }
@@ -224,7 +322,7 @@ impl ParseArena {
         &self,
         node: NodeId,
         source: &'a str,
-        bindings: &BTreeMap<Binding<'_>, NodeId>,
+        scope: &Scope<'_>,
     ) -> Option<Reference<'a>> {
         use ReferenceKind::*;
         let value = |n| {
@@ -234,7 +332,6 @@ impl ParseArena {
         let n = self.nodes[node.index()];
         let parent = n.parent?;
         let parent_kind = self.nodes[parent.index()].kind;
-        let children = self.children(node);
         let mut qualifier = None;
         let name = match n.kind {
             N::QualifiedName => {
@@ -244,7 +341,7 @@ impl ParseArena {
             }
             N::DottedName => {
                 let mut joined = String::new();
-                for part in children.iter().filter_map(|c| c.node()) {
+                for part in self.children(node).iter().filter_map(|c| c.node()) {
                     if !joined.is_empty() {
                         joined.push('.');
                     }
@@ -265,15 +362,15 @@ impl ParseArena {
             match n.kind {
                 N::QualifiedName => Column,
                 N::BracketedName => Measure,
-                N::IdentifierName => {
-                    declaration = bindings.get(&Binding(&name)).copied();
+                N::IdentifierName if scope.len != 0 => {
+                    declaration = scope.lookup(&name);
                     if declaration.is_some() {
                         Variable
                     } else {
                         Table
                     }
                 }
-                N::QuotedName => Table,
+                N::IdentifierName | N::QuotedName => Table,
                 _ => return None,
             }
         };

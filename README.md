@@ -91,8 +91,16 @@ and the iterative `descendant_*` iterators rather than storage order. Pass
 take byte offsets/spans. `next_token` and `prev_token` stay within the same
 tree or skipped run and optionally include zero-width tokens. `trimmed_span`
 excludes exterior trivia. `doc_comment` decodes attached `///` blocks lazily.
+`write_full_text(node, source, &mut output)` appends the same lossless text as
+`to_full_string` to a reusable `String`. Traversal keeps up to 64 pending
+sibling lists inline and spills deeper walks to the heap.
 Syntax facts are methods on `TokenKind` and `TriviaKind`; `quote_table_name`,
 `quote_bracketed_name` and `quote_string_literal` escape DAX delimiters.
+
+For syntax checks, `validate_into(source, options, &mut tree)` reuses the
+same arena and produces the same ordered diagnostics as `parse_into` without
+building a CST. Previous IDs are invalidated; only `tree.diagnostics()` is
+populated, not diagnostic owners, nodes, tokens or trivia.
 
 For allocation-free direct views, use `tree.expression(root)` on an expression
 compilation unit, `tree.callee(call)` and `tree.arguments(call)` for present
@@ -156,6 +164,8 @@ order. Without a model, `T[X]` is a column candidate with qualifier `T`,
 a lambda. `Reference::declaration` is the exact declaring VAR or lambda parameter
 node for variable uses and `None` otherwise. An initializer sees the previous
 binding before its declaration takes effect. `@p` is an external parameter.
+`references_into(root, source, &mut out)` reuses a result vector, resolving
+only declarations inside the supplied subtree.
 `preceding_comments` includes comments after
 introducers such as `,` and `=`; filter their spans for directive markers.
 `without_comments` removes comment trivia, not string contents, and does not
@@ -212,6 +222,8 @@ UTF-16 spans and lossless byte tiling for 66,981 fixtures, 41,811 representable
 fuzz inputs and two supplementary-character limit cases. Parser replay compares
 canonical trees, ordered diagnostics and reconstruction for the same fixtures,
 14,052 representable parser fuzz inputs and three depth/lexer-limit cases.
+Both streams also check `validate_into` against `parse_into` for exact byte
+spans, codes, severities and diagnostic order.
 Delete both generated `.bin` files after replay. `cargo test --workspace`
 checks warmed allocations and small-stack navigation without the oracle.
 

@@ -1,4 +1,72 @@
-use dax_core::{DiagCode, NodeKind, ParseOptions, TokenKind, parse};
+use dax_core::{DiagCode, NodeKind, ParseArena, ParseOptions, TokenKind, parse, validate_into};
+
+#[test]
+fn precedence_and_recovery_are_stable_across_the_spill_boundary() {
+    let expr = "NOT -2^3^4 IN {(1, 2)} && F(,1+,)";
+    let shape = |depth: usize| {
+        let src = format!("{}{expr}{}", "(".repeat(depth), ")".repeat(depth));
+        let tree = parse(&src, ParseOptions::default());
+        let mut node = tree.children(tree.root().unwrap())[0].node().unwrap();
+        for _ in 0..depth {
+            node = tree.children(node)[1].node().unwrap();
+        }
+        let nodes = tree
+            .descendant_nodes(node, false)
+            .map(|id| {
+                let n = tree.nodes[id.index()];
+                (n.kind, n.full_span.start - depth as u32, n.full_span.length)
+            })
+            .collect::<Vec<_>>();
+        let diagnostics = tree
+            .diagnostics()
+            .map(|d| (d.code, d.span.start - depth as u32, d.span.length))
+            .collect::<Vec<_>>();
+        (nodes, diagnostics)
+    };
+    let expected = shape(0);
+    assert_eq!(expected.1.len(), 1);
+    for depth in 26..=34 {
+        assert_eq!(shape(depth), expected, "depth {depth}");
+    }
+}
+
+#[test]
+fn nested_productions_spill_and_resume_on_256_kib() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let depth = 10_000;
+            for (open, close, kind) in [
+                ("(", ")", NodeKind::ParenthesizedExpression),
+                ("F(,", ",)", NodeKind::CallExpression),
+                ("- ", "", NodeKind::PrefixUnaryExpression),
+                ("NOT ", "", NodeKind::PrefixUnaryExpression),
+                ("VAR x = 1 RETURN ", "", NodeKind::VariableExpression),
+                ("VAR x = ", " RETURN x", NodeKind::VariableExpression),
+                (
+                    "1 || 2 && 3 = 4 & 5 + 6 * (",
+                    ")",
+                    NodeKind::ParenthesizedExpression,
+                ),
+            ] {
+                let src = format!("{}1{}", open.repeat(depth), close.repeat(depth));
+                let options = ParseOptions {
+                    max_depth: depth as i32,
+                    ..Default::default()
+                };
+                let tree = parse(&src, options);
+                assert!(tree.diagnostics.is_empty(), "{open}");
+                let mut validation = ParseArena::default();
+                validate_into(&src, options, &mut validation);
+                assert_eq!(validation.diagnostics, tree.diagnostics, "{open}");
+                assert_eq!(tree.to_full_string(tree.root().unwrap(), &src), src);
+                assert_eq!(tree.nodes.iter().filter(|n| n.kind == kind).count(), depth);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
 
 #[test]
 fn parse_walk_and_drop_deep_chains_on_256_kib() {
@@ -12,13 +80,14 @@ fn parse_walk_and_drop_deep_chains_on_256_kib() {
                 ('^', 10_000, 10_000),
             ] {
                 let src = format!("{}1", format!("1{op}").repeat(count));
-                let tree = parse(
-                    &src,
-                    ParseOptions {
-                        max_depth: limit,
-                        ..Default::default()
-                    },
-                );
+                let options = ParseOptions {
+                    max_depth: limit,
+                    ..Default::default()
+                };
+                let tree = parse(&src, options);
+                let mut validation = ParseArena::default();
+                validate_into(&src, options, &mut validation);
+                assert_eq!(validation.diagnostics, tree.diagnostics);
                 let root = tree.root().unwrap();
                 assert_eq!(tree.to_full_string(root, &src), src);
                 let binary = tree

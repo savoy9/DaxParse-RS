@@ -1,7 +1,7 @@
 //! Coarse-grained WebAssembly bindings for the DAX syntax engine.
 use dax_core::{
     EditError, LineIndex, ParseArena, ParseOptions, Severity, SourceKind, TextEdit, TextSpan,
-    TokenId, Utf16Mapper, apply_edits_into, parse_into,
+    TokenId, Utf16Mapper, apply_edits_into, parse_into, validate_into,
 };
 use std::mem;
 use wasm_bindgen::prelude::*;
@@ -11,24 +11,84 @@ mod wire;
 // The source has exactly one owner, even when editor coordinates are cached.
 enum Buffer {
     Plain(String),
+    Ascii(String),
     Indexed(LineIndex<'static>),
 }
 
 impl Buffer {
     fn index(&mut self) -> &LineIndex<'static> {
-        if let Self::Plain(s) = self {
+        if let Self::Plain(s) | Self::Ascii(s) = self {
             *self = Self::Indexed(LineIndex::from_string(mem::take(s)));
         }
         match self {
             Self::Indexed(index) => index,
+            _ => unreachable!(),
+        }
+    }
+
+    // Most editor operations need offsets, but only diagnostics need lines.
+    fn text(&mut self) -> Text<'_> {
+        if let Self::Plain(s) = self {
+            if s.is_ascii() {
+                *self = Self::Ascii(mem::take(s));
+            } else {
+                self.index();
+            }
+        }
+        match self {
+            Self::Ascii(source) => Text {
+                source,
+                mapper: None,
+            },
+            Self::Indexed(index) => Text::indexed(index),
             Self::Plain(_) => unreachable!(),
         }
     }
 
     fn source(&self) -> &str {
         match self {
-            Self::Plain(s) => s,
+            Self::Plain(s) | Self::Ascii(s) => s,
             Self::Indexed(index) => index.source(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Text<'a> {
+    source: &'a str,
+    // None means every byte is one UTF-16 unit.
+    mapper: Option<&'a Utf16Mapper<'a>>,
+}
+
+impl<'a> Text<'a> {
+    fn indexed(index: &'a LineIndex<'_>) -> Self {
+        Self {
+            source: index.source(),
+            mapper: Some(index.mapper()),
+        }
+    }
+
+    // One-shot calls need no line table. Keep any non-ASCII map local to the call.
+    fn with_source<T>(source: &str, read: impl FnOnce(Text<'_>) -> T) -> T {
+        let mapper = (!source.is_ascii()).then(|| Utf16Mapper::new(source));
+        read(Text {
+            source,
+            mapper: mapper.as_ref(),
+        })
+    }
+
+    fn byte_at(self, offset: u32) -> Result<u32, String> {
+        match self.mapper {
+            Some(mapper) => mapper.utf16_to_byte(offset),
+            None => ((offset as usize) <= self.source.len()).then_some(offset),
+        }
+        .ok_or_else(|| "UTF-16 offset out of bounds or inside a surrogate pair".into())
+    }
+
+    fn span(self, span: TextSpan) -> (u32, u32) {
+        match self.mapper {
+            Some(mapper) => mapper.span_to_utf16(span).unwrap(),
+            None => (span.start, span.length),
         }
     }
 }
@@ -41,6 +101,71 @@ pub struct DaxDocument {
     scratch: String,
 }
 
+fn options(kind: u32, allow_leading_equals: bool, max_depth: i32) -> Result<ParseOptions, String> {
+    use SourceKind::*;
+    if !(0..=dax_core::MAX_NESTING_DEPTH as i32).contains(&max_depth) {
+        return Err("invalid WASM nesting depth".into());
+    }
+    let source_kind = *[
+        Expression,
+        Measure,
+        CalculatedColumn,
+        CalculatedTable,
+        CalculationItem,
+        FormatStringExpression,
+        RowLevelSecurity,
+        DetailRows,
+        DataCoverage,
+        UdfBody,
+        Query,
+        VisualCalculation,
+        FormulaDefinition,
+    ]
+    .get(kind as usize)
+    .ok_or("invalid source kind")?;
+    Ok(ParseOptions {
+        source_kind,
+        allow_leading_equals,
+        max_depth,
+    })
+}
+
+fn valid(arena: &ParseArena) -> bool {
+    !arena.diagnostics().any(|d| d.severity == Severity::Error)
+}
+
+#[wasm_bindgen]
+pub fn validate(
+    source: &str,
+    kind: u32,
+    allow_leading_equals: bool,
+    max_depth: i32,
+) -> Result<bool, String> {
+    let mut arena = ParseArena::default();
+    validate_into(
+        source,
+        options(kind, allow_leading_equals, max_depth)?,
+        &mut arena,
+    );
+    Ok(valid(&arena))
+}
+
+#[wasm_bindgen]
+pub fn parse(
+    source: &str,
+    kind: u32,
+    allow_leading_equals: bool,
+    max_depth: i32,
+) -> Result<String, String> {
+    let mut arena = ParseArena::default();
+    validate_into(
+        source,
+        options(kind, allow_leading_equals, max_depth)?,
+        &mut arena,
+    );
+    Ok(wire::parse_result(&arena, source))
+}
+
 #[wasm_bindgen]
 impl DaxDocument {
     #[wasm_bindgen(constructor)]
@@ -50,32 +175,7 @@ impl DaxDocument {
         allow_leading_equals: bool,
         max_depth: i32,
     ) -> Result<DaxDocument, String> {
-        use SourceKind::*;
-        if !(0..=dax_core::MAX_NESTING_DEPTH as i32).contains(&max_depth) {
-            return Err("invalid WASM nesting depth".into());
-        }
-        let source_kind = *[
-            Expression,
-            Measure,
-            CalculatedColumn,
-            CalculatedTable,
-            CalculationItem,
-            FormatStringExpression,
-            RowLevelSecurity,
-            DetailRows,
-            DataCoverage,
-            UdfBody,
-            Query,
-            VisualCalculation,
-            FormulaDefinition,
-        ]
-        .get(kind as usize)
-        .ok_or("invalid source kind")?;
-        let options = ParseOptions {
-            source_kind,
-            allow_leading_equals,
-            max_depth,
-        };
+        let options = options(kind, allow_leading_equals, max_depth)?;
         Ok(Self {
             arena: dax_core::parse(&source, options),
             buffer: Buffer::Plain(source),
@@ -87,21 +187,17 @@ impl DaxDocument {
     pub fn update(&mut self, source: String) {
         parse_into(&source, self.options, &mut self.arena);
         let old = mem::replace(&mut self.buffer, Buffer::Plain(source));
-        self.scratch = match old {
-            Buffer::Plain(s) => s,
+        let previous = match old {
+            Buffer::Plain(s) | Buffer::Ascii(s) => s,
             Buffer::Indexed(index) => index.into_source(),
         };
+        if previous.capacity() > self.scratch.capacity() {
+            self.scratch = previous;
+        }
     }
 
     pub fn apply_edits(&mut self, ranges: &[u32], replacements: &str) -> Result<(), String> {
-        let index = self.buffer.index();
-        patch(
-            index.source(),
-            index.mapper(),
-            ranges,
-            replacements,
-            &mut self.scratch,
-        )?;
+        patch(self.buffer.text(), ranges, replacements, &mut self.scratch)?;
         let updated = mem::take(&mut self.scratch);
         self.update(updated);
         Ok(())
@@ -112,10 +208,7 @@ impl DaxDocument {
     }
 
     pub fn valid(&self) -> bool {
-        !self
-            .arena
-            .diagnostics()
-            .any(|d| d.severity == Severity::Error)
+        valid(&self.arena)
     }
 
     pub fn diagnostics(&mut self) -> String {
@@ -126,20 +219,20 @@ impl DaxDocument {
     }
 
     pub fn references(&mut self) -> String {
-        wire::references(&self.arena, self.buffer.index())
+        wire::references(&self.arena, self.buffer.text())
     }
 
     pub fn node_at_utf16(&mut self, offset: u32) -> Result<String, String> {
-        let index = self.buffer.index();
-        let token = token_at(&self.arena, index, offset)?;
+        let text = self.buffer.text();
+        let token = token_at(&self.arena, text, offset)?;
         let node = self.arena.token_parent(token).unwrap();
-        Ok(wire::node(&self.arena, index, node))
+        Ok(wire::node(&self.arena, text, node))
     }
 
     pub fn syntax_facts(&mut self, offset: u32) -> Result<String, String> {
-        let index = self.buffer.index();
-        let token = token_at(&self.arena, index, offset)?;
-        Ok(wire::facts(&self.arena.tokens[token.index()], index))
+        let text = self.buffer.text();
+        let token = token_at(&self.arena, text, offset)?;
+        Ok(wire::facts(&self.arena.tokens[token.index()], text))
     }
 
     pub fn preceding_directive(
@@ -147,52 +240,58 @@ impl DaxDocument {
         offset: u32,
         marker: &str,
     ) -> Result<Option<String>, String> {
-        let index = self.buffer.index();
-        let token = token_at(&self.arena, index, offset)?;
+        let text = self.buffer.text();
+        let token = token_at(&self.arena, text, offset)?;
         let node = self.arena.token_parent(token).unwrap();
         Ok(self
             .arena
-            .preceding_comments(node, index.source())
-            .filter(|c| c.span.text(index.source()).contains(marker))
+            .preceding_comments(node, text.source)
+            .filter(|c| c.span.text(text.source).contains(marker))
             .last()
-            .map(|c| wire::comment(c.span, index)))
+            .map(|c| wire::comment(c.span, text)))
     }
 }
 
-fn token_at(arena: &ParseArena, index: &LineIndex<'_>, offset: u32) -> Result<TokenId, String> {
-    let byte = byte_at(index.mapper(), offset)?;
+fn token_at(arena: &ParseArena, text: Text<'_>, offset: u32) -> Result<TokenId, String> {
+    let byte = text.byte_at(offset)?;
     arena
         .find_token(arena.root().unwrap(), byte, true)
         .ok_or_else(|| "no token at UTF-16 offset".into())
 }
 
-fn byte_at(mapper: &Utf16Mapper<'_>, offset: u32) -> Result<u32, String> {
-    mapper
-        .utf16_to_byte(offset)
-        .ok_or_else(|| "UTF-16 offset out of bounds or inside a surrogate pair".into())
-}
-
 // One numeric buffer (start, length, cumulative replacement end) and one
 // string cross the JS boundary, regardless of the number of edits.
 fn patch(
-    source: &str,
-    mapper: &Utf16Mapper<'_>,
+    text: Text<'_>,
     ranges: &[u32],
     replacements: &str,
     out: &mut String,
 ) -> Result<(), String> {
-    let replacement_map = Utf16Mapper::new(replacements);
-    let mut edits = Vec::with_capacity(ranges.len() / 3);
-    let mut prev = 0;
+    let replacement_map = (!replacements.is_ascii()).then(|| Utf16Mapper::new(replacements));
+    let replacement_text = Text {
+        source: replacements,
+        mapper: replacement_map.as_ref(),
+    };
     let (triples, remainder) = ranges.as_chunks::<3>();
-    for &[offset, length, replacement_end] in triples {
-        let start = byte_at(mapper, offset)?;
-        let end = byte_at(
-            mapper,
-            offset.checked_add(length).ok_or("edit range overflow")?,
-        )?;
-        let next = byte_at(&replacement_map, replacement_end)? as usize;
-        edits.push(TextEdit {
+    // Keep the usual single replacement on the stack. The &str slices
+    // borrow this call's packed replacements, not the document.
+    let mut single = [TextEdit {
+        span: TextSpan::default(),
+        replacement: "",
+    }];
+    let mut batch;
+    let edits = if triples.len() <= 1 {
+        &mut single[..triples.len()]
+    } else {
+        batch = vec![single[0]; triples.len()];
+        &mut batch[..]
+    };
+    let mut prev = 0;
+    for (edit, &[offset, length, replacement_end]) in edits.iter_mut().zip(triples) {
+        let start = text.byte_at(offset)?;
+        let end = text.byte_at(offset.checked_add(length).ok_or("edit range overflow")?)?;
+        let next = replacement_text.byte_at(replacement_end)? as usize;
+        *edit = TextEdit {
             span: TextSpan {
                 start,
                 length: end - start,
@@ -200,13 +299,13 @@ fn patch(
             replacement: replacements
                 .get(prev..next)
                 .ok_or("invalid replacement range")?,
-        });
+        };
         prev = next;
     }
     if !remainder.is_empty() || prev != replacements.len() {
         return Err("invalid packed edits".into());
     }
-    apply_edits_into(source, &edits, out).map_err(|e| match e {
+    apply_edits_into(text.source, edits, out).map_err(|e| match e {
         EditError::Overlap => "overlapping edits".into(),
         _ => "invalid edit or output too large".into(),
     })
@@ -215,26 +314,20 @@ fn patch(
 #[wasm_bindgen]
 pub fn apply_edits(source: &str, ranges: &[u32], replacements: &str) -> Result<String, String> {
     let mut out = String::new();
-    patch(
-        source,
-        &Utf16Mapper::new(source),
-        ranges,
-        replacements,
-        &mut out,
-    )?;
+    Text::with_source(source, |text| patch(text, ranges, replacements, &mut out))?;
     Ok(out)
 }
 
 #[wasm_bindgen]
 pub fn lex(source: &str) -> String {
     let arena = dax_core::lex(source, Default::default());
-    wire::lex(&arena, &LineIndex::new(source))
+    wire::lex(&arena, source)
 }
 
 #[wasm_bindgen]
 pub fn syntax_facts(source: &str) -> String {
     let arena = dax_core::lex(source, Default::default());
-    wire::facts(&arena.tokens[0], &LineIndex::new(source))
+    Text::with_source(source, |text| wire::facts(&arena.tokens[0], text))
 }
 
 #[wasm_bindgen]
@@ -243,7 +336,7 @@ pub fn strip_comments(source: &str) -> Result<String, String> {
     let mut out = String::new();
     arena
         .strip_comments_into(source, &mut out)
-        .map_err(|code| format!("{}: cannot strip comments past lexer limit", code.as_str()))?;
+        .map_err(|code| code.as_str().to_owned() + ": cannot strip comments past lexer limit")?;
     Ok(out)
 }
 
@@ -260,4 +353,25 @@ pub fn quote_bracketed_name(value: &str) -> String {
 #[wasm_bindgen]
 pub fn quote_string_literal(value: &str) -> String {
     dax_core::quote_string_literal(value)
+}
+
+#[test]
+fn editor_wire_tracks_ascii_indexed_and_unicode_revisions() {
+    let mut doc = DaxDocument::new("1 + ".into(), 0, false, 256).unwrap();
+    assert!(doc.apply_edits(&[5, 0, 0], "").is_err());
+    assert_eq!(
+        doc.diagnostics(),
+        r#"[{"start":3,"length":0,"code":"DAXP1001","severity":"Error","line":1,"column":4}]"#
+    );
+    doc.apply_edits(&[4, 0, 7], "'😃'[a]").unwrap();
+    assert_eq!(
+        doc.references(),
+        r#"[{"start":4,"length":7,"kind":"Column","name":"a","qualifier":"😃"}]"#
+    );
+    assert!(doc.apply_edits(&[6, 0, 0], "").is_err());
+    doc.apply_edits(&[4, 7, 3], "[b]").unwrap();
+    assert_eq!(
+        doc.references(),
+        r#"[{"start":4,"length":3,"kind":"Measure","name":"b"}]"#
+    );
 }

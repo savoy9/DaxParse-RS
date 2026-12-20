@@ -240,7 +240,19 @@ pub fn apply_edits_into(
     edits: &[TextEdit<'_>],
     out: &mut String,
 ) -> Result<(), EditError> {
-    splice(source, ordered(edits).iter().copied(), out)
+    match edits {
+        [] => splice(source, core::iter::empty(), out),
+        &[edit] => splice(source, core::iter::once(edit), out),
+        &[a, b] => {
+            let pair = if edit_key(&a) <= edit_key(&b) {
+                [a, b]
+            } else {
+                [b, a]
+            };
+            splice(source, pair.into_iter(), out)
+        }
+        _ => splice(source, ordered(edits).iter().copied(), out),
+    }
 }
 
 /// Ownership of zero-width edits at the two edges of a subspan.
@@ -303,13 +315,16 @@ pub fn apply_edits_in_span_into(
     splice(span.text(source), local, out)
 }
 
+fn edit_key(e: &TextEdit<'_>) -> (u32, bool) {
+    (e.span.start, e.span.length != 0)
+}
+
 fn ordered<'a, 'src>(edits: &'a [TextEdit<'src>]) -> Cow<'a, [TextEdit<'src>]> {
-    let key = |e: &TextEdit<'_>| (e.span.start, e.span.length != 0);
-    if edits.is_sorted_by_key(key) {
+    if edits.is_sorted_by_key(edit_key) {
         return Cow::Borrowed(edits);
     }
     let mut sorted = edits.to_vec();
-    sorted.sort_by_key(key);
+    sorted.sort_by_key(edit_key);
     Cow::Owned(sorted)
 }
 

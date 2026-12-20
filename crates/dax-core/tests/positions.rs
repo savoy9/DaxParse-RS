@@ -41,6 +41,42 @@ fn every_scalar_boundary_round_trips_but_no_partial_character_does() {
 }
 
 #[test]
+fn word_boundaries_preserve_crlf_unicode_and_adjacent_control_bytes() {
+    for pad in 0..16 {
+        let source = format!(
+            "{}\r\n\u{b}\n\u{b}é🎉\u{2028}abcd\r\u{c}abcdefghi",
+            "x".repeat(pad)
+        );
+        let index = LineIndex::new(&source);
+        let mapper = Utf16Mapper::new(&source);
+        for i in 0..=source.len() {
+            let expected = source.get(..i).map(|s| s.encode_utf16().count() as u32);
+            assert_eq!(mapper.byte_to_utf16(i as u32), expected);
+            assert_eq!(index.mapper().byte_to_utf16(i as u32), expected);
+            if let Some(unit) = expected {
+                assert_eq!(index.mapper().utf16_to_byte(unit), Some(i as u32));
+            }
+        }
+        for (line, offset) in [(2, 2), (3, 4), (4, 14), (5, 19)] {
+            assert_eq!(index.byte_offset(line, 1), Some((pad + offset) as u32));
+        }
+    }
+}
+
+#[test]
+fn ascii_span_mapping_checks_eof_and_overflow() {
+    let mapper = Utf16Mapper::new("01234567");
+    for (start, length, expected) in [
+        (8, 0, Some((8, 0))),
+        (0, 8, Some((0, 8))),
+        (7, 2, None),
+        (1, u32::MAX, None),
+    ] {
+        assert_eq!(mapper.span_to_utf16(TextSpan { start, length }), expected);
+    }
+}
+
+#[test]
 fn columns_are_one_based_utf16_and_crlf_is_one_break() {
     let source = "é🎉\r\nA\u{85}B\u{2028}C\u{2029}\rD\n";
     let index = LineIndex::new(source);

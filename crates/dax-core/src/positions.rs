@@ -1,4 +1,7 @@
-use crate::{TextSpan, lexer::eol};
+use crate::{
+    TextSpan,
+    lexer::{HIGH, eol, matches_byte},
+};
 use alloc::{borrow::Cow, string::String, vec, vec::Vec};
 
 /// Zero-based offsets, including EOF. No table allocation for ASCII.
@@ -11,27 +14,64 @@ pub struct Utf16Mapper<'a> {
 }
 
 impl<'a> Utf16Mapper<'a> {
+    #[inline]
     pub fn new(source: &'a str) -> Self {
-        Self::build(Cow::Borrowed(source))
+        Self::build(Cow::Borrowed(source), None)
     }
 
-    fn build(source: Cow<'a, str>) -> Self {
+    #[inline]
+    fn build(source: Cow<'a, str>, starts: Option<&mut Vec<u32>>) -> Self {
         assert!(
             u32::try_from(source.len()).is_ok(),
             "source exceeds the arena byte range"
         );
+        // Standalone maps don't need line discovery. Keep the platform's
+        // vectorized ASCII check off the LineIndex path.
+        let ends = if starts.is_none() && source.is_ascii() {
+            Vec::new()
+        } else {
+            Self::scan(&source, starts)
+        };
+        Self { source, ends }
+    }
+
+    fn scan(source: &str, mut starts: Option<&mut Vec<u32>>) -> Vec<(u32, u32)> {
         let mut ends = Vec::new();
-        if !source.is_ascii() {
-            let mut delta = 0;
-            for (i, c) in source.char_indices() {
-                if !c.is_ascii() {
-                    let end = (i + c.len_utf8()) as u32;
-                    delta += (c.len_utf8() - c.len_utf16()) as u32;
-                    ends.push((end, end - delta));
+        let bytes = source.as_bytes();
+        let mut i = 0;
+        let mut delta = 0;
+        while i < bytes.len() {
+            if let Some(chunk) = bytes[i..].first_chunk::<8>() {
+                let word = u64::from_le_bytes(*chunk);
+                let mut special = word & HIGH;
+                if starts.is_some() {
+                    special |= matches_byte(word, b'\r') | matches_byte(word, b'\n');
                 }
+                if special == 0 {
+                    i += 8;
+                    continue;
+                }
+                i += special.trailing_zeros() as usize / 8;
+            }
+            let b = bytes[i];
+            let line_break = if b.is_ascii() {
+                i += 1;
+                if b == b'\r' && bytes.get(i) == Some(&b'\n') {
+                    i += 1;
+                }
+                matches!(b, b'\r' | b'\n')
+            } else {
+                let c = source[i..].chars().next().unwrap();
+                i += c.len_utf8();
+                delta += (c.len_utf8() - c.len_utf16()) as u32;
+                ends.push((i as u32, i as u32 - delta));
+                eol(c)
+            };
+            if line_break && let Some(lines) = &mut starts {
+                lines.push(i as u32 - delta);
             }
         }
-        Self { source, ends }
+        ends
     }
 
     fn delta(&self, index: usize) -> u32 {
@@ -42,22 +82,35 @@ impl<'a> Utf16Mapper<'a> {
         byte - unit
     }
 
+    #[inline]
     pub fn byte_to_utf16(&self, byte: u32) -> Option<u32> {
+        if self.ends.is_empty() {
+            return (byte as usize <= self.source.len()).then_some(byte);
+        }
         if !self.source.is_char_boundary(byte as usize) {
             return None;
         }
         Some(byte - self.delta(self.ends.partition_point(|&(b, _)| b <= byte)))
     }
 
+    #[inline]
     pub fn utf16_to_byte(&self, unit: u32) -> Option<u32> {
+        if self.ends.is_empty() {
+            return (unit as usize <= self.source.len()).then_some(unit);
+        }
         let byte = unit.checked_add(self.delta(self.ends.partition_point(|&(_, u)| u <= unit)))?;
         self.source.is_char_boundary(byte as usize).then_some(byte)
     }
 
     /// Returns (start, length) in code units, not a byte-addressable TextSpan.
+    #[inline]
     pub fn span_to_utf16(&self, span: TextSpan) -> Option<(u32, u32)> {
+        let byte_end = span.start.checked_add(span.length)?;
+        if self.ends.is_empty() {
+            return (byte_end as usize <= self.source.len()).then_some((span.start, span.length));
+        }
         let start = self.byte_to_utf16(span.start)?;
-        let end = self.byte_to_utf16(span.start.checked_add(span.length)?)?;
+        let end = self.byte_to_utf16(byte_end)?;
         Some((start, end - start))
     }
 }
@@ -72,22 +125,12 @@ pub struct LineIndex<'a> {
 
 impl<'a> LineIndex<'a> {
     pub fn new(source: &'a str) -> Self {
-        Self::build(Utf16Mapper::new(source))
+        Self::build(Cow::Borrowed(source))
     }
 
-    fn build(mapper: Utf16Mapper<'a>) -> Self {
+    fn build(source: Cow<'a, str>) -> Self {
         let mut starts = vec![0];
-        let mut units = 0;
-        let mut chars = mapper.source.chars().peekable();
-        while let Some(c) = chars.next() {
-            units += c.len_utf16() as u32;
-            if eol(c) {
-                if c == '\r' && chars.next_if_eq(&'\n').is_some() {
-                    units += 1;
-                }
-                starts.push(units);
-            }
-        }
+        let mapper = Utf16Mapper::build(source, Some(&mut starts));
         Self { mapper, starts }
     }
 
@@ -125,6 +168,6 @@ impl<'a> LineIndex<'a> {
 impl LineIndex<'static> {
     /// Take ownership for a long-lived document without copying its source.
     pub fn from_string(source: String) -> Self {
-        Self::build(Utf16Mapper::build(Cow::Owned(source)))
+        Self::build(Cow::Owned(source))
     }
 }

@@ -1,27 +1,49 @@
 use crate::{TokenKind as K, TriviaKind as T};
 use alloc::string::String;
 
+// Lexical IDs (unlike CST syntax IDs) can index a single 64-bit set.
+const _: () = assert!((K::LambdaArrowToken as u8) < 64);
+
+pub(crate) const fn token_set(kinds: &[K]) -> u64 {
+    let mut set = 0;
+    let mut i = 0;
+    while i < kinds.len() {
+        set |= 1 << kinds[i] as u8;
+        i += 1;
+    }
+    set
+}
+
+pub(crate) const KEYWORDS: u64 = (1 << (K::NotKeyword as u8 + 1)) - (1 << K::DefineKeyword as u8);
+pub(crate) const IDENTIFIERS: u64 = token_set(&[
+    K::IdentifierToken,
+    K::BracketedIdentifierToken,
+    K::QuotedIdentifierToken,
+]);
+pub(crate) const LITERALS: u64 = token_set(&[
+    K::IntegerLiteralToken,
+    K::DecimalLiteralToken,
+    K::ScientificLiteralToken,
+    K::DateLiteralToken,
+    K::StringLiteralToken,
+]);
+
 impl K {
+    #[inline(always)]
+    pub(crate) fn in_set(self, set: u64) -> bool {
+        (set >> self as u8) & 1 != 0
+    }
+
     pub fn is_keyword(self) -> bool {
-        (K::DefineKeyword as u8..=K::NotKeyword as u8).contains(&(self as u8))
+        self.in_set(KEYWORDS)
     }
 
     pub fn is_literal(self) -> bool {
-        matches!(
-            self,
-            K::IntegerLiteralToken
-                | K::DecimalLiteralToken
-                | K::ScientificLiteralToken
-                | K::DateLiteralToken
-                | K::StringLiteralToken
-        )
+        self.in_set(LITERALS)
     }
 
     pub fn is_identifier(self) -> bool {
-        matches!(
-            self,
-            K::IdentifierToken | K::BracketedIdentifierToken | K::QuotedIdentifierToken
-        )
+        self.in_set(IDENTIFIERS)
     }
 
     pub fn is_binary_operator(self) -> bool {
@@ -29,10 +51,8 @@ impl K {
     }
 
     pub fn is_prefix_unary_operator(self) -> bool {
-        matches!(
-            self,
-            K::PlusToken | K::MinusToken | K::NotKeyword | K::AtToken
-        )
+        const PREFIX: u64 = token_set(&[K::PlusToken, K::MinusToken, K::NotKeyword, K::AtToken]);
+        self.in_set(PREFIX)
     }
 
     pub fn is_right_associative(self) -> bool {
@@ -40,25 +60,30 @@ impl K {
     }
 
     /// Smaller positive values bind more tightly; zero means not binary.
+    #[inline]
     pub fn binary_precedence(self) -> u8 {
         use K::*;
-        match self {
-            CaretToken => 2,
-            StarToken | SlashToken => 4,
-            PlusToken | MinusToken => 5,
-            AmpersandToken => 6,
-            EqualsToken
-            | StrictEqualsToken
-            | NotEqualsToken
-            | LessThanToken
-            | LessThanOrEqualsToken
-            | GreaterThanToken
-            | GreaterThanOrEqualsToken
-            | InKeyword => 7,
-            AndAndToken => 9,
-            OrOrToken => 10,
-            _ => 0,
-        }
+        const PRECEDENCE: [u8; 64] = {
+            let mut p = [0; 64];
+            p[CaretToken as usize] = 2;
+            p[StarToken as usize] = 4;
+            p[SlashToken as usize] = 4;
+            p[PlusToken as usize] = 5;
+            p[MinusToken as usize] = 5;
+            p[AmpersandToken as usize] = 6;
+            p[EqualsToken as usize] = 7;
+            p[StrictEqualsToken as usize] = 7;
+            p[NotEqualsToken as usize] = 7;
+            p[LessThanToken as usize] = 7;
+            p[LessThanOrEqualsToken as usize] = 7;
+            p[GreaterThanToken as usize] = 7;
+            p[GreaterThanOrEqualsToken as usize] = 7;
+            p[InKeyword as usize] = 7;
+            p[AndAndToken as usize] = 9;
+            p[OrOrToken as usize] = 10;
+            p
+        };
+        PRECEDENCE[self as usize]
     }
 
     pub fn fixed_text(self) -> Option<&'static str> {
@@ -106,12 +131,14 @@ pub fn is_valid_bare_identifier(text: &str) -> bool {
 fn quote(text: &str, open: char, close: char) -> String {
     let mut result = String::with_capacity(text.len() + 2);
     result.push(open);
-    for c in text.chars() {
-        if c == close {
-            result.push(c);
-        }
-        result.push(c);
+    let mut start = 0;
+    for (i, delimiter) in text.match_indices(close) {
+        let end = i + delimiter.len();
+        result.push_str(&text[start..end]);
+        result.push(close);
+        start = end;
     }
+    result.push_str(&text[start..]);
     result.push(close);
     result
 }

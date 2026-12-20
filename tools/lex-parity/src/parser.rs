@@ -2,7 +2,7 @@ use super::{Stream, Utf16Mapper};
 use SourceKind::*;
 use dax_core::{
     LexOptions, ParseArena, ParseOptions, Patch, PatchMap, SourceKind, SpanMode, TaggedChild,
-    TokenState, lex_into, parse_into,
+    TokenState, lex_into, parse_into, validate_into,
 };
 use std::fmt::Write;
 
@@ -161,6 +161,8 @@ pub(super) fn compare(
     let expected = stream.text();
     let units = Utf16Mapper::new(source);
     let root = parse_into(source, options, tree);
+    validate_into(source, options, lexical);
+    assert_eq!(lexical.diagnostics, tree.diagnostics, "{id}: validation");
     assert_eq!(
         tree.nodes[root.index()].kind,
         options.source_kind.root(),
@@ -193,13 +195,15 @@ pub(super) fn compare(
     repeated.diagnostics(id, tree, &units);
     let mut baseline = None;
     for &source_kind in &KINDS[..9] {
-        parse_into(
-            source,
-            ParseOptions {
-                source_kind,
-                ..options
-            },
-            tree,
+        let opts = ParseOptions {
+            source_kind,
+            ..options
+        };
+        parse_into(source, opts, tree);
+        validate_into(source, opts, lexical);
+        assert_eq!(
+            lexical.diagnostics, tree.diagnostics,
+            "{id}: {source_kind:?} validation"
         );
         let snapshot = (
             render(tree, &units),

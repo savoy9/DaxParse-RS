@@ -50,6 +50,135 @@ fn candidate_cap_counts_utf16_and_fails_closed_at_the_first_excess_unit() {
 }
 
 #[test]
+fn candidate_budget_resets_and_includes_prefixes_escapes_and_line_endings() {
+    for candidate in [
+        " \t\u{180e}\u{a0}\x0b",
+        "\r\n",
+        "vAr_1",
+        ".15E-2",
+        "dt\"a\"\"\u{1f600}\"",
+        "'a''b'",
+        "[a]]b]",
+        "///\u{1f600}",
+        "--x",
+        "/*a/*b*/\u{2028}*/",
+    ] {
+        let source = format!("x+{candidate}\n0");
+        let scan = |max_candidate_len| {
+            lex(
+                &source,
+                LexOptions {
+                    max_candidate_len,
+                    ..Default::default()
+                },
+            )
+        };
+        let limit = candidate.encode_utf16().count() as i32;
+        assert!(scan(limit).diagnostics.is_empty(), "{candidate:?}");
+        let over = scan(limit - 1);
+        assert_eq!(over.diagnostics.len(), 1, "{candidate:?}");
+        assert_eq!(over.diagnostics[0].code, DiagCode::CandidateLengthExceeded);
+        assert_eq!(over.diagnostics[0].span.text(&source), &source[2..]);
+        assert_eq!(over.tokens[2].state, TokenState::TerminalRecovery);
+    }
+    for max_candidate_len in [i32::MIN, -1, 0] {
+        let arena = lex(
+            "x",
+            LexOptions {
+                max_candidate_len,
+                ..Default::default()
+            },
+        );
+        assert_eq!(arena.diagnostics[0].code, DiagCode::CandidateLengthExceeded);
+    }
+}
+
+#[test]
+fn word_scans_respect_utf16_limits_and_adjacent_tokens() {
+    for n in 7..=16 {
+        let run = "x".repeat(n);
+        for candidate in [
+            format!("_{run}Az09_"),
+            format!("{}.12345678e-123456789", "9".repeat(n)),
+            format!("{}\u{2000} \t", " \t".repeat(n)),
+            format!("--{run}\u{1f600}"),
+            format!("//{run}\u{1f600}"),
+            format!("/*{run}/*\n*/{run}*/"),
+            format!("dt\"{run}\"\"\u{1f600}\""),
+            format!("'{run}''\u{1f600}'"),
+            format!("[{run}]]\u{1f600}]"),
+        ] {
+            let source = format!("+{candidate}\u{2028}2");
+            let units = candidate.encode_utf16().count() as i32;
+            let scan = |max_candidate_len| {
+                lex(
+                    &source,
+                    LexOptions {
+                        max_candidate_len,
+                        ..Default::default()
+                    },
+                )
+            };
+            let exact = scan(units);
+            assert!(exact.diagnostics.is_empty(), "{source:?}");
+            let span = exact
+                .trivia
+                .first()
+                .filter(|t| t.span.start == 1)
+                .map_or(exact.tokens[1].span, |t| t.span);
+            assert_eq!(span.text(&source), candidate);
+            let over = scan(units - 1);
+            assert_eq!(over.diagnostics[0].code, DiagCode::CandidateLengthExceeded);
+            assert_eq!(over.tokens[1].state, TokenState::TerminalRecovery);
+            assert_eq!(over.tokens[1].span.text(&source), &source[1..]);
+        }
+    }
+}
+
+#[test]
+fn packed_keywords_match_whole_identifiers_across_word_lengths() {
+    let source = "iN VaR AxIs sHaPe ReTuRn mEaSuRe EvAlUaTe iN1 _VAR var_ aXis0 EVALUATEd fUnCtIoN";
+    let arena = lex(source, LexOptions::default());
+    assert_eq!(
+        arena.tokens.iter().map(|t| t.kind).collect::<Vec<_>>(),
+        [
+            K::InKeyword,
+            K::VarKeyword,
+            K::AxisKeyword,
+            K::ShapeKeyword,
+            K::ReturnKeyword,
+            K::MeasureKeyword,
+            K::EvaluateKeyword,
+            K::IdentifierToken,
+            K::IdentifierToken,
+            K::IdentifierToken,
+            K::IdentifierToken,
+            K::IdentifierToken,
+            K::FunctionKeyword,
+            K::EndOfFileToken,
+        ]
+    );
+}
+
+#[test]
+fn doubled_delimiters_decode_across_words_and_multibyte_characters() {
+    for n in (0..16).chain([31, 32, 65]) {
+        let prefix = "x".repeat(n);
+        let source =
+            format!("[{prefix}]]]]\u{1f600}abcdefgh]]z] '{prefix}\u{1f600}\u{4eba}abcdefgh'");
+        let arena = lex(&source, Default::default());
+        assert_eq!(
+            arena.tokens[0].value_text(&source),
+            format!("{prefix}]]\u{1f600}abcdefgh]z")
+        );
+        assert!(
+            matches!(arena.tokens[1].value_text(&source), Cow::Borrowed(s)
+            if s == format!("{prefix}\u{1f600}\u{4eba}abcdefgh"))
+        );
+    }
+}
+
+#[test]
 fn value_text_borrows_until_a_doubled_delimiter_needs_decoding() {
     let source = "SuM dt\"2026\" 'a''b'[c]]d] \"unterminated\"\"";
     let arena = lex(source, LexOptions::default());

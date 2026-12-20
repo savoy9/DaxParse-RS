@@ -2,12 +2,13 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
-impl Parser<'_> {
+impl<const CST: bool> Parser<'_, CST> {
     pub(super) fn root(&mut self) -> NodeId {
         let family = self.options.source_kind.root();
         if family == N::QueryCompilationUnit {
             return self.query();
         }
+        let root = self.mark();
         match family {
             N::UdfBodyCompilationUnit => self.lambda(),
             N::FormulaDefinitionCompilationUnit => {
@@ -56,7 +57,7 @@ impl Parser<'_> {
         }
         self.end_run(start, D::UnexpectedContentAfterExpression);
         self.eat();
-        self.finish(0, family)
+        self.finish(root, family)
     }
 
     fn target(&mut self, definition: N) {
@@ -93,17 +94,18 @@ impl Parser<'_> {
                     IdentifierToken,
                     Some((D::DefinitionNameExpected, self.insertion())),
                 );
-                self.finish(mark, N::IdentifierName);
+                self.finish_fixed::<1>(mark, N::IdentifierName);
                 return;
             }
         }
         if qualified && self.kind() == BracketedIdentifierToken {
             self.atom(N::BracketedName);
-            self.finish(mark, N::QualifiedName);
+            self.finish_fixed::<2>(mark, N::QualifiedName);
         }
     }
 
     fn query(&mut self) -> NodeId {
+        let root = self.mark();
         self.resync = Resync::Statement;
         if self.kind() == DefineKeyword {
             self.definitions();
@@ -144,7 +146,7 @@ impl Parser<'_> {
             }
         }
         self.eat();
-        let root = self.finish(0, N::QueryCompilationUnit);
+        let root = self.finish(root, N::QueryCompilationUnit);
         if empty {
             self.diagnose(
                 Owner::Node(root),
@@ -195,7 +197,7 @@ impl Parser<'_> {
                 self.eat();
                 self.eat();
                 self.expression();
-                self.finish(annotation, N::DefinitionAnnotation);
+                self.finish_fixed::<3>(annotation, N::DefinitionAnnotation);
             }
             self.finish(mark, kind);
         }
@@ -247,7 +249,7 @@ impl Parser<'_> {
                     self.resync = Resync::Statement;
                     self.eat();
                     self.expression();
-                    self.finish(densify, N::VisualDensifyClause);
+                    self.finish_fixed::<2>(densify, N::VisualDensifyClause);
                     break;
                 }
                 EvaluateKeyword | DefineKeyword => break,

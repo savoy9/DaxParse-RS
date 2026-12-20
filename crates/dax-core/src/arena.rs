@@ -1,5 +1,5 @@
 use crate::{DiagCode, NodeKind, Severity, TokenKind, TriviaKind};
-use alloc::{borrow::Cow, boxed::Box, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, string::String, vec::Vec};
 use core::num::NonZeroU32;
 
 /// Half-open UTF-8 byte range in the original source, not an oracle UTF-16 span.
@@ -112,20 +112,44 @@ impl Token {
         if self.state == TokenState::Missing {
             return Cow::Borrowed("");
         }
-        let (prefix, doubled, single) = match self.kind {
-            TokenKind::StringLiteralToken => (1, "\"\"", "\""),
-            TokenKind::DateLiteralToken => (3, "\"\"", "\""),
-            TokenKind::BracketedIdentifierToken => (1, "]]", "]"),
-            TokenKind::QuotedIdentifierToken => (1, "''", "'"),
+        let (prefix, doubled) = match self.kind {
+            TokenKind::StringLiteralToken => (1, "\"\""),
+            TokenKind::DateLiteralToken => (3, "\"\""),
+            TokenKind::BracketedIdentifierToken => (1, "]]"),
+            TokenKind::QuotedIdentifierToken => (1, "''"),
             _ => return Cow::Borrowed(raw),
         };
         let end = raw.len() - usize::from(self.state == TokenState::Terminated);
         let body = &raw[prefix..end];
-        if body.contains(doubled) {
-            Cow::Owned(body.replace(doubled, single))
-        } else {
-            Cow::Borrowed(body)
+        // Keep core's vectorized substring search for long unescaped values.
+        if body.len() >= 32 && !body.contains(doubled) {
+            return Cow::Borrowed(body);
         }
+        let close = doubled.as_bytes()[0];
+        let bytes = body.as_bytes();
+        let mut decoded = String::new();
+        let mut start = 0;
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            cursor += crate::lexer::find_byte(&bytes[cursor..], close);
+            if cursor == bytes.len() {
+                break;
+            }
+            cursor += 1;
+            if bytes.get(cursor) == Some(&close) {
+                if start == 0 {
+                    decoded.reserve(body.len() - 1);
+                }
+                decoded.push_str(&body[start..cursor]);
+                cursor += 1;
+                start = cursor;
+            }
+        }
+        if start == 0 {
+            return Cow::Borrowed(body);
+        }
+        decoded.push_str(&body[start..]);
+        Cow::Owned(decoded)
     }
 }
 
@@ -151,7 +175,7 @@ pub struct Node {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub span: TextSpan,
     pub code: DiagCode,
@@ -186,17 +210,50 @@ pub struct ParseArena {
 }
 
 impl ParseArena {
+    pub(crate) fn reserve_lex(&mut self, bytes: usize, max_elements: usize) {
+        if self.tokens.capacity() == 0 {
+            // Bound speculation for long comments, literals and terminal remainders.
+            let bytes = bytes.min(128 * 1024);
+            self.tokens
+                .reserve_exact(bytes.div_ceil(10).min(max_elements) + 1);
+            self.trivia
+                .reserve_exact(bytes.div_ceil(8).min(max_elements));
+        }
+    }
+
+    pub(crate) fn reserve_parse(&mut self) {
+        if self.nodes.capacity() == 0 {
+            let tokens = self.tokens.len();
+            let nodes = tokens + tokens.div_ceil(4);
+            self.token_parents.reserve_exact(tokens);
+            self.nodes.reserve_exact(nodes);
+            self.children.reserve_exact(tokens + nodes - 1);
+        }
+    }
+
     pub fn root(&self) -> Option<NodeId> {
         NodeId::new(self.nodes.len().checked_sub(1)? as u32)
     }
 
+    #[inline]
     pub fn token_full_span(&self, id: TokenId) -> TextSpan {
-        let span = self.tokens[id.index()].span;
-        let (leading, trailing) = self.trivia(id);
-        TextSpan::bounds(
-            leading.first().map_or(span.start, |t| t.span.start),
-            trailing.last().map_or(span.end(), |t| t.span.end()),
-        )
+        let token = &self.tokens[id.index()];
+        let end = self.trivia_end(id.index());
+        let split = token.trailing_start as usize;
+        if token.leading_start == token.trailing_start && split == end {
+            return token.span;
+        }
+        let start = if token.leading_start == token.trailing_start {
+            token.span.start
+        } else {
+            self.trivia[token.leading_start as usize].span.start
+        };
+        let end = if split == end {
+            token.span.end()
+        } else {
+            self.trivia[end - 1].span.end()
+        };
+        TextSpan::bounds(start, end)
     }
 
     pub fn structure(&self, trivia_index: u32) -> Option<NodeId> {
@@ -215,13 +272,17 @@ impl ParseArena {
         &self.children[self.nodes[i].first_child as usize..end]
     }
 
-    pub fn trivia(&self, id: TokenId) -> (&[Trivia], &[Trivia]) {
-        let i = id.index();
-        let token = &self.tokens[i];
-        let end = self
-            .tokens
+    #[inline]
+    pub(crate) fn trivia_end(&self, i: usize) -> usize {
+        self.tokens
             .get(i + 1)
-            .map_or(self.trivia.len(), |next| next.leading_start as usize);
+            .map_or(self.trivia.len(), |next| next.leading_start as usize)
+    }
+
+    #[inline]
+    pub fn trivia(&self, id: TokenId) -> (&[Trivia], &[Trivia]) {
+        let token = &self.tokens[id.index()];
+        let end = self.trivia_end(id.index());
         let split = token.trailing_start as usize;
         (
             &self.trivia[token.leading_start as usize..split],

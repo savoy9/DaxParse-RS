@@ -179,6 +179,144 @@ fn navigation_can_enter_skipped_tokens_without_changing_ordinary_neighbors() {
 }
 
 #[test]
+fn clean_roundtrip_reads_token_and_trivia_spans_individually() {
+    let source = "1 + 2";
+    let mut tree = parse(source, ParseOptions::default());
+    let root = tree.root().unwrap();
+    assert!(!tree.nodes[root.index()].contains_recovery);
+    tree.tokens[0].span = tree.tokens[2].span;
+    tree.trivia[0].span = tree.tokens[1].span;
+    assert_eq!(tree.to_full_string(root, source), "2++ 2");
+}
+
+#[test]
+fn deep_preorder_resumes_siblings_after_a_structured_run() {
+    let source = format!(" {}# /*skip*/ 7{} ", "(".repeat(96), ")".repeat(96));
+    let tree = parse(&source, ParseOptions::default());
+    let root = tree.root().unwrap();
+    assert!(tree.nodes[root.index()].contains_recovery);
+    let [(wrapper, run)] = tree.skipped[..] else {
+        panic!("expected one skipped run");
+    };
+    let mut expected = Vec::new();
+    let mut node = tree.children(root)[0].node().unwrap();
+    let mut closes = Vec::new();
+    for _ in 0..96 {
+        let [open, inner, close] = tree.children(node) else {
+            panic!("expected a parenthesized expression");
+        };
+        expected.extend([node.into(), *open]);
+        closes.push(*close);
+        node = inner.node().unwrap();
+    }
+    expected.push(node.into());
+    let owner = expected.len();
+    expected.extend(tree.children(node));
+    expected.extend(closes.into_iter().rev());
+    expected.push(tree.children(root)[1]);
+    assert!(
+        tree.descendant_nodes_and_tokens(root, false)
+            .eq(expected.iter().copied())
+    );
+    expected.splice(owner..owner, [run.into(), tree.children(run)[0]]);
+    assert!(
+        tree.descendant_nodes_and_tokens(root, true)
+            .eq(expected.iter().copied())
+    );
+    assert!(
+        tree.descendant_nodes(root, true)
+            .eq(expected.iter().filter_map(|c| c.node()))
+    );
+    assert!(
+        tree.descendant_tokens(root, true)
+            .eq(expected.iter().filter_map(|c| c.token()))
+    );
+    let trivia = tree.descendant_trivia(root, true).collect::<Vec<_>>();
+    assert!(std::ptr::eq(trivia[1], &tree.trivia[wrapper as usize]));
+    assert_eq!(trivia[3].span.text(&source), "/*skip*/");
+    assert_eq!(tree.to_full_string(run, &source), "# /*skip*/ ");
+    assert_eq!(tree.to_full_string(root, &source), source);
+    assert_eq!(tree.trimmed_span(root).text(&source), source.trim());
+}
+
+#[test]
+fn subtree_text_and_token_lookup_respect_trivia_and_zero_width_edges() {
+    for source in [
+        "  F(,1,, /*a*/ 2) \n  + 'T'[x] \n  ",
+        "VAR x = 1",
+        "F(1 + # 2, 3",
+        "/* only trivia */",
+        "",
+    ] {
+        let tree = parse(source, ParseOptions::default());
+        for (i, n) in tree.nodes.iter().enumerate() {
+            let node = dax_core::NodeId::new(i as u32).unwrap();
+            let full = n.full_span;
+            let mut out = String::from("prefix:");
+            tree.write_full_text(node, source, &mut out);
+            assert_eq!(out.strip_prefix("prefix:").unwrap(), full.text(source));
+            let tokens = tree.descendant_tokens(node, false).collect::<Vec<_>>();
+            for pos in full.start..full.end() {
+                let expected = tokens
+                    .iter()
+                    .copied()
+                    .find(|&t| tree.token_full_span(t).end() > pos);
+                assert_eq!(
+                    tree.find_token(node, pos, false),
+                    expected,
+                    "{source} at {pos}"
+                );
+            }
+            assert_eq!(
+                tree.find_token(node, full.end(), true),
+                tokens.last().copied()
+            );
+            let mut visible = tokens
+                .iter()
+                .filter(|&&t| tree.token_full_span(t).length != 0);
+            if let Some(&first) = visible.next() {
+                let last = visible.next_back().copied().unwrap_or(first);
+                assert_eq!(
+                    tree.trimmed_span(node).start,
+                    tree.tokens[first.index()].span.start
+                );
+                assert_eq!(
+                    tree.trimmed_span(node).end(),
+                    tree.tokens[last.index()].span.end()
+                );
+            } else {
+                assert_eq!(tree.trimmed_span(node), full);
+            }
+        }
+    }
+}
+
+#[test]
+fn skipped_run_preserves_both_trivia_sides_and_trailing_diagnostic() {
+    let src = "1 + #\n  2 /* open";
+    let mut tree = parse(src, ParseOptions::default());
+    let root = tree.root().unwrap();
+    let two = tree.find_token(root, 8, false).unwrap();
+    let (leading, trailing) = tree.trivia(two);
+    assert_eq!(leading[0].span.text(src), "#\n");
+    assert_eq!(leading[1].span.text(src), "  ");
+    assert_eq!(trailing.last().unwrap().span.text(src), "/* open");
+    assert_eq!(tree.token_full_span(two).text(src), "#\n  2 /* open");
+    assert!(tree.nodes[root.index()].contains_recovery);
+    assert_eq!(
+        tree.diagnostic_owners.last(),
+        Some(&dax_core::DiagnosticOwner::Trivia(
+            tree.trivia.len() as u32 - 1
+        ))
+    );
+    let clean = "1 + 2";
+    let root = dax_core::parse_into(clean, ParseOptions::default(), &mut tree);
+    assert!(tree.diagnostics.is_empty());
+    assert!(!tree.nodes[root.index()].contains_recovery);
+    assert_eq!(tree.to_full_string(root, clean), clean);
+}
+
+#[test]
 fn refused_call_keeps_coincident_missing_tokens_and_skipped_structure() {
     let tree = parse(
         "f(g(1))",

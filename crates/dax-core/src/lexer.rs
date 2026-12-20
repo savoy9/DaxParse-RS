@@ -32,23 +32,48 @@ pub fn lex(source: &str, options: LexOptions) -> ParseArena {
 pub fn lex_into(source: &str, options: LexOptions, arena: &mut ParseArena) {
     let end = u32::try_from(source.len()).expect("source exceeds the arena byte range");
     arena.clear();
+    // A candidate's UTF-16 length cannot exceed its UTF-8 byte length.
+    let limit = options.max_candidate_len.max(0);
+    if source.len() <= limit as usize {
+        scan_elements::<false>(source, options, arena);
+    } else {
+        scan_elements::<true>(source, options, arena);
+    }
+    // Only an unterminated block comment can diagnose trivia, and it always
+    // reaches physical EOF. Final trivia never splits, even after a newline.
+    let owner = arena.tokens.len().saturating_sub(1);
+    push_token(
+        arena,
+        K::EndOfFileToken,
+        TextSpan {
+            start: end,
+            length: 0,
+        },
+        TokenState::Terminated,
+        None,
+        false,
+    );
+    if arena.trivia.last().is_some_and(|t| t.contains_diagnostics) {
+        arena.tokens[owner].contains_diagnostics = true;
+    }
+}
+
+fn scan_elements<const LIMITED: bool>(source: &str, options: LexOptions, arena: &mut ParseArena) {
     let mut start = 0;
     let mut split = None;
     let max_elements = options.max_elements.max(0) as usize;
-    while start < end {
-        let mut candidate = Candidate::new(&source[start as usize..], options.max_candidate_len);
+    arena.reserve_lex(source.len(), max_elements);
+    while start < source.len() {
+        let mut candidate = Candidate::<LIMITED>::new(source, start, options.max_candidate_len);
         let mut kind = if arena.tokens.len() + arena.trivia.len() >= max_elements {
             candidate.terminal(D::ElementCountExceeded)
         } else {
-            candidate.scan(start == 0)
+            candidate.scan()
         };
-        if candidate.remaining < 0 {
+        if LIMITED && candidate.remaining < 0 {
             kind = candidate.terminal(D::CandidateLengthExceeded);
         }
-        let span = TextSpan {
-            start,
-            length: candidate.pos as u32,
-        };
+        let span = TextSpan::bounds(start as u32, candidate.pos as u32);
         let error = candidate.error;
         let owner = match kind {
             Element::Trivia(kind) => {
@@ -85,24 +110,7 @@ pub fn lex_into(source: &str, options: LexOptions, arena: &mut ParseArena) {
             });
             arena.diagnostic_owners.push(owner);
         }
-        start += span.length;
-    }
-    // Only an unterminated block comment can diagnose trivia, and it always
-    // reaches physical EOF. Final trivia never splits, even after a newline.
-    let owner = arena.tokens.len().saturating_sub(1);
-    push_token(
-        arena,
-        K::EndOfFileToken,
-        TextSpan {
-            start: end,
-            length: 0,
-        },
-        TokenState::Terminated,
-        None,
-        false,
-    );
-    if arena.trivia.last().is_some_and(|t| t.contains_diagnostics) {
-        arena.tokens[owner].contains_diagnostics = true;
+        start = candidate.pos;
     }
 }
 
@@ -133,10 +141,34 @@ fn push_token(
     id
 }
 
-fn horizontal(c: char) -> bool {
+const OTHER: u8 = 0;
+const SPACE: u8 = 1;
+const EOL: u8 = 2;
+const LETTER: u8 = 3;
+const DIGIT: u8 = 4;
+const UNICODE: u8 = 5;
+
+const CLASS: [u8; 256] = {
+    let mut table = [OTHER; 256];
+    let mut i = 0;
+    while i < table.len() {
+        table[i] = match i as u8 {
+            b' ' | b'\t' | 0x0b | 0x0c => SPACE,
+            b'\r' | b'\n' => EOL,
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => LETTER,
+            b'0'..=b'9' => DIGIT,
+            0x80..=0xff => UNICODE,
+            _ => OTHER,
+        };
+        i += 1;
+    }
+    table
+};
+
+fn unicode_horizontal(c: char) -> bool {
     matches!(
         c,
-        ' ' | '\t' | '\x0b' | '\x0c' | '\u{a0}' | '\u{1680}' | '\u{180e}' | '\u{2000}'
+        '\u{a0}' | '\u{1680}' | '\u{180e}' | '\u{2000}'
             ..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
     )
 }
@@ -145,12 +177,40 @@ pub(crate) fn eol(c: char) -> bool {
     matches!(c, '\r' | '\n' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
+const fn repeat(byte: u8) -> u64 {
+    u64::from_le_bytes([byte; 8])
+}
+
+pub(crate) const HIGH: u64 = repeat(0x80);
+
+// Borrows can mark later lanes; the first matching lane is always exact.
+#[inline]
+pub(crate) fn matches_byte(word: u64, byte: u8) -> u64 {
+    let x = word ^ repeat(byte);
+    x.wrapping_sub(repeat(1)) & !x & HIGH
+}
+
+fn prefix_len(bytes: &[u8], stop: impl Fn(u64) -> u64, keep: impl Fn(u8) -> bool) -> usize {
+    let (words, tail) = bytes.as_chunks::<8>();
+    for (i, &bytes) in words.iter().enumerate() {
+        let mask = stop(u64::from_le_bytes(bytes)) & HIGH;
+        if mask != 0 {
+            return i * 8 + mask.trailing_zeros() as usize / 8;
+        }
+    }
+    words.len() * 8 + tail.iter().position(|&b| !keep(b)).unwrap_or(tail.len())
+}
+
+pub(crate) fn find_byte(bytes: &[u8], byte: u8) -> usize {
+    prefix_len(bytes, |word| matches_byte(word, byte), |b| b != byte)
+}
+
 enum Element {
     Token(K),
     Trivia(T),
 }
 
-struct Candidate<'s> {
+struct Candidate<'s, const LIMITED: bool> {
     text: &'s str,
     pos: usize,
     remaining: i32,
@@ -158,164 +218,241 @@ struct Candidate<'s> {
     error: Option<D>,
 }
 
-impl<'s> Candidate<'s> {
-    fn new(text: &'s str, limit: i32) -> Self {
+impl<'s, const LIMITED: bool> Candidate<'s, LIMITED> {
+    fn new(text: &'s str, start: usize, limit: i32) -> Self {
         Self {
             text,
-            pos: 0,
+            pos: start,
             remaining: limit.max(0),
             line_break: false,
             error: None,
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn terminal(&mut self, code: D) -> Element {
         self.error = Some(code);
         self.pos = self.text.len();
         Element::Token(K::BadToken)
     }
 
-    fn advance(&mut self, c: char) {
+    fn unicode(&self) -> char {
+        self.text[self.pos..].chars().next().unwrap()
+    }
+
+    fn advance_unicode(&mut self, c: char) {
         self.pos += c.len_utf8();
-        self.remaining -= c.len_utf16() as i32;
+        if LIMITED {
+            self.remaining -= c.len_utf16() as i32;
+        }
     }
 
     fn advance_ascii(&mut self, count: usize) {
         self.pos += count;
-        self.remaining -= count as i32;
+        if LIMITED {
+            self.remaining -= count as i32;
+        }
     }
 
-    fn rest(&self) -> &'s str {
+    fn rest(&self) -> &'s [u8] {
         // Stop every scanner on overflow, even for an unclosed nested comment.
         // The outer loop replaces the provisional result with terminal recovery.
-        if self.remaining < 0 {
-            return "";
+        if LIMITED && self.remaining < 0 {
+            return &[];
         }
-        &self.text[self.pos..]
+        &self.text.as_bytes()[self.pos..]
     }
 
-    fn take(&mut self, c: char) -> bool {
-        if !self.rest().starts_with(c) {
+    fn take(&mut self, byte: u8) -> bool {
+        if self.rest().first() != Some(&byte) {
             return false;
         }
-        self.advance(c);
+        self.advance_ascii(1);
         true
     }
 
-    fn consume_while(&mut self, predicate: impl Fn(char) -> bool) {
-        while let Some(c) = self.rest().chars().next().filter(|&c| predicate(c)) {
-            self.advance(c);
+    fn consume_ascii(&mut self, predicate: impl Fn(u8) -> bool) {
+        while let Some(&b) = self.rest().first() {
+            if !predicate(b) {
+                break;
+            }
+            self.advance_ascii(1);
         }
     }
 
-    fn scan(&mut self, first: bool) -> Element {
-        let c = self.text.chars().next().unwrap();
-        self.advance(c);
-        match c {
-            '\u{feff}' if first => Element::Trivia(T::ByteOrderMarkTrivia),
-            c if horizontal(c) => {
-                self.consume_while(horizontal);
-                Element::Trivia(T::WhitespaceTrivia)
-            }
-            c if eol(c) => {
-                if c == '\r' {
-                    self.take('\n');
+    fn skip_ascii(&mut self, stop: impl Fn(u64) -> u64, keep: impl Fn(u8) -> bool) {
+        let bytes = self.rest();
+        // Include the first excess unit so equality stays legal even at i32::MAX.
+        let end = if LIMITED {
+            bytes.len().min(self.remaining.max(0) as usize + 1)
+        } else {
+            bytes.len()
+        };
+        let count = prefix_len(&bytes[..end], |word| word | stop(word), keep);
+        self.pos += count;
+        if LIMITED {
+            self.remaining = (i64::from(self.remaining) - count as i64) as i32;
+        }
+    }
+
+    fn skip_until<const N: usize>(&mut self, stops: &[u8; N]) {
+        self.skip_ascii(
+            |word| {
+                stops
+                    .iter()
+                    .fold(0, |mask, &b| mask | matches_byte(word, b))
+            },
+            |b| b.is_ascii() && !stops.contains(&b),
+        );
+    }
+
+    fn scan(&mut self) -> Element {
+        let start = self.pos;
+        let b = self.text.as_bytes()[start];
+        let class = CLASS[b as usize];
+        if class == UNICODE {
+            let c = self.unicode();
+            self.advance_unicode(c);
+            return match c {
+                '\u{feff}' if start == 0 => Element::Trivia(T::ByteOrderMarkTrivia),
+                c if unicode_horizontal(c) => self.whitespace(),
+                c if eol(c) => {
+                    self.line_break = true;
+                    Element::Trivia(T::EndOfLineTrivia)
+                }
+                _ => self.unrecognized(),
+            };
+        }
+        self.advance_ascii(1);
+        match class {
+            SPACE => self.whitespace(),
+            EOL => {
+                if b == b'\r' {
+                    self.take(b'\n');
                 }
                 self.line_break = true;
                 Element::Trivia(T::EndOfLineTrivia)
             }
-            '/' | '-' if self.take(c) => {
-                let kind = if c == '-' {
+            DIGIT => self.number(false),
+            LETTER => {
+                if matches!(b, b'd' | b'D') && matches!(self.rest(), [b't' | b'T', b'"', ..]) {
+                    self.advance_ascii(2);
+                    return self.delimited(b'"', K::DateLiteralToken, D::UnterminatedDateLiteral);
+                }
+                self.consume_ascii(|b| matches!(CLASS[b as usize], LETTER | DIGIT));
+                Element::Token(keyword(&self.text[start..self.pos]))
+            }
+            _ => self.punctuation(b),
+        }
+    }
+
+    fn whitespace(&mut self) -> Element {
+        while let Some(&b) = self.rest().first() {
+            match CLASS[b as usize] {
+                SPACE => self.skip_ascii(
+                    |word| {
+                        // Exact equality per byte: unlike matches_byte, no cross-lane
+                        // borrow is allowed when complementing the result.
+                        let low = word & !HIGH;
+                        let eq = |b| !((low ^ repeat(b)) + repeat(0x7f));
+                        !(eq(b' ') | eq(b'\t') | eq(0x0b) | eq(0x0c))
+                    },
+                    |b| CLASS[b as usize] == SPACE,
+                ),
+                UNICODE => {
+                    let c = self.unicode();
+                    if !unicode_horizontal(c) {
+                        break;
+                    }
+                    self.advance_unicode(c);
+                }
+                _ => break,
+            }
+        }
+        Element::Trivia(T::WhitespaceTrivia)
+    }
+
+    fn unrecognized(&mut self) -> Element {
+        self.error = Some(D::UnrecognizedCharacter);
+        Element::Token(K::BadToken)
+    }
+
+    fn punctuation(&mut self, b: u8) -> Element {
+        Element::Token(match b {
+            b'/' | b'-' if self.take(b) => {
+                let kind = if b == b'-' {
                     T::DashDashCommentTrivia
-                } else if self.rest().starts_with('/') {
+                } else if self.rest().first() == Some(&b'/') {
                     T::DocumentationCommentTrivia
                 } else {
                     T::SlashSlashCommentTrivia
                 };
-                self.consume_while(|ch| !eol(ch));
-                Element::Trivia(kind)
+                self.consume_content(b"\r\n", false);
+                return Element::Trivia(kind);
             }
-            '/' if self.take('*') => self.block_comment(),
-            'd' | 'D' if matches!(self.rest().as_bytes(), [b't' | b'T', b'"', ..]) => {
-                self.advance_ascii(2);
-                self.delimited('"', K::DateLiteralToken, D::UnterminatedDateLiteral)
+            b'/' if self.take(b'*') => return self.block_comment(),
+            b'"' => return self.delimited(b'"', K::StringLiteralToken, D::UnterminatedString),
+            b'\'' => {
+                return self.delimited(
+                    b'\'',
+                    K::QuotedIdentifierToken,
+                    D::UnterminatedQuotedIdentifier,
+                );
             }
-            '"' => self.delimited('"', K::StringLiteralToken, D::UnterminatedString),
-            '\'' => self.delimited(
-                '\'',
-                K::QuotedIdentifierToken,
-                D::UnterminatedQuotedIdentifier,
-            ),
-            '[' => self.delimited(
-                ']',
-                K::BracketedIdentifierToken,
-                D::UnterminatedBracketedIdentifier,
-            ),
-            '0'..='9' => self.number(false),
-            '.' if self
-                .rest()
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_digit) =>
-            {
-                self.number(true)
+            b'[' => {
+                return self.delimited(
+                    b']',
+                    K::BracketedIdentifierToken,
+                    D::UnterminatedBracketedIdentifier,
+                );
             }
-            'a'..='z' | 'A'..='Z' | '_' => {
-                self.consume_while(|ch| ch == '_' || ch.is_ascii_alphanumeric());
-                Element::Token(keyword(&self.text[..self.pos]))
+            b'.' if self.rest().first().is_some_and(u8::is_ascii_digit) => {
+                return self.number(true);
             }
-            _ => Element::Token(self.operator(c)),
-        }
-    }
-
-    fn operator(&mut self, c: char) -> K {
-        match c {
-            '(' => K::OpenParenToken,
-            ')' => K::CloseParenToken,
-            '{' => K::OpenBraceToken,
-            '}' => K::CloseBraceToken,
-            ',' => K::CommaToken,
-            '.' => K::DotToken,
-            '@' => K::AtToken,
-            ':' => K::ColonToken,
-            '+' => K::PlusToken,
-            '-' => K::MinusToken,
-            '*' => K::StarToken,
-            '/' => K::SlashToken,
-            '^' => K::CaretToken,
-            '&' if self.take('&') => K::AndAndToken,
-            '&' => K::AmpersandToken,
-            '=' if self.take('=') => K::StrictEqualsToken,
-            '=' if self.take('>') => K::LambdaArrowToken,
-            '=' => K::EqualsToken,
-            '<' if self.take('>') => K::NotEqualsToken,
-            '<' if self.take('=') => K::LessThanOrEqualsToken,
-            '<' => K::LessThanToken,
-            '>' if self.take('=') => K::GreaterThanOrEqualsToken,
-            '>' => K::GreaterThanToken,
-            '|' if self.take('|') => K::OrOrToken,
-            _ => {
-                self.error = Some(D::UnrecognizedCharacter);
-                K::BadToken
-            }
-        }
+            b'(' => K::OpenParenToken,
+            b')' => K::CloseParenToken,
+            b'{' => K::OpenBraceToken,
+            b'}' => K::CloseBraceToken,
+            b',' => K::CommaToken,
+            b'.' => K::DotToken,
+            b'@' => K::AtToken,
+            b':' => K::ColonToken,
+            b'+' => K::PlusToken,
+            b'-' => K::MinusToken,
+            b'*' => K::StarToken,
+            b'/' => K::SlashToken,
+            b'^' => K::CaretToken,
+            b'&' if self.take(b'&') => K::AndAndToken,
+            b'&' => K::AmpersandToken,
+            b'=' if self.take(b'=') => K::StrictEqualsToken,
+            b'=' if self.take(b'>') => K::LambdaArrowToken,
+            b'=' => K::EqualsToken,
+            b'<' if self.take(b'>') => K::NotEqualsToken,
+            b'<' if self.take(b'=') => K::LessThanOrEqualsToken,
+            b'<' => K::LessThanToken,
+            b'>' if self.take(b'=') => K::GreaterThanOrEqualsToken,
+            b'>' => K::GreaterThanToken,
+            b'|' if self.take(b'|') => K::OrOrToken,
+            _ => return self.unrecognized(),
+        })
     }
 
     fn number(&mut self, mut decimal: bool) -> Element {
-        self.consume_while(|c| c.is_ascii_digit());
-        if !decimal && matches!(self.rest().as_bytes(), [b'.', b'0'..=b'9', ..]) {
+        self.consume_ascii(|b| b.is_ascii_digit());
+        if !decimal && matches!(self.rest(), [b'.', b'0'..=b'9', ..]) {
             decimal = true;
             self.advance_ascii(1);
-            self.consume_while(|c| c.is_ascii_digit());
+            self.consume_ascii(|b| b.is_ascii_digit());
         }
-        let exponent = match self.rest().as_bytes() {
+        let exponent = match self.rest() {
             [b'e' | b'E', b'0'..=b'9', ..] => 1,
             [b'e' | b'E', b'+' | b'-', b'0'..=b'9', ..] => 2,
             _ => 0,
         };
         if exponent > 0 {
             self.advance_ascii(exponent);
-            self.consume_while(|c| c.is_ascii_digit());
+            self.consume_ascii(|b| b.is_ascii_digit());
             Element::Token(K::ScientificLiteralToken)
         } else if decimal {
             Element::Token(K::DecimalLiteralToken)
@@ -324,33 +461,60 @@ impl<'s> Candidate<'s> {
         }
     }
 
-    fn delimited(&mut self, close: char, kind: K, error: D) -> Element {
-        while let Some(c) = self.rest().chars().next() {
-            if close != '"' && eol(c) {
-                break;
+    fn consume_content<const N: usize>(&mut self, stops: &[u8; N], multiline: bool) {
+        loop {
+            self.skip_until(stops);
+            if !matches!(self.rest().first(), Some(0x80..)) {
+                return;
             }
-            self.advance(c);
-            if c == close && !self.take(close) {
+            while matches!(self.rest().first(), Some(0x80..)) {
+                let c = self.unicode();
+                if !multiline && eol(c) {
+                    return;
+                }
+                self.advance_unicode(c);
+            }
+        }
+    }
+
+    fn delimited(&mut self, close: u8, kind: K, error: D) -> Element {
+        loop {
+            if close == b'"' {
+                self.consume_content(b"\"", true);
+            } else {
+                self.consume_content(&[close, b'\r', b'\n'], false);
+            }
+            if !self.take(close) {
+                self.error = Some(error);
+                return Element::Token(kind);
+            }
+            if !self.take(close) {
                 return Element::Token(kind);
             }
         }
-        self.error = Some(error);
-        Element::Token(kind)
     }
 
     fn block_comment(&mut self) -> Element {
         let mut depth = 1_u32;
-        while let Some(c) = self.rest().chars().next() {
-            self.advance(c);
-            if c == '/' && self.take('*') {
+        loop {
+            self.skip_until(b"/*\r\n");
+            let Some(&b) = self.rest().first() else { break };
+            if !b.is_ascii() {
+                let c = self.unicode();
+                self.advance_unicode(c);
+                self.line_break |= eol(c);
+                continue;
+            }
+            self.advance_ascii(1);
+            if b == b'/' && self.take(b'*') {
                 depth += 1;
-            } else if c == '*' && self.take('/') {
+            } else if b == b'*' && self.take(b'/') {
                 depth -= 1;
                 if depth == 0 {
                     return Element::Trivia(T::DelimitedCommentTrivia);
                 }
             } else {
-                self.line_break |= eol(c);
+                self.line_break |= CLASS[b as usize] == EOL;
             }
         }
         self.error = Some(D::UnterminatedDelimitedComment);
@@ -359,35 +523,42 @@ impl<'s> Candidate<'s> {
 }
 
 pub(crate) fn keyword(text: &str) -> K {
-    if !(2..=8).contains(&text.len()) {
-        return K::IdentifierToken;
-    }
-    let mut spelling = [0; 8];
-    let word = &mut spelling[..text.len()];
-    word.copy_from_slice(text.as_bytes());
-    word.make_ascii_uppercase();
-    match &*word {
-        b"DEFINE" => K::DefineKeyword,
-        b"EVALUATE" => K::EvaluateKeyword,
-        b"ORDER" => K::OrderKeyword,
-        b"BY" => K::ByKeyword,
-        b"START" => K::StartKeyword,
-        b"AT" => K::AtKeyword,
-        b"VAR" => K::VarKeyword,
-        b"RETURN" => K::ReturnKeyword,
-        b"MEASURE" => K::MeasureKeyword,
-        b"COLUMN" => K::ColumnKeyword,
-        b"TABLE" => K::TableKeyword,
-        b"FUNCTION" => K::FunctionKeyword,
-        b"WITH" => K::WithKeyword,
-        b"VISUAL" => K::VisualKeyword,
-        b"SHAPE" => K::ShapeKeyword,
-        b"AXIS" => K::AxisKeyword,
-        b"GROUP" => K::GroupKeyword,
-        b"TOTAL" => K::TotalKeyword,
-        b"DENSIFY" => K::DensifyKeyword,
-        b"IN" => K::InKeyword,
-        b"NOT" => K::NotKeyword,
+    let bytes = text.as_bytes();
+    let word = match bytes.len() {
+        2 => u16::from_le_bytes([bytes[0], bytes[1]]) as u64,
+        3 => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]) as u64,
+        4..=8 => {
+            // Overlapping loads agree in every shared byte, even for length 4.
+            let head = u32::from_le_bytes(*bytes.first_chunk().unwrap()) as u64;
+            let tail = u32::from_le_bytes(*bytes.last_chunk().unwrap()) as u64;
+            head | (tail << (8 * (bytes.len() - 4)))
+        }
+        _ => return K::IdentifierToken,
+    };
+    // Bare identifiers contain only ASCII letters, digits and '_'. Setting
+    // bit 5 lowercases letters and turns zero padding into spaces.
+    match &(word | 0x2020_2020_2020_2020).to_le_bytes() {
+        b"define  " => K::DefineKeyword,
+        b"evaluate" => K::EvaluateKeyword,
+        b"order   " => K::OrderKeyword,
+        b"by      " => K::ByKeyword,
+        b"start   " => K::StartKeyword,
+        b"at      " => K::AtKeyword,
+        b"var     " => K::VarKeyword,
+        b"return  " => K::ReturnKeyword,
+        b"measure " => K::MeasureKeyword,
+        b"column  " => K::ColumnKeyword,
+        b"table   " => K::TableKeyword,
+        b"function" => K::FunctionKeyword,
+        b"with    " => K::WithKeyword,
+        b"visual  " => K::VisualKeyword,
+        b"shape   " => K::ShapeKeyword,
+        b"axis    " => K::AxisKeyword,
+        b"group   " => K::GroupKeyword,
+        b"total   " => K::TotalKeyword,
+        b"densify " => K::DensifyKeyword,
+        b"in      " => K::InKeyword,
+        b"not     " => K::NotKeyword,
         _ => K::IdentifierToken,
     }
 }

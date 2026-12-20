@@ -2,175 +2,225 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
-// Pending continuations, not native stack frames. A binary tail is replaced
-// on every left-associative step; only genuinely nested work grows the stack.
+// The native budget counts *all* recursive calls, including tighter binary
+// operands. It is independent of the language's configurable nesting limit.
+const NATIVE_BUDGET: u8 = 32;
+const EXPR: u8 = 10;
+const NOT: u8 = 8;
+const UNARY: u8 = 3;
+
 #[derive(Debug)]
 pub(super) enum Frame {
-    Expr,
     Binary(u8),
-    Tail(usize, u8),
-    Unary,
-    Power(usize),
-    Reduce(usize, N, bool),
-    Element(List),
+    Tail(Mark, u8),
+    Power(Mark),
+    Reduce(Mark, N, bool),
     AfterElement(List),
-    Declaration(usize, Resync),
-    AfterDeclaration(usize, Resync, usize),
-    AfterReturn(usize, Resync, usize),
+    AfterDeclaration(Mark, Resync, Mark),
+    AfterReturn(Mark, Resync, Mark),
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct List {
-    mark: usize,
+    mark: Mark,
     kind: N,
     saved: Resync,
 }
 
 use Frame::*;
 
-impl Parser<'_> {
+impl<const CST: bool> Parser<'_, CST> {
     fn push(&mut self, frame: Frame) {
         self.work.frames.push(frame);
     }
 
     pub(super) fn expression(&mut self) {
-        self.push(Expr);
+        self.climb(EXPR, NATIVE_BUDGET);
+    }
+
+    fn climb(&mut self, max: u8, budget: u8) {
+        if budget == 0 {
+            self.spill(max);
+            return;
+        }
+        let mark = self.mark();
+        if max == EXPR && self.kind() == VarKeyword {
+            self.variables(mark, budget);
+            return;
+        }
+        self.operand(mark, max, budget);
+        while let Some((prec, kind)) = self.binary_op(max) {
+            self.climb(prec - 1, budget - 1);
+            self.finish_fixed::<3>(mark, kind);
+        }
+    }
+
+    #[inline]
+    fn binary_op(&mut self, max: u8) -> Option<(u8, N)> {
+        let k = self.kind();
+        let prec = k.binary_precedence();
+        if !(4..=max).contains(&prec) {
+            return None;
+        }
+        self.eat();
+        let kind = if k == InKeyword {
+            N::MembershipExpression
+        } else {
+            N::BinaryExpression
+        };
+        Some((prec, kind))
+    }
+
+    // Only climb enters the heap driver. Inline its operand dispatch so each
+    // caller can fold away the other mode's continuation handling.
+    #[inline(always)]
+    fn operand(&mut self, mark: Mark, max: u8, budget: u8) {
+        if max >= NOT && self.kind() == NotKeyword {
+            self.prefix(NOT, budget);
+            return;
+        }
+        while self.reject_keyword() {}
+        if matches!(self.kind(), PlusToken | MinusToken) {
+            self.prefix(UNARY, budget);
+            return;
+        }
+        if budget == 0 {
+            self.push(Power(mark));
+        }
+        self.primary(budget);
+        if budget != 0 {
+            self.power(mark, budget);
+        }
+    }
+
+    #[inline]
+    fn power(&mut self, mark: Mark, budget: u8) {
+        while self.eat_if(CaretToken) {
+            if !self.open(false) {
+                self.missing_expr();
+                self.finish_fixed::<3>(mark, N::BinaryExpression);
+                return;
+            }
+            if budget == 0 {
+                self.push(Power(mark));
+                self.push(Reduce(mark, N::BinaryExpression, true));
+                self.push(Binary(UNARY));
+                return;
+            }
+            self.climb(UNARY, budget - 1);
+            self.finish_fixed::<3>(mark, N::BinaryExpression);
+            self.depth -= 1;
+        }
+    }
+
+    #[cold]
+    fn spill(&mut self, max: u8) {
+        self.push(Binary(max));
         while let Some(frame) = self.work.frames.pop() {
             let mark = self.mark();
             match frame {
-                Expr if self.kind() == VarKeyword => {
-                    if self.open(false) {
-                        let saved = mem::replace(&mut self.resync, Resync::VarBlock);
-                        self.push(Declaration(mark, saved));
-                    } else {
-                        self.missing_expr();
-                    }
-                }
-                Expr => self.push(Binary(10)),
+                Binary(EXPR) if self.kind() == VarKeyword => self.variables(mark, 0),
                 Binary(max) => {
                     self.push(Tail(mark, max));
-                    if max >= 8 && self.kind() == NotKeyword {
-                        self.prefix(Binary(8));
-                    } else {
-                        self.push(Unary);
-                    }
+                    self.operand(mark, max, 0);
                 }
                 Tail(start, max) => {
-                    let k = self.kind();
-                    let prec = k.binary_precedence();
-                    if (4..=max).contains(&prec) {
-                        self.eat();
-                        let kind = if k == InKeyword {
-                            N::MembershipExpression
-                        } else {
-                            N::BinaryExpression
-                        };
+                    if let Some((prec, kind)) = self.binary_op(max) {
                         self.push(Tail(start, max));
                         self.push(Reduce(start, kind, false));
                         self.push(Binary(prec - 1));
                     }
                 }
-                Unary => {
-                    while self.reject_keyword() {}
-                    if matches!(self.kind(), PlusToken | MinusToken) {
-                        self.prefix(Unary);
-                    } else {
-                        self.push(Power(mark));
-                        self.primary();
-                    }
-                }
-                Power(start) => {
-                    if self.eat_if(CaretToken) {
-                        if self.open(false) {
-                            self.push(Power(start));
-                            self.push(Reduce(start, N::BinaryExpression, true));
-                            self.push(Unary);
-                        } else {
-                            self.missing_expr();
-                            self.finish(start, N::BinaryExpression);
-                        }
-                    }
-                }
+                Power(start) => self.power(start, 0),
                 Reduce(start, kind, close) => {
                     self.finish(start, kind);
                     if close {
                         self.depth -= 1;
                     }
                 }
-                Element(list) => {
-                    self.push(AfterElement(list));
-                    if list.kind == N::ArgumentList {
-                        if matches!(self.kind(), CommaToken | CloseParenToken) {
-                            self.finish(mark, N::OmittedArgument);
-                            continue;
-                        }
-                        self.push(Reduce(mark, N::Argument, false));
-                    }
-                    self.push(Expr);
-                }
                 AfterElement(mut list) => {
-                    let close = if list.kind == N::TableConstructorExpression {
-                        CloseBraceToken
-                    } else {
-                        CloseParenToken
-                    };
-                    if self.kind() != CommaToken && self.kind() != close {
-                        self.recover(false);
+                    if self.next_element(&mut list) {
+                        self.elements(list, 0);
                     }
-                    if self.eat_if(CommaToken) {
-                        if list.kind == N::ParenthesizedExpression {
-                            self.lists += 1;
-                            list.kind = N::RowConstructorExpression;
-                        }
-                        self.push(Element(list));
-                    } else {
-                        self.close_list(list);
-                    }
-                }
-                Declaration(start, saved) => {
-                    self.variable_header();
-                    self.push(AfterDeclaration(start, saved, mark));
-                    self.push(Expr);
                 }
                 AfterDeclaration(start, saved, decl) => {
-                    self.finish(decl, N::VariableDeclaration);
-                    self.recover(false);
-                    if self.kind() == VarKeyword {
-                        self.push(Declaration(start, saved));
-                    } else {
-                        self.push(AfterReturn(start, saved, self.mark()));
-                        if self.eat_if(ReturnKeyword) {
-                            self.push(Expr);
-                        } else {
-                            self.missing_token(
-                                ReturnKeyword,
-                                Some((D::ReturnExpected, self.insertion())),
-                            );
-                            self.finish(self.mark(), N::MissingExpression);
-                        }
-                    }
+                    self.finish_declaration(decl);
+                    self.declarations(start, saved, 0);
                 }
-                AfterReturn(start, saved, ret) => {
-                    self.finish(ret, N::ReturnClause);
-                    self.finish(start, N::VariableExpression);
-                    self.resync = saved;
-                    self.depth -= 1;
-                }
+                AfterReturn(start, saved, ret) => self.finish_variables(start, saved, ret),
             }
         }
     }
 
-    fn prefix(&mut self, operand: Frame) {
-        if self.open(false) {
-            self.push(Reduce(self.mark(), N::PrefixUnaryExpression, true));
-            self.eat();
-            self.push(operand);
-        } else {
+    fn variables(&mut self, mark: Mark, budget: u8) {
+        if !self.open(false) {
             self.missing_expr();
+            return;
+        }
+        let saved = mem::replace(&mut self.resync, Resync::VarBlock);
+        self.declarations(mark, saved, budget);
+    }
+
+    fn declarations(&mut self, mark: Mark, saved: Resync, budget: u8) {
+        while self.kind() == VarKeyword {
+            let decl = self.mark();
+            self.variable_header();
+            if budget == 0 {
+                self.push(AfterDeclaration(mark, saved, decl));
+                self.push(Binary(EXPR));
+                return;
+            }
+            self.climb(EXPR, budget - 1);
+            self.finish_declaration(decl);
+        }
+        let ret = self.mark();
+        if self.eat_if(ReturnKeyword) {
+            if budget == 0 {
+                self.push(AfterReturn(mark, saved, ret));
+                self.push(Binary(EXPR));
+                return;
+            }
+            self.climb(EXPR, budget - 1);
+        } else {
+            self.missing_token(ReturnKeyword, Some((D::ReturnExpected, self.insertion())));
+            self.finish(self.mark(), N::MissingExpression);
+        }
+        self.finish_variables(mark, saved, ret);
+    }
+
+    fn finish_declaration(&mut self, decl: Mark) {
+        self.finish(decl, N::VariableDeclaration);
+        if !matches!(self.kind(), VarKeyword | ReturnKeyword) {
+            self.recover(false);
         }
     }
 
-    fn primary(&mut self) {
+    fn finish_variables(&mut self, mark: Mark, saved: Resync, ret: Mark) {
+        self.finish_fixed::<2>(ret, N::ReturnClause);
+        self.finish(mark, N::VariableExpression);
+        self.resync = saved;
+        self.depth -= 1;
+    }
+
+    fn prefix(&mut self, max: u8, budget: u8) {
+        if !self.open(false) {
+            self.missing_expr();
+            return;
+        }
+        let mark = self.mark();
+        self.eat();
+        if budget == 0 {
+            self.push(Reduce(mark, N::PrefixUnaryExpression, true));
+            self.push(Binary(max));
+        } else {
+            self.climb(max, budget - 1);
+            self.finish_fixed::<2>(mark, N::PrefixUnaryExpression);
+            self.depth -= 1;
+        }
+    }
+
+    #[inline(always)]
+    fn primary(&mut self, budget: u8) {
         let mark = self.mark();
         loop {
             let k = self.kind();
@@ -179,12 +229,12 @@ impl Parser<'_> {
                     self.atom(N::LiteralExpression);
                 }
                 IdentifierToken | QuotedIdentifierToken | BracketedIdentifierToken | DotToken => {
-                    self.name_or_call()
+                    self.name_or_call(budget)
                 }
-                TotalKeyword if !self.query_boundary() => self.name_or_call(),
-                OpenParenToken => self.open_list(N::ParenthesizedExpression),
-                OpenBraceToken => self.open_list(N::TableConstructorExpression),
-                NotKeyword => self.prefix(Binary(8)),
+                TotalKeyword if !self.query_boundary() => self.name_or_call(budget),
+                OpenParenToken => self.open_list(N::ParenthesizedExpression, budget),
+                OpenBraceToken => self.open_list(N::TableConstructorExpression, budget),
+                NotKeyword => self.prefix(NOT, budget),
                 AtToken
                     if self.peek(1) == IdentifierToken
                         || (matches!(self.peek(1), GroupKeyword | TotalKeyword)
@@ -192,7 +242,7 @@ impl Parser<'_> {
                 {
                     self.eat();
                     self.atom(N::IdentifierName);
-                    self.finish(mark, N::PrefixUnaryExpression);
+                    self.finish_fixed::<2>(mark, N::PrefixUnaryExpression);
                 }
                 CloseParenToken | CloseBraceToken | CommaToken | ReturnKeyword | EndOfFileToken
                 | VarKeyword => self.missing_expr(),
@@ -213,7 +263,7 @@ impl Parser<'_> {
         }
     }
 
-    fn open_list(&mut self, kind: N) {
+    fn open_list(&mut self, kind: N, budget: u8) {
         let list = List {
             mark: self.mark(),
             kind,
@@ -254,7 +304,52 @@ impl Parser<'_> {
                 return;
             }
         }
-        self.push(Element(list));
+        self.elements(list, budget);
+    }
+
+    fn elements(&mut self, mut list: List, budget: u8) {
+        loop {
+            let mark = self.mark();
+            let argument = list.kind == N::ArgumentList;
+            if argument && matches!(self.kind(), CommaToken | CloseParenToken) {
+                self.finish(mark, N::OmittedArgument);
+            } else if budget == 0 {
+                self.push(AfterElement(list));
+                if argument {
+                    self.push(Reduce(mark, N::Argument, false));
+                }
+                self.push(Binary(EXPR));
+                return;
+            } else {
+                self.climb(EXPR, budget - 1);
+                if argument {
+                    self.finish_fixed::<1>(mark, N::Argument);
+                }
+            }
+            if !self.next_element(&mut list) {
+                return;
+            }
+        }
+    }
+
+    fn next_element(&mut self, list: &mut List) -> bool {
+        let close = if list.kind == N::TableConstructorExpression {
+            CloseBraceToken
+        } else {
+            CloseParenToken
+        };
+        if self.kind() != CommaToken && self.kind() != close {
+            self.recover(false);
+        }
+        if !self.eat_if(CommaToken) {
+            self.close_list(*list);
+            return false;
+        }
+        if list.kind == N::ParenthesizedExpression {
+            self.lists += 1;
+            list.kind = N::RowConstructorExpression;
+        }
+        true
     }
 
     fn close_list(&mut self, list: List) {
@@ -273,66 +368,65 @@ impl Parser<'_> {
         self.finish(list.mark, list.kind);
     }
 
-    pub(super) fn atom(&mut self, kind: N) -> NodeId {
-        let mark = self.mark();
-        self.eat();
-        self.finish(mark, kind)
-    }
-    pub(super) fn name(&mut self) -> NodeId {
+    pub(super) fn name(&mut self) -> (NodeId, N) {
         match self.kind() {
-            QuotedIdentifierToken => return self.atom(N::QuotedName),
-            BracketedIdentifierToken => return self.atom(N::BracketedName),
+            QuotedIdentifierToken => return (self.atom(N::QuotedName), N::QuotedName),
+            BracketedIdentifierToken => return (self.atom(N::BracketedName), N::BracketedName),
             _ => {}
         }
         let mark = self.mark();
-        if self.kind() == DotToken {
+        let first = if self.kind() == DotToken {
             self.missing_token(
                 IdentifierToken,
                 Some((D::EmptyDottedSegment, self.insertion())),
             );
+            self.finish_fixed::<1>(mark, N::IdentifierName)
         } else {
-            self.eat();
-        }
-        let first = self.finish(mark, N::IdentifierName);
+            self.atom(N::IdentifierName)
+        };
         if self.kind() != DotToken {
-            return first;
+            return (first, N::IdentifierName);
         }
         while self.eat_if(DotToken) {
-            let segment = self.mark();
             if self.kind() == IdentifierToken
                 || (self.kind() == TotalKeyword && !self.query_boundary())
             {
-                self.eat();
+                self.atom(N::IdentifierName);
             } else {
+                let segment = self.mark();
                 self.missing_token(
                     IdentifierToken,
                     Some((D::EmptyDottedSegment, self.insertion())),
                 );
+                self.finish_fixed::<1>(segment, N::IdentifierName);
             }
-            self.finish(segment, N::IdentifierName);
         }
-        self.finish(mark, N::DottedName)
+        (self.finish(mark, N::DottedName), N::DottedName)
     }
-    fn name_or_call(&mut self) {
+    fn name_or_call(&mut self, budget: u8) {
         let mark = self.mark();
         let start = self.span().start;
-        let id = self.name();
+        let (id, kind) = self.name();
         let span = TextSpan::bounds(start, self.last_end.unwrap());
-        let kind = self.tree.nodes[id.index()].kind;
         match self.kind() {
             BracketedIdentifierToken => {
                 if kind == N::DottedName {
                     self.diagnose(Owner::Node(id), D::DottedNameCannotQualify, span);
                 }
                 self.atom(N::BracketedName);
-                self.finish(mark, N::QualifiedName);
+                self.finish_fixed::<2>(mark, N::QualifiedName);
             }
             OpenParenToken => {
                 if matches!(kind, N::QuotedName | N::BracketedName) {
                     self.diagnose(Owner::Node(id), D::NotCallable, span);
                 }
-                self.push(Reduce(mark, N::CallExpression, false));
-                self.open_list(N::ArgumentList);
+                if budget == 0 {
+                    self.push(Reduce(mark, N::CallExpression, false));
+                }
+                self.open_list(N::ArgumentList, budget);
+                if budget != 0 {
+                    self.finish_fixed::<2>(mark, N::CallExpression);
+                }
             }
             _ if kind == N::DottedName => {
                 self.diagnose(Owner::Node(id), D::DottedNameNotCallable, span)

@@ -4,14 +4,6 @@ use crate::{
 use alloc::{string::String, vec::Vec};
 use core::iter;
 
-// Separate the visit to a token from its expansion so a leading skipped
-// run is visited in source order, before the token that owns it.
-enum Visit {
-    Child(TaggedChild),
-    Token(TokenId),
-    Trivia(u32),
-}
-
 impl ParseArena {
     pub fn token_parent(&self, token: TokenId) -> Option<NodeId> {
         self.token_parents.get(token.index()).copied().flatten()
@@ -25,57 +17,52 @@ impl ParseArena {
         self.ancestors_and_self(node).skip(1)
     }
 
-    fn walk(
-        &self,
-        node: NodeId,
-        structured: bool,
-        trivia: bool,
-    ) -> impl Iterator<Item = Visit> + '_ {
-        let mut stack: Vec<_> = self
-            .children(node)
-            .iter()
-            .rev()
-            .copied()
-            .map(Visit::Child)
-            .collect();
+    // Keep one continuation per branching ancestor, not one per sibling.
+    // Reverse sibling order also lets end-position lookup backtrack past empty nodes.
+    fn walk<const REVERSE: bool>(&self, node: NodeId) -> impl Iterator<Item = TaggedChild> + '_ {
+        let mut children = self.children(node);
+        let mut stack: [&[TaggedChild]; 64] = [&[]; 64];
+        let mut depth = 0usize;
+        let mut spill = Vec::new();
         iter::from_fn(move || {
-            loop {
-                let visit = stack.pop()?;
-                match visit {
-                    Visit::Child(child) => {
-                        if let Some(id) = child.node() {
-                            stack.extend(self.children(id).iter().rev().copied().map(Visit::Child));
-                        } else {
-                            let id = child.token().unwrap();
-                            if !trivia && !structured {
-                                return Some(Visit::Token(id));
-                            }
-                            let t = self.tokens[id.index()];
-                            let end = t.trailing_start + self.trivia(id).1.len() as u32;
-                            stack.extend((t.trailing_start..end).rev().map(Visit::Trivia));
-                            stack.push(Visit::Token(id));
-                            stack.extend(
-                                (t.leading_start..t.trailing_start).rev().map(Visit::Trivia),
-                            );
-                            continue;
-                        }
-                    }
-                    Visit::Trivia(i) => {
-                        if structured
-                            && self.trivia[i as usize].kind == TriviaKind::SkippedTokensTrivia
-                            && let Some(n) = self.structure(i)
-                        {
-                            stack.push(Visit::Child(n.into()));
-                        }
-                        if !trivia {
-                            continue;
-                        }
-                    }
-                    Visit::Token(_) => {}
-                }
-                return Some(visit);
+            if children.is_empty() {
+                children = if let Some(rest) = spill.pop() {
+                    rest
+                } else {
+                    depth = depth.checked_sub(1)?;
+                    stack[depth]
+                };
             }
+            let (&child, rest) = if REVERSE {
+                children.split_last()?
+            } else {
+                children.split_first()?
+            };
+            children = rest;
+            if let Some(id) = child.node() {
+                if !rest.is_empty() {
+                    if depth < stack.len() {
+                        stack[depth] = rest;
+                        depth += 1;
+                    } else {
+                        spill.push(rest);
+                    }
+                }
+                children = self.children(id);
+            }
+            Some(child)
         })
+    }
+
+    fn skipped_run(&self, id: TokenId) -> Option<NodeId> {
+        let t = &self.tokens[id.index()];
+        if t.leading_start != t.trailing_start
+            && self.trivia[t.leading_start as usize].kind == TriviaKind::SkippedTokensTrivia
+        {
+            self.structure(t.leading_start)
+        } else {
+            None
+        }
     }
 
     /// Depth-first preorder excluding `node`. Structured mode enters skipped
@@ -85,10 +72,16 @@ impl ParseArena {
         node: NodeId,
         structured: bool,
     ) -> impl Iterator<Item = TaggedChild> + '_ {
-        self.walk(node, structured, false).map(|item| match item {
-            Visit::Child(c) => c,
-            Visit::Token(t) => t.into(),
-            Visit::Trivia(_) => unreachable!(),
+        let structured = structured && self.nodes[node.index()].contains_recovery;
+        self.walk::<false>(node).flat_map(move |child| {
+            // Skipped runs contain only tokens and precede their owner.
+            let run = child
+                .token()
+                .filter(|_| structured)
+                .and_then(|t| self.skipped_run(t));
+            run.into_iter()
+                .flat_map(|n| iter::once(n.into()).chain(self.children(n).iter().copied()))
+                .chain([child])
         })
     }
     pub fn descendant_nodes(
@@ -96,8 +89,16 @@ impl ParseArena {
         node: NodeId,
         structured: bool,
     ) -> impl Iterator<Item = NodeId> + '_ {
-        self.descendant_nodes_and_tokens(node, structured)
-            .filter_map(TaggedChild::node)
+        let structured = structured && self.nodes[node.index()].contains_recovery;
+        self.walk::<false>(node).filter_map(move |child| {
+            child.node().or_else(|| {
+                if structured {
+                    self.skipped_run(child.token()?)
+                } else {
+                    None
+                }
+            })
+        })
     }
     pub fn descendant_tokens(
         &self,
@@ -112,11 +113,31 @@ impl ParseArena {
         node: NodeId,
         structured: bool,
     ) -> impl Iterator<Item = &Trivia> {
-        self.walk(node, structured, true).filter_map(|v| match v {
-            Visit::Trivia(i) => Some(&self.trivia[i as usize]),
-            _ => None,
-        })
+        let structured = structured && self.nodes[node.index()].contains_recovery;
+        self.walk::<false>(node)
+            .filter_map(TaggedChild::token)
+            .flat_map(move |id| {
+                let run = if structured {
+                    self.skipped_run(id)
+                } else {
+                    None
+                };
+                let (wrapper, rest) = self.token_trivia(id).split_at(usize::from(run.is_some()));
+                wrapper
+                    .iter()
+                    .chain(run.into_iter().flat_map(|n| {
+                        self.children(n)
+                            .iter()
+                            .flat_map(|c| self.token_trivia(c.token().unwrap()))
+                    }))
+                    .chain(rest)
+            })
     }
+
+    fn token_trivia(&self, id: TokenId) -> &[Trivia] {
+        &self.trivia[self.tokens[id.index()].leading_start as usize..self.trivia_end(id.index())]
+    }
+
     pub fn diagnostics(&self) -> impl ExactSizeIterator<Item = &Diagnostic> {
         self.diagnostics.iter()
     }
@@ -124,19 +145,51 @@ impl ParseArena {
     /// Reconstruct through the actual tokens and trivia, not a source slice.
     pub fn to_full_string(&self, node: NodeId, source: &str) -> String {
         let mut text = String::with_capacity(self.nodes[node.index()].full_span.length as usize);
-        for item in self.walk(node, true, true) {
-            let span = match item {
-                Visit::Token(t) => self.tokens[t.index()].span,
-                Visit::Trivia(i)
-                    if self.trivia[i as usize].kind != TriviaKind::SkippedTokensTrivia =>
-                {
-                    self.trivia[i as usize].span
-                }
-                _ => continue,
-            };
-            text.push_str(span.text(source));
-        }
+        self.write_full_text(node, source, &mut text);
         text
+    }
+
+    /// Append the node's tokens and trivia to a reusable output buffer.
+    pub fn write_full_text(&self, node: NodeId, source: &str, text: &mut String) {
+        let n = &self.nodes[node.index()];
+        if n.full_span.length == 0 {
+            return;
+        }
+        text.reserve(n.full_span.length as usize);
+        if n.contains_recovery {
+            for id in self.descendant_tokens(node, true) {
+                self.write_token::<true>(id.index(), source, text);
+            }
+        } else {
+            // Without recovery, accepted tokens are contiguous in storage.
+            let range = if Some(node) == self.root() {
+                0..self.tokens.len()
+            } else {
+                self.edge_token(node, true).index()..self.edge_token(node, false).index() + 1
+            };
+            for i in range {
+                self.write_token::<false>(i, source, text);
+            }
+        }
+    }
+
+    fn write_token<const RECOVERY: bool>(&self, i: usize, source: &str, text: &mut String) {
+        let token = &self.tokens[i];
+        let end = self.trivia_end(i);
+        if token.leading_start as usize == end {
+            text.push_str(token.span.text(source));
+            return;
+        }
+        let split = token.trailing_start as usize;
+        for v in &self.trivia[token.leading_start as usize..split] {
+            if !RECOVERY || v.kind != TriviaKind::SkippedTokensTrivia {
+                text.push_str(v.span.text(source));
+            }
+        }
+        text.push_str(token.span.text(source));
+        for v in &self.trivia[split..end] {
+            text.push_str(v.span.text(source));
+        }
     }
 
     pub fn full_span(&self, child: TaggedChild) -> TextSpan {
@@ -147,15 +200,18 @@ impl ParseArena {
         }
     }
 
-    /// Exclude outer trivia, ignoring missing and other zero-full-width leaves.
-    pub fn trimmed_span(&self, node: NodeId) -> TextSpan {
-        let full = self.nodes[node.index()].full_span;
-        if full.length == 0 {
-            return full;
-        }
-        let edge = |mut id: NodeId, first: bool| loop {
+    // A nonempty node always has a nonempty leaf on each edge.
+    fn edge_token(&self, mut id: NodeId, first: bool) -> TokenId {
+        loop {
             let children = self.children(id);
-            let nonempty = |c: &&TaggedChild| self.full_span(**c).length != 0;
+            let nonempty = |c: &&TaggedChild| {
+                if let Some(n) = c.node() {
+                    self.nodes[n.index()].full_span.length != 0
+                } else {
+                    let t = c.token().unwrap();
+                    self.tokens[t.index()].span.length != 0 || self.token_full_span(t).length != 0
+                }
+            };
             let child = if first {
                 children.iter().find(nonempty)
             } else {
@@ -163,11 +219,24 @@ impl ParseArena {
             }
             .unwrap();
             if let Some(t) = child.token() {
-                break self.tokens[t.index()].span;
+                return t;
             }
             id = child.node().unwrap();
-        };
-        TextSpan::bounds(edge(node, true).start, edge(node, false).end())
+        }
+    }
+
+    /// Exclude outer trivia, ignoring missing and other zero-full-width leaves.
+    pub fn trimmed_span(&self, node: NodeId) -> TextSpan {
+        let full = self.nodes[node.index()].full_span;
+        if full.length == 0 || self.trivia.is_empty() {
+            return full;
+        }
+        let first = self.edge_token(node, true);
+        let last = self.edge_token(node, false);
+        TextSpan::bounds(
+            self.tokens[first.index()].span.start,
+            self.tokens[last.index()].span.end(),
+        )
     }
 
     /// Byte offsets in outer trivia select its owner unless `inside_trivia`
@@ -183,23 +252,23 @@ impl ParseArena {
             return None;
         }
         if position == full.end() {
-            // Start at the right edge (usually EOF). Keep earlier siblings
-            // only for backtracking past tokenless recovery nodes.
-            let mut children = self.children(node);
-            let mut pending = Vec::new();
-            loop {
-                if let Some((child, rest)) = children.split_last() {
-                    if let Some(t) = child.token() {
-                        return Some(t);
-                    }
-                    if !rest.is_empty() {
-                        pending.push(rest);
-                    }
-                    children = self.children(child.node()?);
-                } else {
-                    children = pending.pop()?;
+            if let Some(t) = self.children(node).last()?.token() {
+                return Some(t);
+            }
+            return self.walk::<true>(node).find_map(TaggedChild::token);
+        }
+        // Skipped tokens can overlap their owner or straddle missing tokens.
+        // Otherwise token ends are sorted and only the preceding token can
+        // own the position as trailing trivia.
+        if self.skipped.is_empty() {
+            let i = self.tokens.partition_point(|t| t.span.end() <= position);
+            if i != 0 && position < self.tokens.get(i)?.span.start {
+                let prev = TokenId::new((i - 1) as u32)?;
+                if position < self.token_full_span(prev).end() {
+                    return Some(prev);
                 }
             }
+            return TokenId::new(i as u32);
         }
         loop {
             let children = self.children(node);

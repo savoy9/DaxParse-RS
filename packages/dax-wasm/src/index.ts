@@ -86,11 +86,12 @@ function checked<T>(operation: () => T): T {
     }
 }
 
-function pack(edits: readonly TextEdit[]): [Uint32Array, string] {
+function pack(edits: readonly TextEdit[], single?: Uint32Array): [Uint32Array, string] {
     if (!Array.isArray(edits)) throw new TypeError('Expected an array of edits');
-    const ranges = new Uint32Array(3 * edits.length);
+    const count = edits.length;
+    const ranges = count === 1 && single ? single : new Uint32Array(3 * count);
     let replacements = '';
-    for (let i = 0; i < edits.length; i++) {
+    for (let i = 0; i < count; i++) {
         const { start, length, replacement } = edits[i];
         ranges[3 * i] = unit(start);
         ranges[3 * i + 1] = unit(length);
@@ -105,19 +106,24 @@ export function applyEdits(source: string, edits: readonly TextEdit[]): string {
     return checked(() => wasm.apply_edits(text(source), ranges, replacements));
 }
 
+function parseArgs(source: string, {
+    sourceKind = 'Expression', allowLeadingEquals = false, maxDepth = 256,
+}: ParseOptions = {}) {
+    const kind = kinds.indexOf(sourceKind);
+    if (kind < 0) throw new RangeError('Unknown DAX source kind');
+    if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 256) {
+        throw new RangeError('maxDepth must be an integer in 0..256');
+    }
+    if (typeof allowLeadingEquals !== 'boolean') throw new TypeError('Expected a boolean');
+    return [text(source), kind, allowLeadingEquals, maxDepth] as const;
+}
+
 export class DaxDocument {
     #handle?: wasm.DaxDocument;
+    #singleEdit?: Uint32Array;
 
-    constructor(source: string, {
-        sourceKind = 'Expression', allowLeadingEquals = false, maxDepth = 256,
-    }: ParseOptions = {}) {
-        const kind = kinds.indexOf(sourceKind);
-        if (kind < 0) throw new RangeError('Unknown DAX source kind');
-        if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 256) {
-            throw new RangeError('maxDepth must be an integer in 0..256');
-        }
-        if (typeof allowLeadingEquals !== 'boolean') throw new TypeError('Expected a boolean');
-        this.#handle = new wasm.DaxDocument(text(source), kind, allowLeadingEquals, maxDepth);
+    constructor(source: string, options?: ParseOptions) {
+        this.#handle = new wasm.DaxDocument(...parseArgs(source, options));
     }
 
     get #doc(): wasm.DaxDocument {
@@ -130,7 +136,8 @@ export class DaxDocument {
     }
     update(source: string): void { this.#doc.update(text(source)); }
     applyEdits(edits: readonly TextEdit[]): void {
-        const [ranges, replacements] = pack(edits);
+        const [ranges, replacements] = pack(edits, this.#singleEdit);
+        if (ranges.length === 3) this.#singleEdit = ranges;
         checked(() => this.#doc.apply_edits(ranges, replacements));
     }
     render(): string { return this.#doc.render(); }
@@ -152,19 +159,15 @@ export class DaxDocument {
 export interface DaxDocument extends Disposable {}
 if (Symbol.dispose) DaxDocument.prototype[Symbol.dispose] = DaxDocument.prototype.free;
 
-function once<T>(source: string, options: ParseOptions | undefined, read: (doc: DaxDocument) => T): T {
-    const doc = new DaxDocument(source, options);
-    try { return read(doc); } finally { doc.free(); }
-}
-
 export function parse(source: string, options?: ParseOptions): ParseResult {
-    return once(source, options, doc => ({ valid: doc.valid(), diagnostics: doc.diagnostics() }));
+    return JSON.parse(wasm.parse(...parseArgs(source, options)));
 }
 export function validate(source: string, options?: ParseOptions): boolean {
-    return once(source, options, doc => doc.valid());
+    return wasm.validate(...parseArgs(source, options));
 }
 export function references(source: string, options?: ParseOptions): Reference[] {
-    return once(source, options, doc => doc.references());
+    const doc = new DaxDocument(source, options);
+    try { return doc.references(); } finally { doc.free(); }
 }
 export function lex(source: string): LexResult { return JSON.parse(wasm.lex(text(source))); }
 /** Facts for the first token, or EOF for trivia-only input. */

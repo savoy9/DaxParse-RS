@@ -188,6 +188,32 @@ fn table_and_udf_introducers_can_own_pending_directives() {
 }
 
 #[test]
+fn reusable_references_restore_shadowed_bindings_across_spills() {
+    let mut src = String::new();
+    for i in 0..64 {
+        src.push_str(&format!("VAR v{i} = 1 "));
+    }
+    src.push_str("RETURN F(VAR V17 = v17 VAR v17 = V17 RETURN v17, v17, V0)");
+    let tree = parse(&src, Default::default());
+    assert!(tree.diagnostics.is_empty());
+    let root = tree.root().unwrap();
+    let vars = tree
+        .descendant_nodes(root, false)
+        .filter(|id| tree.nodes[id.index()].kind == NodeKind::VariableDeclaration)
+        .collect::<Vec<_>>();
+    let mut out = Vec::with_capacity(6);
+    tree.references_into(root, &src, &mut out);
+    assert_eq!(out, tree.references(&src).collect::<Vec<_>>());
+    assert_eq!(
+        out.iter().filter_map(|r| r.declaration).collect::<Vec<_>>(),
+        [vars[17], vars[64], vars[65], vars[17], vars[0]]
+    );
+    tree.references_into(vars[64], &src, &mut out);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].kind, Table);
+}
+
+#[test]
 fn many_bindings_keep_outer_names_visible_after_shadowing() {
     use std::fmt::Write;
     let mut src = String::new();

@@ -91,6 +91,17 @@ fn subspan_rejects_crossings_conflicts_and_invalid_utf8_without_writing() {
 }
 
 #[test]
+fn two_edits_order_by_offset_then_insertion_and_keep_ties_stable() {
+    for (edits, expected) in [
+        ([edit(5, 0, ")"), edit(1, 0, "(")], "a(😀)"),
+        ([edit(1, 4, "X"), edit(1, 0, "Y")], "aYX"),
+        ([edit(1, 0, "X"), edit(1, 0, "Y")], "aXY😀"),
+    ] {
+        assert_eq!(apply_edits("a😀", &edits).unwrap(), expected);
+    }
+}
+
+#[test]
 fn insertions_keep_input_order_before_replacements_at_the_same_offset() {
     let edits = [
         edit(5, 0, "!"),

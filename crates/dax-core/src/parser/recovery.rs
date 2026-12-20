@@ -1,17 +1,20 @@
 use super::*;
+use crate::facts::{IDENTIFIERS, KEYWORDS, LITERALS, token_set};
 use K::*;
 use core::option::Option::None;
 
-impl Parser<'_> {
-    fn primary_start(kind: K) -> bool {
-        kind.is_literal()
-            || kind.is_identifier()
-            || matches!(
-                kind,
-                DotToken | OpenParenToken | OpenBraceToken | NotKeyword
-            )
-    }
+const PRIMARY: u64 =
+    LITERALS | IDENTIFIERS | token_set(&[DotToken, OpenParenToken, OpenBraceToken, NotKeyword]);
+const STATEMENT: u64 = token_set(&[DefineKeyword, EvaluateKeyword, OrderKeyword, StartKeyword]);
+const DEFINITION: u64 = token_set(&[MeasureKeyword, ColumnKeyword, TableKeyword, FunctionKeyword]);
+const DEFINITION_BOUNDARY: u64 =
+    DEFINITION | token_set(&[VarKeyword, EvaluateKeyword, DefineKeyword]);
+const PARAMETERS: u64 = token_set(&[CommaToken, CloseParenToken, LambdaArrowToken]);
+const SHAPE: u64 = token_set(&[AxisKeyword, GroupKeyword, TotalKeyword, DensifyKeyword]);
+const REJECTED_KEYWORDS: u64 =
+    KEYWORDS & !token_set(&[VarKeyword, ReturnKeyword, NotKeyword, TotalKeyword]);
 
+impl<const CST: bool> Parser<'_, CST> {
     pub(super) fn annotation(&self) -> bool {
         self.kind() == IdentifierToken
             && self.peek(1) == EqualsToken
@@ -54,29 +57,24 @@ impl Parser<'_> {
         match self.peek(1) {
             OpenParenToken | DotToken => false,
             BracketedIdentifierToken => !self.adjacent(),
-            IdentifierToken => !self.work.input.tokens[self.index + 1]
+            IdentifierToken => !self
+                .input_token(self.index + 1)
                 .span
                 .text(self.source)
                 .eq_ignore_ascii_case("BLANKS"),
             VarKeyword => self.resync != Resync::VarBlock,
-            k => Self::primary_start(k) || k == AtToken,
+            k => k.in_set(const { PRIMARY | token_set(&[AtToken]) }),
         }
     }
     fn statement_boundary(&self) -> bool {
-        matches!(
-            self.kind(),
-            DefineKeyword | EvaluateKeyword | OrderKeyword | StartKeyword
-        ) || self.with_visual()
+        self.kind().in_set(STATEMENT) || self.with_visual()
     }
     pub(super) fn query_boundary(&self) -> bool {
         self.options.source_kind == SourceKind::Query
             && self.parens == 0
             && self.braces == 0
-            && (self.statement_boundary()
-                || matches!(
-                    self.kind(),
-                    MeasureKeyword | ColumnKeyword | TableKeyword | FunctionKeyword
-                )
+            && (self.kind().in_set(STATEMENT | DEFINITION)
+                || self.with_visual()
                 || (self.defining && self.contextual_definition())
                 || self.visual_boundary())
     }
@@ -100,35 +98,27 @@ impl Parser<'_> {
                         && self.braces == 0)
                     || self.query_boundary()
             }
-            Resync::Parameters => matches!(k, CommaToken | CloseParenToken | LambdaArrowToken),
+            Resync::Parameters => k.in_set(PARAMETERS),
             Resync::Definition => {
-                matches!(
-                    k,
-                    MeasureKeyword
-                        | ColumnKeyword
-                        | TableKeyword
-                        | VarKeyword
-                        | FunctionKeyword
-                        | EvaluateKeyword
-                        | DefineKeyword
-                ) || self.with_visual()
-                    || self.contextual_definition()
+                k.in_set(DEFINITION_BOUNDARY) || self.with_visual() || self.contextual_definition()
             }
             Resync::Statement => self.statement_boundary(),
             Resync::ClauseList => {
                 k == CommaToken || self.statement_boundary() || self.visual_boundary()
             }
-            Resync::Shape => {
-                matches!(
-                    k,
-                    AxisKeyword | GroupKeyword | TotalKeyword | DensifyKeyword
-                ) || self.statement_boundary()
-            }
+            Resync::Shape => k.in_set(SHAPE | STATEMENT) || self.with_visual(),
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn skip(&mut self, error: Option<D>) {
         let span = self.span();
+        if !CST {
+            self.skip_diagnostics(error, span);
+            return;
+        }
+        self.begin_recovery();
         let token = self.copy_token(false);
         if let Some(code) = error {
             self.diagnose(Owner::Token(token), code, span);
@@ -136,15 +126,15 @@ impl Parser<'_> {
         self.work.skipped.push(token.into());
     }
     pub(super) fn run_span(&self, start: usize) -> TextSpan {
-        let input = &self.work.input.tokens;
-        TextSpan::bounds(input[start].span.start, input[self.index - 1].span.end())
+        TextSpan::bounds(
+            self.input_token(start).span.start,
+            self.input_token(self.index - 1).span.end(),
+        )
     }
     pub(super) fn end_run(&mut self, start: usize, code: D) {
         if self.index == start
             || (code == D::UnexpectedTokensSkipped
-                && self.work.input.tokens[start..self.index]
-                    .iter()
-                    .all(|t| t.owns_diagnostics))
+                && (start..self.index).all(|i| self.input_token(i).owns_diagnostics))
         {
             return;
         }
@@ -154,11 +144,13 @@ impl Parser<'_> {
             span: self.run_span(start),
         });
     }
+    #[cold]
+    #[inline(never)]
     pub(super) fn recover(&mut self, stop_at_primary: bool) {
         let mut start = self.index;
         while !self.resynced() {
             let k = self.kind();
-            if stop_at_primary && (Self::primary_start(k) || k.is_keyword()) {
+            if stop_at_primary && k.in_set(PRIMARY | KEYWORDS) {
                 break;
             }
             if k == LambdaArrowToken {
@@ -171,6 +163,8 @@ impl Parser<'_> {
         }
         self.end_run(start, D::UnexpectedTokensSkipped);
     }
+    #[cold]
+    #[inline(never)]
     pub(super) fn recover_progress(&mut self) {
         let before = self.index;
         self.recover(false);
@@ -180,10 +174,7 @@ impl Parser<'_> {
     }
     pub(super) fn reject_keyword(&mut self) -> bool {
         let k = self.kind();
-        if !k.is_keyword()
-            || matches!(k, VarKeyword | ReturnKeyword | NotKeyword | TotalKeyword)
-            || self.query_boundary()
-        {
+        if !k.in_set(REJECTED_KEYWORDS) || self.query_boundary() {
             return false;
         }
         self.skip(Some(D::KeywordNotPermittedAsName));
@@ -195,11 +186,17 @@ impl Parser<'_> {
             self.depth += 1;
             return true;
         }
+        self.depth_exceeded(call);
+        false
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn depth_exceeded(&mut self, call: bool) {
         self.skip((!call).then_some(D::MaximumNestingDepthExceeded));
         while !self.resynced() {
             self.skip(None);
         }
         self.suppress = !call;
-        false
     }
 }

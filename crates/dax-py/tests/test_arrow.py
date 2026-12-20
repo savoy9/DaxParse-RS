@@ -240,3 +240,49 @@ def test_rename_checks_expansion_before_materializing_the_result():
         dax.rename_references_arrow(pa.array([None, source]), "Measure", "a", replacement)
     with pytest.raises(ValueError, match="byte limit"):
         dax.rename_references(source + "+" + source, "Measure", "a", replacement)
+
+
+@pytest.mark.parametrize("dtype", [pa.string(), pa.large_string(), pa.string_view()])
+def test_large_sliced_batch_matches_small_chunks(dtype):
+    rows = [None, "[a]", "/*😀*/ SUM('😃'[x]) + [a]", "42", "[a] // note", '"--"']
+    column = pa.array(rows * 1400, type=dtype).slice(1, 8393)
+    for op in (
+        dax.validate_arrow, dax.extract_references_arrow, dax.strip_comments_arrow,
+        lambda a: dax.rename_references_arrow(a, "Measure", "a", "longer]😃"),
+    ):
+        result = op(column)
+        result.validate(full=True)
+        expected = pa.concat_arrays([op(column.slice(i, 997)) for i in range(0, len(column), 997)])
+        assert result.equals(expected)
+
+    invalid = pa.array([None, "1 +", '"😃" + ', "1"] * 2050, type=dtype)
+    report = dax.validate_arrow(invalid)
+    report.validate(full=True)
+    assert report.field("diagnostics").is_null().equals(invalid.is_null())
+    assert report.to_pylist() == [None, dax.validate("1 +"), dax.validate('"😃" + '),
+                                  dax.validate("1")] * 2050
+
+
+def test_large_transform_reports_first_failure_in_original_chunk_coordinates():
+    rows = ["[a]"] * 8193
+    rows[4200] = rows[8000] = "VAR/**/x = 1 RETURN x"
+    with pytest.raises(ValueError, match="row 4200: .*tokens"):
+        dax.strip_comments_arrow(pa.array(rows))
+    rows[4200] = rows[8000] = "1 +"
+    with pytest.raises(ValueError, match="row 4200: DAXP"):
+        dax.rename_references_arrow(pa.array(rows), "Measure", "a", "b")
+
+
+def test_comment_free_shortcut_preserves_text_and_lexer_limits():
+    rows = ["", "\ufeff[😀]\r\n \t", '"unfinished', "@\x00", "x - / *", '"/* -- //"',
+            " " * 999_999, "x" * 1_048_576]
+    assert dax.strip_comments_arrow(pa.array(rows)).to_pylist() == [dax.strip_comments(s) for s in rows]
+    for text, code in [("+" * 1_000_001, "DAXL1008"), ("x" * 1_048_577, "DAXL1007")]:
+        with pytest.raises(ValueError, match=f"row 1: {code}"):
+            dax.strip_comments_arrow(pa.array(["ok", text]))
+
+
+def test_column_hosts_are_reset_between_query_rows():
+    queries = ["EVALUATE {T[a]}", "DEFINE COLUMN T[b] = 1 EVALUATE {Other[a]}"]
+    result = dax.rename_references_arrow(pa.array(queries), "Column", "a", "b", "Query")
+    assert result.to_pylist() == [s.replace("[a]", "[b]") for s in queries]

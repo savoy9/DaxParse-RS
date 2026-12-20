@@ -2,7 +2,7 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
-impl Parser<'_> {
+impl<const CST: bool> Parser<'_, CST> {
     pub(super) fn lambda(&mut self) {
         let mark = self.mark();
         let opened = self.open(false);
@@ -23,7 +23,9 @@ impl Parser<'_> {
                     self.finish(default, N::DefaultValueClause);
                 }
                 self.finish(param, N::Parameter);
-                self.recover(false);
+                if !matches!(self.kind(), CommaToken | CloseParenToken) {
+                    self.recover(false);
+                }
                 if !self.eat_if(CommaToken) {
                     break;
                 }

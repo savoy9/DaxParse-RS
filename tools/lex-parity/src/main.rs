@@ -122,6 +122,9 @@ fn main() {
             let source = stream.text();
             lex_into(source, options, &mut arena);
             stream.compare(id, source, &arena);
+            dax_core::parse_into(source, Default::default(), &mut arena);
+            dax_core::validate_into(source, Default::default(), &mut lexical);
+            assert_eq!(lexical.diagnostics, arena.diagnostics, "{id}: validation");
         }
         if id.starts_with("fuzz-") {
             fuzz += 1;

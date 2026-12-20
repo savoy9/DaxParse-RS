@@ -1,8 +1,32 @@
-use dax_core::{LexOptions, ParseArena, ParseOptions, SourceKind, lex_into, parse_into};
+use dax_core::{
+    LexOptions, ParseArena, ParseOptions, SourceKind, lex_into, parse_into, validate_into,
+};
 use std::hint::black_box;
 
 #[path = "../../allocation_counter.rs"]
 mod counter;
+
+#[test]
+fn navigation_and_buffered_roundtrip_do_not_allocate_for_wide_inputs() {
+    for tail in ["1", "# 1"] {
+        let source = format!("F({}{tail})", "1, ".repeat(128));
+        let tree = dax_core::parse(&source, Default::default());
+        let root = tree.root().unwrap();
+        let mut text = String::with_capacity(source.len());
+        let before = counter::snapshot().calls;
+        for structured in [false, true] {
+            black_box(tree.descendant_nodes(root, structured).count());
+            black_box(tree.descendant_nodes_and_tokens(root, structured).count());
+            black_box(tree.descendant_tokens(root, structured).count());
+            black_box(tree.descendant_trivia(root, structured).count());
+        }
+        tree.write_full_text(root, &source, &mut text);
+        assert_eq!(counter::snapshot().calls, before);
+        assert_eq!(text, source);
+        assert_eq!(tree.to_full_string(root, &source), source);
+        assert_eq!(counter::snapshot().calls, before + 1);
+    }
+}
 
 #[test]
 fn direct_views_borrow_the_arena() {
@@ -19,6 +43,23 @@ fn direct_views_borrow_the_arena() {
     assert!(tree.delimiters(call).is_some());
     assert_eq!(tree.argument_slots(call).count(), 3);
     assert_eq!(tree.arguments(call).count(), 2);
+    assert_eq!(counter::snapshot().calls, before);
+}
+
+#[test]
+fn shallow_references_keep_scope_and_wide_lists_inline() {
+    let mut source = String::new();
+    for i in 0..16 {
+        source.push_str(&format!("VAR v{i} = 1 "));
+    }
+    source.push_str(&format!("RETURN F({}v15)", "V0,".repeat(100)));
+    let tree = dax_core::parse(&source, Default::default());
+    assert!(tree.diagnostics.is_empty());
+    let mut out = Vec::with_capacity(102);
+    let before = counter::snapshot().calls;
+    tree.references_into(tree.root().unwrap(), &source, &mut out);
+    assert_eq!(out.len(), 102);
+    assert_eq!(tree.references(&source).count(), 102);
     assert_eq!(counter::snapshot().calls, before);
 }
 
@@ -106,7 +147,8 @@ fn warmed_lexer_and_parser_reuse_storage_even_during_recovery() {
         (SourceKind::FormulaDefinition, "Sales[Net] = SUM([Amount])"),
         (SourceKind::VisualCalculation, ""),
     ];
-    let run = |arena: &mut ParseArena| {
+    let mut validation = ParseArena::default();
+    let mut run = |arena: &mut ParseArena| {
         for (source_kind, source) in cases {
             let options = ParseOptions {
                 source_kind,
@@ -114,6 +156,8 @@ fn warmed_lexer_and_parser_reuse_storage_even_during_recovery() {
                 ..Default::default()
             };
             black_box(parse_into(black_box(source), options, arena));
+            validate_into(black_box(source), options, &mut validation);
+            assert_eq!(validation.diagnostics, arena.diagnostics);
         }
     };
     run(&mut arena);

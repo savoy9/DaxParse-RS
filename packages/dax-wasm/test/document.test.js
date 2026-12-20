@@ -7,6 +7,21 @@ import {
 
 await Promise.all([init(), init()]);
 
+test('one-shot validation and diagnostics match retained documents', () => {
+    for (const [source, options] of [
+        ['f(g(1))', { maxDepth: 1 }],
+        ['(x: scalar val scalar)=> x', { sourceKind: 'UdfBody' }],
+        ['# EVALUATE 1', { sourceKind: 'Query' }],
+        ['=1', { allowLeadingEquals: true }],
+    ]) {
+        const doc = new DaxDocument(source, options);
+        try {
+            assert.equal(validate(source, options), doc.valid());
+            assert.deepEqual(parse(source, options), { valid: doc.valid(), diagnostics: doc.diagnostics() });
+        } finally { doc.free(); }
+    }
+});
+
 test('explicit resource management and free share the same document lifetime', () => {
     const doc = new DaxDocument('1');
     doc[Symbol.dispose]();

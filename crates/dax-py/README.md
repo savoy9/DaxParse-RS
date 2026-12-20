@@ -36,8 +36,18 @@ assert dax.rename_references_arrow(values, "Measure", "Tax", "VAT")[0].as_py() =
 They use checked, zero-copy Arrow C Data import and export newly built result
 buffers without copying. If undefined payloads under nulls prevent checked
 import, the wrapper normalizes those slots with Arrow kernels and retries.
-Outputs do not retain the input buffers. The native loop runs without the GIL
-and reuses parse and rewrite storage per chunk. Capsule exchange and Arrow
+Outputs do not retain the input buffers. The native loop runs without the GIL.
+Starting at 4,096 rows, a chunk can use multiple CPU threads, bounded by
+available parallelism and at least 2,048 rows per worker on average. Each
+worker reuses its own parse and rewrite storage. Stripping and renaming run
+serially when the estimated output exceeds 64 MiB, even for `large_string`.
+The estimate uses logical input bytes, multiplied by the quoted replacement
+length for renames. Each output string builder initially reserves at most
+4 MiB for values. These bounds limit speculative work after an early failure
+without limiting the size of a successful result. Results and errors follow
+input order; internal splits do not change stream chunk boundaries. On Linux,
+use `taskset -c 10 python bench.py` (choose an available CPU) to measure
+single-thread throughput alongside `python bench.py`. Capsule exchange and Arrow
 validation happen while attached to Python. Supply conforming Arrow producers
 and do not mutate buffers in use.
 `__arrow_c_array__` returns a PyArrow array result; `__arrow_c_stream__`
