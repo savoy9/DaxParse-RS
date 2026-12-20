@@ -1,7 +1,8 @@
-use super::{Stream, Utf16};
+use super::{Stream, Utf16Mapper};
 use SourceKind::*;
 use dax_core::{
-    LexOptions, ParseArena, ParseOptions, SourceKind, TaggedChild, TokenState, lex_into, parse_into,
+    LexOptions, ParseArena, ParseOptions, Patch, PatchMap, SourceKind, SpanMode, TaggedChild,
+    TokenState, lex_into, parse_into,
 };
 use std::fmt::Write;
 
@@ -21,7 +22,7 @@ const KINDS: [SourceKind; 13] = [
     FormulaDefinition,
 ];
 
-fn render(tree: &ParseArena, units: &Utf16) -> String {
+fn render(tree: &ParseArena, units: &Utf16Mapper<'_>) -> String {
     let mut out = String::new();
     let mut stack = vec![(TaggedChild::from(tree.root().unwrap()), 0usize)];
     while let Some((child, depth)) = stack.pop() {
@@ -54,7 +55,7 @@ fn render(tree: &ParseArena, units: &Utf16) -> String {
                 t.contains_diagnostics,
             )
         };
-        let (start, len) = units.bounds(span);
+        let (start, len) = units.span_to_utf16(span).unwrap();
         write!(out, "{depth} {kind} {start} {len}").unwrap();
         if recovery {
             out.push_str(" RECOVERY");
@@ -80,7 +81,9 @@ fn check_properties(id: &str, source: &str, tree: &ParseArena, lexical: &mut Par
         source,
         "{id}: round trip"
     );
+    let mut patches = PatchMap::default();
     for n in tree.descendant_nodes(root, true).chain([root]) {
+        patches.set(n, SpanMode::Trimmed, Patch::Wrap("", ""));
         let span = tree.nodes[n.index()].full_span;
         let mut cursor = span.start;
         for &child in tree.children(n) {
@@ -90,6 +93,11 @@ fn check_properties(id: &str, source: &str, tree: &ParseArena, lexical: &mut Par
         }
         assert_eq!(cursor, span.end(), "{id}: node width");
     }
+    assert_eq!(
+        patches.render(tree, source).as_deref(),
+        Ok(source),
+        "{id}: nested trim order"
+    );
     lex_into(source, LexOptions::default(), lexical);
     let key = |d: &dax_core::Diagnostic| (d.code, d.severity, d.span);
     assert!(
@@ -151,7 +159,7 @@ pub(super) fn compare(
     };
     let source = stream.text();
     let expected = stream.text();
-    let units = Utf16::new(source);
+    let units = Utf16Mapper::new(source);
     let root = parse_into(source, options, tree);
     assert_eq!(
         tree.nodes[root.index()].kind,

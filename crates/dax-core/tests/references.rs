@@ -1,0 +1,233 @@
+use dax_core::{NodeKind, ParseOptions, ReferenceKind::*, SourceKind, parse};
+
+#[test]
+fn quoting_and_comment_removal_round_trip_reference_values() {
+    for table in ["O'Brien", "Été", "😀", "/* not a comment */"] {
+        for member in ["a]b", "漢字", "//", "]]"] {
+            let left = dax_core::quote_table_name(table);
+            let right = dax_core::quote_bracketed_name(member);
+            let source = format!("{left}/* here */{right}");
+            let tree = parse(&source, Default::default());
+            assert_eq!(tree.without_comments(&source), format!("{left}{right}"));
+            let mut refs = tree.references(&source);
+            let r = refs.next().unwrap();
+            assert_eq!(r.qualifier.as_deref(), Some(table));
+            assert_eq!(r.name, member);
+            assert!(refs.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn references_decode_names_and_exclude_headers_and_track_locally_bound_names() {
+    let source = "DEFINE MEASURE 'Sales'[Total] = SUM('O''Brien'[a]]b]) VAR v = [Total] EVALUATE Demo.F('Sales', V, @p, VAR x = x RETURN X, x)";
+    let tree = parse(
+        source,
+        ParseOptions {
+            source_kind: SourceKind::Query,
+            ..Default::default()
+        },
+    );
+    assert!(tree.diagnostics.is_empty(), "{:?}", tree.diagnostics);
+    let refs = tree.references(source).collect::<Vec<_>>();
+    let actual = refs
+        .iter()
+        .map(|r| (r.kind, r.qualifier.as_deref(), r.name.as_ref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            (Function, None, "SUM"),
+            (Column, Some("O'Brien"), "a]b"),
+            (Measure, None, "Total"),
+            (Function, None, "Demo.F"),
+            (Table, None, "Sales"),
+            (Variable, None, "V"),
+            (Parameter, None, "p"),
+            (Table, None, "x"),
+            (Variable, None, "X"),
+            (Table, None, "x"),
+        ]
+    );
+    assert_eq!(
+        tree.trimmed_span(refs[1].node).text(source),
+        "'O''Brien'[a]]b]"
+    );
+}
+
+#[test]
+fn axis_labels_are_not_references_but_group_and_order_expressions_are() {
+    let src = "EVALUATE 'Sales' WITH VISUAL SHAPE AXIS ROWS GROUP 'Date'[Year] ORDER BY [Year] AXIS 'Columns' GROUP [Region]";
+    let tree = parse(
+        src,
+        ParseOptions {
+            source_kind: SourceKind::Query,
+            ..Default::default()
+        },
+    );
+    assert!(tree.diagnostics.is_empty());
+    let refs = tree
+        .references(src)
+        .map(|r| (r.kind, r.name.into_owned()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        refs,
+        [
+            (Table, "Sales".into()),
+            (Column, "Year".into()),
+            (Measure, "Year".into()),
+            (Measure, "Region".into())
+        ]
+    );
+}
+
+#[test]
+fn table_and_udf_introducers_can_own_pending_directives() {
+    for (kind, src) in [
+        (SourceKind::UdfBody, "() => /* @tag */ F()"),
+        (SourceKind::Expression, "{ /* @tag */ F() }"),
+    ] {
+        let tree = parse(
+            src,
+            ParseOptions {
+                source_kind: kind,
+                ..Default::default()
+            },
+        );
+        let call = tree
+            .descendant_nodes(tree.root().unwrap(), false)
+            .find(|n| tree.nodes[n.index()].kind == NodeKind::CallExpression)
+            .unwrap();
+        assert_eq!(
+            tree.preceding_comments(call, src)
+                .map(|c| c.span.text(src))
+                .collect::<Vec<_>>(),
+            ["/* @tag */"]
+        );
+    }
+}
+
+#[test]
+fn many_bindings_keep_outer_names_visible_after_shadowing() {
+    use std::fmt::Write;
+    let mut src = String::new();
+    for i in 0..10_000 {
+        write!(src, "VAR v{i} = T ").unwrap();
+    }
+    src.push_str("RETURN F(VAR V0 = 1 RETURN v0, V0, v9999)");
+    let tree = parse(&src, Default::default());
+    assert!(tree.diagnostics.is_empty());
+    let mut refs = tree.references(&src);
+    assert!(refs.by_ref().take(10_000).all(|r| r.kind == Table));
+    assert_eq!(
+        refs.map(|r| r.kind).collect::<Vec<_>>(),
+        [Function, Variable, Variable, Variable]
+    );
+}
+
+#[test]
+fn preceding_directives_cross_an_introducer_not_an_earlier_declaration() {
+    let src = "DEFINE // @tag first\n VAR x = 1 // @tag previous\n // @tag second\n VAR y = /* @tag init */ F(x, // @tag argument\n G()) EVALUATE y";
+    let tree = parse(
+        src,
+        ParseOptions {
+            source_kind: SourceKind::Query,
+            ..Default::default()
+        },
+    );
+    let mut actual = Vec::new();
+    for n in tree.descendant_nodes(tree.root().unwrap(), false) {
+        if matches!(
+            tree.nodes[n.index()].kind,
+            NodeKind::QueryVariableDefinition | NodeKind::CallExpression
+        ) {
+            actual.push(
+                tree.preceding_comments(n, src)
+                    .map(|c| c.span.text(src))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    assert_eq!(
+        actual,
+        [
+            vec!["// @tag first"],
+            vec!["// @tag second"],
+            vec!["/* @tag init */"],
+            vec!["// @tag argument"]
+        ]
+    );
+}
+
+#[test]
+fn stripping_comments_keeps_strings_whitespace_and_line_endings() {
+    let src = "/// doc\r\n\"//\" /* /* */ */ + [--] -- end\n";
+    let tree = parse(src, Default::default());
+    assert_eq!(tree.without_comments(src), "\r\n\"//\"  + [--] \n");
+    let src = "\"/* not trivia */\"";
+    assert!(matches!(
+        parse(src, Default::default()).without_comments(src),
+        std::borrow::Cow::Borrowed(_)
+    ));
+}
+
+#[test]
+fn references_and_positions_are_stack_safe_on_long_inputs() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let source = " /*c*/ [😀]+\n".repeat(50_000) + "1";
+            let tree = parse(&source, Default::default());
+            assert_eq!(
+                tree.references(&source)
+                    .filter(|r| r.kind == Measure)
+                    .count(),
+                50_000
+            );
+            let text = tree.without_comments(&source);
+            assert_eq!(text, "  [😀]+\n".repeat(50_000) + "1");
+            let index = dax_core::LineIndex::new(&text);
+            assert_eq!(index.position(text.len() as u32), Some((50_001, 2)));
+            assert_eq!(index.byte_offset(50_001, 2), Some(text.len() as u32));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn lambda_bindings_and_formula_targets_do_not_become_inputs() {
+    for (source_kind, source, expected) in [
+        (
+            SourceKind::UdfBody,
+            "(x: INT64) => X + [M]",
+            vec![Variable, Measure],
+        ),
+        (
+            SourceKind::FormulaDefinition,
+            "Sales[M] = [M]",
+            vec![Measure],
+        ),
+        (SourceKind::FormulaDefinition, "Sales[M]", vec![Column]),
+        (
+            SourceKind::Expression,
+            "A /* gap */ . B (T[C])",
+            vec![Function, Column],
+        ),
+    ] {
+        let tree = parse(
+            source,
+            ParseOptions {
+                source_kind,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            tree.references(source).map(|r| r.kind).collect::<Vec<_>>(),
+            expected
+        );
+        if source.starts_with("A ") {
+            assert_eq!(tree.references(source).next().unwrap().name, "A.B");
+        }
+    }
+}

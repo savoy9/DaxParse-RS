@@ -8,8 +8,7 @@ publish = false
 [dependencies]
 dax-core = { path = "../../crates/dax-core" }
 
-# The isolated allocation test must implement GlobalAlloc. No production
-# target, including dax-core, needs to opt out of the unsafe code ban.
+# Only the shared allocation counter implements GlobalAlloc.
 [lints.rust]
 unsafe_code = "deny"
 

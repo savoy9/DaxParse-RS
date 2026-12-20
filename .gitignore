@@ -2,3 +2,5 @@
 /.oracle-ref/
 /oracle/**/bin/
 /oracle/**/obj/
+/tools/bench/bin/
+/tools/bench/obj/

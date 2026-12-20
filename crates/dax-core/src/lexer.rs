@@ -141,7 +141,7 @@ fn horizontal(c: char) -> bool {
     )
 }
 
-fn eol(c: char) -> bool {
+pub(crate) fn eol(c: char) -> bool {
     matches!(c, '\r' | '\n' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 

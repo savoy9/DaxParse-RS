@@ -10,6 +10,9 @@ mod kinds;
 mod lexer;
 mod navigation;
 mod parser;
+mod positions;
+mod references;
+mod rewrite;
 
 pub use arena::*;
 pub use documentation::*;
@@ -17,6 +20,9 @@ pub use facts::*;
 pub use kinds::*;
 pub use lexer::{LexOptions, lex, lex_into};
 pub use parser::{ParseOptions, parse, parse_into};
+pub use positions::*;
+pub use references::*;
+pub use rewrite::*;
 
 pub const MAX_NESTING_DEPTH: u32 = 256;
 pub const MAX_LEXICAL_ELEMENTS: u32 = 1_000_000;

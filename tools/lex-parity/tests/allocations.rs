@@ -1,28 +1,38 @@
 use dax_core::{LexOptions, ParseArena, ParseOptions, SourceKind, lex_into, parse_into};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 
-struct Counter;
-thread_local! {
-    // Exclude concurrent allocations made by the test harness.
-    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
-}
-#[global_allocator]
-static ALLOCATOR: Counter = Counter;
+#[path = "../../allocation_counter.rs"]
+mod counter;
 
-// SAFETY: forward every request unchanged to System, including deallocation.
-// The const-initialized, drop-free counter needs no allocation on this target.
-#[allow(unsafe_code)]
-unsafe impl GlobalAlloc for Counter {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.set(ALLOCATIONS.get().wrapping_add(1));
-        unsafe { System.alloc(layout) }
+#[test]
+fn sorted_edits_and_ascii_offsets_reuse_storage() {
+    use dax_core::{TextEdit, TextSpan, Utf16Mapper, apply_edits_into};
+    let mut output = String::with_capacity(32);
+    let edits = [
+        TextEdit {
+            span: TextSpan {
+                start: 0,
+                length: 0,
+            },
+            replacement: "SUM(",
+        },
+        TextEdit {
+            span: TextSpan {
+                start: 3,
+                length: 0,
+            },
+            replacement: ")",
+        },
+    ];
+    let before = counter::snapshot().calls;
+    for _ in 0..100 {
+        apply_edits_into(black_box("[X]"), black_box(&edits), &mut output).unwrap();
+        let mapper = Utf16Mapper::new(black_box(&output));
+        assert_eq!(mapper.byte_to_utf16(8), Some(8));
+        assert_eq!(mapper.utf16_to_byte(8), Some(8));
     }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
+    assert_eq!(counter::snapshot().calls, before);
+    assert_eq!(output, "SUM([X])");
 }
 
 #[test]
@@ -37,14 +47,14 @@ fn warmed_lexer_and_parser_reuse_storage_even_during_recovery() {
     for row in rows {
         lex_into(row, LexOptions::default(), &mut arena);
     }
-    let before = ALLOCATIONS.get();
+    let before = counter::snapshot().calls;
     for _ in 0..100 {
         for row in rows {
             lex_into(black_box(row), LexOptions::default(), &mut arena);
             black_box(&arena);
         }
     }
-    let after = ALLOCATIONS.get();
+    let after = counter::snapshot().calls;
     assert_eq!(after - before, 0);
     assert_eq!(arena.tokens.len(), 1);
     assert!(
@@ -75,19 +85,19 @@ fn warmed_lexer_and_parser_reuse_storage_even_during_recovery() {
         }
     };
     run(&mut arena);
-    let before = ALLOCATIONS.get();
+    let before = counter::snapshot().calls;
     for _ in 0..100 {
         run(&mut arena);
     }
-    let after = ALLOCATIONS.get();
+    let after = counter::snapshot().calls;
     assert_eq!(after - before, 0);
     assert_eq!(arena.diagnostics.len(), 1);
     assert!(arena.skipped.is_empty());
 
     let root = parse_into("# 1 + 2", ParseOptions::default(), &mut arena);
-    let before = ALLOCATIONS.get();
+    let before = counter::snapshot().calls;
     let eof = arena.find_token(root, 7, false).unwrap();
-    let after = ALLOCATIONS.get();
+    let after = counter::snapshot().calls;
     assert_eq!(
         arena.tokens[eof.index()].kind,
         dax_core::TokenKind::EndOfFileToken

@@ -42,6 +42,47 @@ cargo fmt --check
 cargo check -p dax-core --target wasm32-unknown-unknown
 ```
 
+## Rewriting and editor positions
+
+```rust
+use dax_core::{parse, apply_edits, TextEdit, LineIndex};
+
+let source = " /* keep */ SUM([Sales])";
+let tree = parse(source, Default::default());
+let field = tree.references(source).find(|r| r.name == "Sales").unwrap();
+let edit = TextEdit::node(&tree, field.node, "[Net]");
+assert_eq!(apply_edits(source, &[edit]).unwrap(), " /* keep */ SUM([Net])");
+assert_eq!(LineIndex::new(source).position(edit.span.start), Some((1, 17)));
+```
+
+Edits always address the original source. `TextEdit::node` trims exterior
+trivia, `TextEdit::token` targets token text only. `apply_edits_into` reuses
+a `String` and does not sort or allocate scratch for ordered edits. Insertions
+precede replacements at the same byte and preserve input order. Invalid bounds,
+split characters and overlaps fail without modifying the output.
+
+For nested changes, `PatchMap::set(id, SpanMode::Trimmed, Patch::Wrap("(", ")"))`
+accepts either node or token IDs. `Full` includes exterior trivia. The last
+patch per ID wins. Replace/delete suppress descendants but not patches on
+exterior skipped trivia. Wrappers nest in tree order; missing leaves outside
+a trim are inserted at its nearest edge. Crossing spans are errors.
+`render_into` indexes patches and
+trimmed edges in linear time, then uses an explicit stack and one output
+splice. Only use IDs, source and tree from the same parse.
+
+`references` skips definition targets and yields decoded names in source
+order. Without a model, `T[X]` is a column candidate with qualifier `T`,
+`[X]` a measure candidate, and a bare name a table unless bound by `VAR` or
+a lambda. `@p` is a parameter. `preceding_comments` includes comments after
+introducers such as `,` and `=`; filter their spans for directive markers.
+`without_comments` removes comment trivia, not string contents, and does not
+insert whitespace: adjacent tokens can fuse.
+
+`Utf16Mapper` maps zero-based byte offsets to/from UTF-16 units. ASCII needs
+no allocation; otherwise two `u32` endpoints per non-ASCII scalar support
+binary searches. `LineIndex` adds one-based lines and UTF-16 columns for
+all DAX line endings. Invalid offsets and split surrogate pairs return `None`.
+
 ## Oracle
 
 From the repository root, use Git, a .NET SDK with .NET 8 targeting support,
@@ -83,3 +124,34 @@ canonical trees, ordered diagnostics and reconstruction for the same fixtures,
 14,052 representable parser fuzz inputs and three depth/lexer-limit cases.
 Delete both generated `.bin` files after replay. `cargo test --workspace`
 checks warmed allocations and small-stack navigation without the oracle.
+
+## Matched Release benchmarks
+
+After oracle setup, run from the repository root on the same machine and OS:
+
+```sh
+dotnet run -c Release --project tools/bench/Bench.csproj -- "$fixture_dir"
+cargo run --release -p dax-bench -- "$fixture_dir"
+```
+
+Omit the directory argument on both commands to skip SpaceParts. The C#
+driver first extracts the six pinned Quickstart inputs (LF) and generates a
+100,060-byte DEFINE/EVALUATE query under ignored `tools/bench/obj/inputs`.
+Both programs read the six external ASCII `.dax` files directly if supplied.
+No model, fixture contents or query results are exported.
+
+Compare the CSV `case`, `bytes/row`, `rows` and `check` fields before comparing
+timings. Each timed operation validates parser diagnostics. Parse-only and
+parse + lossless reconstruction are separate. SpaceParts walks all descendant
+nodes, wraps the EVALUATE expression in `CALCULATETABLE(...)` via two insertions,
+then reparses and validates. This measures syntax work, not the downstream
+interaction engine. The 10,000-row loop cycles the four Quickstart expressions,
+renames the first bracketed token and reparses using one arena and output buffer
+in Rust. There is no Spark runtime or transport in these timings.
+
+Each case warms up for 1,200 rows (12 for the large query), excluding file
+I/O and setup. Throughput is decimal input MB/s; p50 and p95 use nearest-rank
+per-row microseconds. Allocation bytes are per-thread managed allocations
+in .NET and allocator requests in Rust, not live memory. `arena_B/char` is
+separate: fresh Rust arena size plus net retained heap capacity, including
+parser scratch, summed over inputs and divided by total input characters.

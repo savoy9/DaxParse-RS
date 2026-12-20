@@ -1,43 +1,13 @@
 //! Compare lexical or CST records produced by the pinned .NET oracle.
 #![forbid(unsafe_code)]
 
-use dax_core::{LexOptions, ParseArena, TextSpan, TokenId, TokenState, lex_into};
+use dax_core::{LexOptions, ParseArena, TextSpan, TokenId, TokenState, Utf16Mapper, lex_into};
 use std::{env, fs};
 
 mod parser;
 
 #[derive(Clone, Copy)]
 struct Stream<'a>(&'a [u8]);
-
-struct Utf16(Vec<u32>);
-
-impl Utf16 {
-    fn new(source: &str) -> Self {
-        let mut units = Vec::new();
-        if !source.is_ascii() {
-            units.resize(source.len() + 1, u32::MAX);
-            let mut offset = 0;
-            for (byte, ch) in source.char_indices() {
-                units[byte] = offset;
-                offset += ch.len_utf16() as u32;
-            }
-            units[source.len()] = offset;
-        }
-        Self(units)
-    }
-
-    fn bounds(&self, span: TextSpan) -> (u32, u32) {
-        let offset = |byte: u32| {
-            if self.0.is_empty() {
-                byte
-            } else {
-                self.0[byte as usize]
-            }
-        };
-        let start = offset(span.start);
-        (start, offset(span.end()) - start)
-    }
-}
 
 impl<'a> Stream<'a> {
     fn take(&mut self, count: usize) -> &'a [u8] {
@@ -59,14 +29,14 @@ impl<'a> Stream<'a> {
         str::from_utf8(self.take(length)).expect("invalid oracle UTF-8")
     }
 
-    fn span(&mut self, id: &str, span: TextSpan, units: &Utf16) {
-        let (start, len) = units.bounds(span);
+    fn span(&mut self, id: &str, span: TextSpan, units: &Utf16Mapper<'_>) {
+        let (start, len) = units.span_to_utf16(span).unwrap();
         assert_eq!(start, self.int() as u32, "{id}: start of {span:?}");
         assert_eq!(len, self.int() as u32, "{id}: length of {span:?}");
     }
 
     fn compare(&mut self, id: &str, source: &str, arena: &ParseArena) {
-        let units = Utf16::new(source);
+        let units = Utf16Mapper::new(source);
         assert_eq!(arena.tokens.len(), self.int() as usize, "{id}: token count");
         let mut rebuilt = String::with_capacity(source.len());
         let mut append = |span: TextSpan| {
@@ -109,7 +79,7 @@ impl<'a> Stream<'a> {
         self.diagnostics(id, arena, &units);
     }
 
-    fn diagnostics(&mut self, id: &str, arena: &ParseArena, units: &Utf16) {
+    fn diagnostics(&mut self, id: &str, arena: &ParseArena, units: &Utf16Mapper<'_>) {
         assert_eq!(
             arena.diagnostics.len(),
             self.int() as usize,
