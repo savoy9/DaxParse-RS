@@ -1,0 +1,36 @@
+//! Flat storage for lossless DAX syntax. Text lives in the caller's UTF-8 source.
+#![no_std]
+
+extern crate alloc;
+
+mod arena;
+mod kinds;
+
+pub use arena::*;
+pub use kinds::*;
+
+pub const MAX_NESTING_DEPTH: u32 = 256;
+pub const MAX_LEXICAL_ELEMENTS: u32 = 1_000_000;
+/// Maximum length of one candidate in UTF-16 code units, not bytes or scalars.
+pub const MAX_CANDIDATE_LENGTH: u32 = 1_048_576;
+
+const _: () = {
+    use core::mem::size_of;
+    assert!(size_of::<TokenKind>() == 1);
+    assert!(size_of::<TokenState>() == 1);
+    assert!(size_of::<TriviaKind>() == 1);
+    assert!(size_of::<SourceKind>() == 1);
+    assert!(size_of::<NodeKind>() == 2);
+    assert!(size_of::<DiagCode>() == 1);
+    assert!(size_of::<Severity>() == 1);
+    assert!(size_of::<TextSpan>() == 8);
+    assert!(size_of::<NodeId>() == 4);
+    assert!(size_of::<TokenId>() == 4);
+    assert!(size_of::<TaggedChild>() == 4);
+    assert!(size_of::<Token>() == 20);
+    assert!(size_of::<Trivia>() == 12);
+    assert!(size_of::<Node>() == 20);
+    assert!(size_of::<Diagnostic>() == 12);
+    assert!(size_of::<DiagnosticOwner>() == 8);
+    assert!(size_of::<ParseArena>() == 21 * size_of::<usize>());
+};

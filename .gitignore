@@ -1,0 +1,4 @@
+/target/
+/.oracle-ref/
+/oracle/**/bin/
+/oracle/**/obj/

@@ -1,0 +1,250 @@
+use crate::{DiagCode, NodeKind, Severity, TokenKind, TriviaKind};
+use alloc::vec::Vec;
+use core::num::NonZeroU32;
+
+/// Half-open UTF-8 byte range in the original source, not an oracle UTF-16 span.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextSpan {
+    pub start: u32,
+    pub length: u32,
+}
+
+const TOKEN_BIT: u32 = 1 << 31;
+
+// One-based storage keeps Option<NodeId> compact; the high bit tags tokens.
+macro_rules! arena_id {
+    ($id:ident) => {
+        #[repr(transparent)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub struct $id(NonZeroU32);
+
+        impl $id {
+            pub const fn new(index: u32) -> Option<Self> {
+                if index >= TOKEN_BIT - 1 {
+                    return None;
+                }
+                Some(Self(NonZeroU32::new(index + 1).unwrap()))
+            }
+
+            pub const fn index(self) -> usize {
+                (self.0.get() - 1) as usize
+            }
+        }
+    };
+}
+
+arena_id!(NodeId);
+arena_id!(TokenId);
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaggedChild(u32);
+
+impl From<NodeId> for TaggedChild {
+    fn from(id: NodeId) -> Self {
+        Self(id.0.get())
+    }
+}
+
+impl From<TokenId> for TaggedChild {
+    fn from(id: TokenId) -> Self {
+        Self(id.0.get() | TOKEN_BIT)
+    }
+}
+
+impl TaggedChild {
+    pub fn node(self) -> Option<NodeId> {
+        (self.0 & TOKEN_BIT == 0).then(|| NodeId(NonZeroU32::new(self.0).unwrap()))
+    }
+
+    pub fn token(self) -> Option<TokenId> {
+        (self.0 & TOKEN_BIT != 0).then(|| TokenId(NonZeroU32::new(self.0 & !TOKEN_BIT).unwrap()))
+    }
+}
+
+/// A terminal remainder is terminated, but unlike an ordinary bad token
+/// acts as logical EOF. Missing tokens exist only in the parsed tree.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenState {
+    Terminated,
+    Unterminated,
+    TerminalRecovery,
+    Missing,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Token {
+    pub span: TextSpan,
+    pub leading_start: u32,
+    pub trailing_start: u32,
+    pub kind: TokenKind,
+    pub state: TokenState,
+    pub contains_diagnostics: bool,
+    pub owns_diagnostics: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Trivia {
+    pub span: TextSpan,
+    pub kind: TriviaKind,
+    pub terminated: bool,
+    pub contains_diagnostics: bool,
+    pub owns_diagnostics: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Node {
+    pub full_span: TextSpan,
+    pub parent: Option<NodeId>,
+    pub first_child: u32,
+    pub kind: NodeKind,
+    pub contains_recovery: bool,
+    pub contains_diagnostics: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Diagnostic {
+    pub span: TextSpan,
+    pub code: DiagCode,
+    pub severity: Severity,
+}
+
+/// The diagnostic span alone does not identify its owner, especially for
+/// skipped runs and coincident zero-width missing tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticOwner {
+    Token(TokenId),
+    Trivia(u32),
+    Node(NodeId),
+}
+
+/// Append each node alongside its direct children, and each token alongside
+/// its leading then trailing trivia. The next record bounds each slice, so a
+/// wide list or long comment run needs no small-count overflow representation.
+#[derive(Default, Debug)]
+pub struct ParseArena {
+    pub nodes: Vec<Node>,
+    pub children: Vec<TaggedChild>,
+    pub tokens: Vec<Token>,
+    pub trivia: Vec<Trivia>,
+    /// Sparse links from SkippedTokensTrivia indices to SkippedTokens nodes.
+    pub skipped: Vec<(u32, NodeId)>,
+    pub diagnostics: Vec<Diagnostic>,
+    /// Parallel to diagnostics, preserving ownership through stable ordering.
+    pub diagnostic_owners: Vec<DiagnosticOwner>,
+}
+
+impl ParseArena {
+    pub fn children(&self, id: NodeId) -> &[TaggedChild] {
+        let i = id.index();
+        let end = self
+            .nodes
+            .get(i + 1)
+            .map_or(self.children.len(), |next| next.first_child as usize);
+        &self.children[self.nodes[i].first_child as usize..end]
+    }
+
+    pub fn trivia(&self, id: TokenId) -> (&[Trivia], &[Trivia]) {
+        let i = id.index();
+        let token = &self.tokens[i];
+        let end = self
+            .tokens
+            .get(i + 1)
+            .map_or(self.trivia.len(), |next| next.leading_start as usize);
+        let split = token.trailing_start as usize;
+        (
+            &self.trivia[token.leading_start as usize..split],
+            &self.trivia[split..end],
+        )
+    }
+
+    /// Invalidates all IDs but retains allocations for the next source.
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+        self.children.clear();
+        self.tokens.clear();
+        self.trivia.clear();
+        self.skipped.clear();
+        self.diagnostics.clear();
+        self.diagnostic_owners.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_do_not_alias_at_index_boundaries() {
+        for i in [0, TOKEN_BIT - 2] {
+            let node = NodeId::new(i).unwrap();
+            let token = TokenId::new(i).unwrap();
+            assert_eq!(TaggedChild::from(node).node(), Some(node));
+            assert_eq!(TaggedChild::from(node).token(), None);
+            assert_eq!(TaggedChild::from(token).token(), Some(token));
+            assert_eq!(TaggedChild::from(token).node(), None);
+        }
+        assert!(NodeId::new(TOKEN_BIT - 1).is_none());
+        assert!(TokenId::new(u32::MAX).is_none());
+    }
+
+    #[test]
+    fn empty_lists_and_large_trivia_runs_survive_packing() {
+        let mut arena = ParseArena::default();
+        let id = NodeId::new(0).unwrap();
+        let token = TokenId::new(0).unwrap();
+        let empty = Node {
+            full_span: TextSpan::default(),
+            parent: NodeId::new(1),
+            first_child: 0,
+            kind: NodeKind::OmittedArgument,
+            contains_recovery: false,
+            contains_diagnostics: false,
+        };
+        arena.nodes.extend([
+            empty,
+            Node {
+                kind: NodeKind::ArgumentList,
+                parent: None,
+                ..empty
+            },
+        ]);
+        arena.children.extend([TaggedChild::from(id), token.into()]);
+        assert!(arena.children(id).is_empty());
+        assert_eq!(arena.children(empty.parent.unwrap()).len(), 2);
+
+        let eof = Token {
+            span: TextSpan::default(),
+            leading_start: 0,
+            trailing_start: 70_000,
+            kind: TokenKind::EndOfFileToken,
+            state: TokenState::Terminated,
+            contains_diagnostics: false,
+            owns_diagnostics: false,
+        };
+        arena.tokens.push(eof);
+        arena.trivia.resize(
+            70_000,
+            Trivia {
+                span: TextSpan::default(),
+                kind: TriviaKind::EndOfLineTrivia,
+                terminated: true,
+                contains_diagnostics: false,
+                owns_diagnostics: false,
+            },
+        );
+        let (leading, trailing) = arena.trivia(token);
+        assert_eq!(leading.len(), 70_000);
+        assert!(trailing.is_empty());
+        let capacity = arena.trivia.capacity();
+        arena.clear();
+        assert!(arena.trivia.is_empty() && arena.nodes.is_empty() && arena.children.is_empty());
+        assert_eq!(arena.trivia.capacity(), capacity);
+    }
+}

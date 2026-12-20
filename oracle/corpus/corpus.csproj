@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The pinned library grants its tests access to the internal lexer and depth probes. -->
+    <AssemblyName>Semanticus.Dax.Tests</AssemblyName>
+    <ReferenceRoot>$(MSBuildProjectDirectory)/../../.oracle-ref/dax-parser</ReferenceRoot>
+    <Tests>$(ReferenceRoot)/tests/Semanticus.Dax.Tests</Tests>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(ReferenceRoot)/src/Semanticus.Dax/Semanticus.Dax.csproj" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <Suite Include="$(Tests)/*.cs"
+           Exclude="$(Tests)/TestHygieneTests.cs;$(Tests)/PublicApiTests.cs;$(Tests)/AssemblyMetadataTests.cs" />
+  </ItemGroup>
+
+  <!-- Instrument only test callers in obj, never the library under test. LF makes
+       multiline C# raw literals identical across Windows and Unix checkouts. -->
+  <UsingTask TaskName="CaptureCalls" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <DirectoryName Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        Directory.CreateDirectory(DirectoryName);
+        foreach (var file in Sources) {
+            var source = File.ReadAllText(file.ItemSpec).Replace("\r\n", "\n")
+                .Replace("DaxSyntaxTree.Parse", "Capture.Parse")
+                .Replace("DaxLexer.Lex", "Capture.Lex")
+                .Replace("DaxParser.ParseRootAndReportFinalDepth", "Capture.FinalDepth")
+                .Replace("DaxParser.ParseRootCore", "Capture.ParseRootCore")
+                .Replace("=> AssertProbeSurvives(", "=> Capture.Probe(");
+            File.WriteAllText(Path.Combine(DirectoryName, Path.GetFileName(file.ItemSpec)), source);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="CollectSuite" BeforeTargets="CoreCompile">
+    <CaptureCalls Sources="@(Suite)" DirectoryName="$(IntermediateOutputPath)suite" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)suite/*.cs" />
+    </ItemGroup>
+  </Target>
+</Project>
