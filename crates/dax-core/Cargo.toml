@@ -1,6 +1,11 @@
 [package]
 name = "dax-core"
 version = "0.1.0"
+description = "Dependency-free, lossless DAX syntax, diagnostics, navigation and rewriting"
+repository = "https://github.com/savoy9/DaxParse-RS"
+readme = "../../README.md"
+keywords = ["dax", "parser", "cst", "powerbi"]
+categories = ["parser-implementations", "no-std"]
 edition.workspace = true
 license.workspace = true
 publish = false

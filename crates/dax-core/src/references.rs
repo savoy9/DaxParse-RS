@@ -1,7 +1,5 @@
-use crate::{
-    NodeId, NodeKind as N, ParseArena, TokenId, TokenKind as K, TokenState, Trivia, TriviaKind,
-};
-use alloc::{borrow::Cow, collections::BTreeSet, string::String, vec::Vec};
+use crate::{NodeId, NodeKind as N, ParseArena, TokenKind as K, TokenState, Trivia, TriviaKind};
+use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec::Vec};
 use core::{cmp::Ordering, iter};
 
 /// Syntactic categories, not model binding. `T[X]` is a column candidate
@@ -21,13 +19,16 @@ pub struct Reference<'a> {
     pub kind: ReferenceKind,
     /// The name node, including the qualifier for `T[X]`, excluding call arguments.
     pub node: NodeId,
+    /// The lexical VAR or lambda parameter declaration for a Variable use.
+    /// Other kinds (including external `@` parameters) are not bound here.
+    pub declaration: Option<NodeId>,
     pub name: Cow<'a, str>,
     pub qualifier: Option<Cow<'a, str>>,
 }
 
 enum Visit {
     Node(NodeId),
-    Bind(TokenId),
+    Bind(NodeId),
     Leave(usize),
 }
 
@@ -145,25 +146,29 @@ impl ParseArena {
         source: &'src str,
     ) -> impl Iterator<Item = Reference<'src>> + 'tree {
         let mut pending: Vec<_> = self.root().map(Visit::Node).into_iter().collect();
-        let mut bindings = BTreeSet::new();
+        let mut bindings = BTreeMap::new();
         let mut introduced = Vec::new();
         iter::from_fn(move || {
             loop {
                 let node = match pending.pop()? {
                     Visit::Node(id) => id,
                     Visit::Bind(id) => {
-                        let t = self.tokens[id.index()];
-                        let key = Binding(t.span.text(source));
-                        // A shadowing name is already visible; don't remove it
-                        // when unwinding the inner scope.
-                        if t.state != TokenState::Missing && bindings.insert(key) {
-                            introduced.push(key);
+                        let name = self.declaration(id).unwrap().name.token().unwrap();
+                        let t = self.tokens[name.index()];
+                        if t.state != TokenState::Missing {
+                            let key = Binding(t.span.text(source));
+                            introduced.push((key, bindings.insert(key, id)));
                         }
                         continue;
                     }
                     Visit::Leave(len) => {
-                        for key in introduced.drain(len..) {
-                            bindings.remove(&key);
+                        // Unwind in reverse even for repeated names in one scope.
+                        for (key, previous) in introduced.drain(len..).rev() {
+                            if let Some(outer) = previous {
+                                bindings.insert(key, outer);
+                            } else {
+                                bindings.remove(&key);
+                            }
                         }
                         continue;
                     }
@@ -176,8 +181,7 @@ impl ParseArena {
                         pending.push(Visit::Leave(introduced.len()))
                     }
                     N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
-                        let index = usize::from(kind != N::Parameter);
-                        pending.push(Visit::Bind(children[index].token().unwrap()));
+                        pending.push(Visit::Bind(node));
                     }
                     N::MeasureDefinition
                     | N::ColumnDefinition
@@ -220,7 +224,7 @@ impl ParseArena {
         &self,
         node: NodeId,
         source: &'a str,
-        bindings: &BTreeSet<Binding<'_>>,
+        bindings: &BTreeMap<Binding<'_>, NodeId>,
     ) -> Option<Reference<'a>> {
         use ReferenceKind::*;
         let value = |n| {
@@ -234,8 +238,9 @@ impl ParseArena {
         let mut qualifier = None;
         let name = match n.kind {
             N::QualifiedName => {
-                qualifier = Some(value(children[0].node()?)?);
-                value(children[1].node()?)?
+                let (table, member) = self.qualified_name(node)?;
+                qualifier = Some(value(table)?);
+                value(member)?
             }
             N::DottedName => {
                 let mut joined = String::new();
@@ -249,6 +254,7 @@ impl ParseArena {
             }
             _ => value(node)?,
         };
+        let mut declaration = None;
         let kind = if parent_kind == N::CallExpression {
             Function
         } else if parent_kind == N::PrefixUnaryExpression
@@ -259,14 +265,22 @@ impl ParseArena {
             match n.kind {
                 N::QualifiedName => Column,
                 N::BracketedName => Measure,
-                N::IdentifierName if bindings.contains(&Binding(&name)) => Variable,
-                N::QuotedName | N::IdentifierName => Table,
+                N::IdentifierName => {
+                    declaration = bindings.get(&Binding(&name)).copied();
+                    if declaration.is_some() {
+                        Variable
+                    } else {
+                        Table
+                    }
+                }
+                N::QuotedName => Table,
                 _ => return None,
             }
         };
         Some(Reference {
             kind,
             node,
+            declaration,
             name,
             qualifier,
         })

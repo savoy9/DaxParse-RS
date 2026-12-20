@@ -21,6 +21,41 @@ if (args is ["export-corpus", "--out", var directory])
     return 0;
 }
 
+if (args is ["export-diagnostics", "--out", var diagnosticDirectory])
+{
+    Directory.CreateDirectory(diagnosticDirectory);
+    using var catalog = new StreamWriter(Path.Combine(diagnosticDirectory, "messages.tsv"), false, utf8) { NewLine = "\n" };
+    catalog.WriteLine("code\tseverity\tmessage");
+    // The lexer has no public default-message table. Trigger every code instead.
+    foreach (var request in new Request[] {
+        new(default, "#"), new(default, "\""), new(default, "'"), new(default, "["),
+        new(default, "dt\""), new(default, "/*"), new(default, "aa", MaxCandidateLen: 1),
+        new(default, "a b", MaxElements: 1)
+    })
+    {
+        var d = request.Lex(DaxSourceText.From(request.Source)).Diagnostics.Single();
+        catalog.WriteLine($"{d.Code}\t{d.Severity}\t{d.Message}");
+    }
+    var codes = typeof(DaxParserDiagnosticCodes).GetFields().Where(f => f.IsLiteral)
+        .Select(f => (string)f.GetRawConstantValue()!).Order(StringComparer.Ordinal);
+    foreach (var code in codes)
+        catalog.WriteLine($"{code}\t{DaxParserDiagnosticCodes.GetDefaultSeverity(code)}\t{DaxParserDiagnosticCodes.GetDefaultMessage(code)}");
+
+    using var cases = new StreamWriter(Path.Combine(diagnosticDirectory, "diagnostics.tsv"), false, utf8) { NewLine = "\n" };
+    cases.WriteLine("source_kind\tmax_depth\tsource\tordered_code:start:length");
+    foreach (var request in new Request[] {
+        new(default, "/*😀*/ \"oops😀"), new(default, "VAR x = 1"),
+        new(default, "f(g(1))", MaxDepth: 1), new(default, "EVALUATE F.X", "Query"),
+        new(default, "F(😀, \"oops"), new(default, "(x: mystery) => x", "UdfBody")
+    })
+    {
+        var tree = request.Parse(DaxSourceText.From(request.Source), Enum.Parse<DaxSourceKind>(request.SourceKind));
+        var diagnostics = tree.GetDiagnostics().Select(d => $"{d.Code}:{d.Span.Start}:{d.Span.Length}");
+        cases.WriteLine($"{request.SourceKind}\t{request.MaxDepth}\t{request.Source}\t{string.Join(" ", diagnostics)}");
+    }
+    return 0;
+}
+
 if (args is ["lex-stream" or "parse-stream", "--fixtures", var fixtures, "--output", var streamPath])
 {
     ParityStream.Write(fixtures, streamPath, json, args[0] == "parse-stream" ? Render : null);
@@ -49,7 +84,7 @@ if (args is ["export-doc-chars", "--output", var charsPath])
     }
 }
 
-const string usage = "Usage: dax-oracle eval [--input FILE] [--output FILE] | export-corpus --out DIR | (lex-stream|parse-stream) --fixtures DIR --output FILE | export-doc-chars --output FILE";
+const string usage = "Usage: dax-oracle eval [--input FILE] [--output FILE] | (export-corpus|export-diagnostics) --out DIR | (lex-stream|parse-stream) --fixtures DIR --output FILE | export-doc-chars --output FILE";
 string? input = null, output = null;
 if (args.Length == 0 || args[0] != "eval" || args.Length % 2 == 0)
     throw new ArgumentException(usage);

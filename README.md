@@ -42,6 +42,30 @@ Rates use median batch time and decimal input MB; p95 uses nearest rank.
 
 ## Core
 
+For a downstream Cargo project, once the `v0.1.0` tag is published, use:
+
+```toml
+[dependencies]
+dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.1.0" }
+```
+
+Commit the consumer's `Cargo.lock` to pin the resolved commit and build with
+`--locked`. The [standalone WASM example](examples/downstream-wasm) is outside
+the workspace and has its own lockfile. In this checkout it uses a relative
+path to test the exact revision under development, including before tagging.
+No parser edits or npm packages are needed. With Rust and Node 22:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version '=0.2.130' --locked --bin wasm-bindgen
+sh examples/downstream-wasm/build.sh
+node --test examples/downstream-wasm/smoke.cjs
+```
+
+To use the example outside this checkout after release, copy its directory,
+replace the `dax-core` line with the git dependency above, and run `cargo build`
+once there to update its lockfile before running the locked build.
+
 `lex(source, LexOptions::default())` returns a `ParseArena` including EOF.
 `lex_into(source, options, &mut arena)` clears previous results and reuses
 capacity without allocating when the buffers are large enough. Keep the
@@ -69,6 +93,15 @@ tree or skipped run and optionally include zero-width tokens. `trimmed_span`
 excludes exterior trivia. `doc_comment` decodes attached `///` blocks lazily.
 Syntax facts are methods on `TokenKind` and `TriviaKind`; `quote_table_name`,
 `quote_bracketed_name` and `quote_string_literal` escape DAX delimiters.
+
+For allocation-free direct views, use `tree.expression(root)` on an expression
+compilation unit, `tree.callee(call)` and `tree.arguments(call)` for present
+expressions. `tree.argument_slots(call)` retains omitted positions as `None`;
+`tree.delimiters(call)` gives the open and close token spans, including
+zero-width missing tokens. `declarations` and `declaration` expose names and
+initializers; `return_expression` unwraps a VAR block. `order_by_items` and
+`order_by_item` expose expression and optional direction separately from trivia.
+`DiagCode::default_message()` returns static English text, without formatting.
 
 Workspace tests require a Python with development libraries for PyO3. Set
 `PYO3_PYTHON` to that interpreter if it is not the default (e.g. the
@@ -100,6 +133,14 @@ a `String` and does not sort or allocate scratch for ordered edits. Insertions
 precede replacements at the same byte and preserve input order. Invalid bounds,
 split characters and overlaps fail without modifying the output.
 
+`apply_edits_in_span(source, span, edits, BoundaryOwnership::Start)` renders
+just the selected bytes, including insertions at the start but not at the end.
+Use `End`, `Both` or `Neither` for other ownership policies. An empty span
+includes insertions once if either edge is owned. A replacement beginning at
+the end is outside, even when a closing insertion there is included. All spans
+must be valid; crossing an edge or conflicting inside fails. The `_into`
+variant also reuses output storage for ordered edits.
+
 For nested changes, `PatchMap::set(id, SpanMode::Trimmed, Patch::Wrap("(", ")"))`
 accepts either node or token IDs. `Full` includes exterior trivia. The last
 patch per ID wins. Replace/delete suppress descendants but not patches on
@@ -112,7 +153,10 @@ splice. Only use IDs, source and tree from the same parse.
 `references` skips definition targets and yields decoded names in source
 order. Without a model, `T[X]` is a column candidate with qualifier `T`,
 `[X]` a measure candidate, and a bare name a table unless bound by `VAR` or
-a lambda. `@p` is a parameter. `preceding_comments` includes comments after
+a lambda. `Reference::declaration` is the exact declaring VAR or lambda parameter
+node for variable uses and `None` otherwise. An initializer sees the previous
+binding before its declaration takes effect. `@p` is an external parameter.
+`preceding_comments` includes comments after
 introducers such as `,` and `=`; filter their spans for directive markers.
 `without_comments` removes comment trivia, not string contents, and does not
 insert whitespace: adjacent tokens can fuse.
@@ -137,9 +181,16 @@ dotnet run --no-build --project .\oracle\dax-oracle -- eval --input fixtures\cas
 dotnet run --no-build --project .\oracle\dax-oracle -- export-corpus --out fixtures
 ```
 
-`fixtures` contains replayable requests, not cached answers. Replay `bmp.jsonl`
+The JSONL fixtures contain replayable requests, not cached answers. Replay `bmp.jsonl`
 and `stress.jsonl` the same way as `cases.jsonl`. A failed round trip returns
 a nonzero exit code. The oracle's UTF-16 offsets are **not** Rust byte indices.
+
+`export-diagnostics --out fixtures` regenerates the shared tab-separated
+[message catalog](fixtures/messages.tsv) and [recovery cases](fixtures/diagnostics.tsv).
+Join each ordered `code:start:length` entry to the catalog by code. All 44
+v1.0.1 defaults are literal: the oracle triggers the eight lexer diagnostics
+and calls `DaxParserDiagnosticCodes` for all parser defaults, even reserved
+codes not emitted in normal parses. `verify.ps1` checks both files.
 
 ## Lexer and parser parity
 

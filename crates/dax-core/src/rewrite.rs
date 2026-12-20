@@ -1,5 +1,5 @@
 use crate::{NodeId, ParseArena, TaggedChild, TextSpan, TokenId};
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{borrow::Cow, string::String, vec, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextEdit<'a> {
@@ -76,7 +76,7 @@ impl<'a> PatchMap<'a> {
             return Err(EditError::OutOfBounds);
         }
         if self.entries.is_empty() {
-            return splice(source, &[], out);
+            return splice(source, core::iter::empty(), out);
         }
         let slot = |c: TaggedChild| match c.node() {
             Some(n) => n.index(),
@@ -171,7 +171,7 @@ impl<'a> PatchMap<'a> {
                 stack.push(Step::Visit(n.into(), bounds));
             }
         }
-        splice(source, &edits, out)
+        splice(source, edits.iter().copied(), out)
     }
 }
 
@@ -240,29 +240,102 @@ pub fn apply_edits_into(
     edits: &[TextEdit<'_>],
     out: &mut String,
 ) -> Result<(), EditError> {
+    splice(source, ordered(edits).iter().copied(), out)
+}
+
+/// Ownership of zero-width edits at the two edges of a subspan.
+/// For an empty span either owned edge includes the insertion exactly once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoundaryOwnership {
+    Neither,
+    Start,
+    End,
+    Both,
+}
+
+/// Render only `span` using original-source coordinates. Nonempty edits
+/// touching but outside the span are ignored. Crossing an edge or conflicting
+/// inside the span is an overlap. All input ranges must be valid UTF-8 slices.
+pub fn apply_edits_in_span(
+    source: &str,
+    span: TextSpan,
+    edits: &[TextEdit<'_>],
+    ownership: BoundaryOwnership,
+) -> Result<String, EditError> {
+    let mut out = String::new();
+    apply_edits_in_span_into(source, span, edits, ownership, &mut out)?;
+    Ok(out)
+}
+
+/// Like [`apply_edits_in_span`], reusing `out` and leaving it unchanged on
+/// error. Ordered edits need no scratch allocation.
+pub fn apply_edits_in_span_into(
+    source: &str,
+    span: TextSpan,
+    edits: &[TextEdit<'_>],
+    ownership: BoundaryOwnership,
+    out: &mut String,
+) -> Result<(), EditError> {
+    use BoundaryOwnership::*;
+    let end = checked_end(source, span)?;
+    for edit in edits {
+        let right = checked_end(source, edit.span)?;
+        let crosses = |edge| edit.span.start < edge && edge < right;
+        if crosses(span.start) || crosses(end) {
+            return Err(EditError::Overlap);
+        }
+    }
+    let sorted = ordered(edits);
+    let local = sorted.iter().copied().filter_map(|mut edit| {
+        let start = edit.span.start;
+        let included = if edit.span.length == 0 {
+            (span.start < start && start < end)
+                || (start == span.start && matches!(ownership, Start | Both))
+                || (start == end && matches!(ownership, End | Both))
+        } else {
+            span.start <= start && edit.span.end() <= end
+        };
+        included.then(|| {
+            edit.span.start -= span.start;
+            edit
+        })
+    });
+    splice(span.text(source), local, out)
+}
+
+fn ordered<'a, 'src>(edits: &'a [TextEdit<'src>]) -> Cow<'a, [TextEdit<'src>]> {
     let key = |e: &TextEdit<'_>| (e.span.start, e.span.length != 0);
     if edits.is_sorted_by_key(key) {
-        return splice(source, edits, out);
+        return Cow::Borrowed(edits);
     }
     let mut sorted = edits.to_vec();
     sorted.sort_by_key(key);
-    splice(source, &sorted, out)
+    Cow::Owned(sorted)
 }
 
-fn splice(source: &str, edits: &[TextEdit<'_>], out: &mut String) -> Result<(), EditError> {
+fn checked_end(source: &str, span: TextSpan) -> Result<u32, EditError> {
+    let end = span
+        .start
+        .checked_add(span.length)
+        .ok_or(EditError::OutOfBounds)?;
+    if end as usize > source.len() {
+        return Err(EditError::OutOfBounds);
+    }
+    if !source.is_char_boundary(span.start as usize) || !source.is_char_boundary(end as usize) {
+        return Err(EditError::NotCharBoundary);
+    }
+    Ok(end)
+}
+
+fn splice<'a>(
+    source: &str,
+    edits: impl Iterator<Item = TextEdit<'a>> + Clone,
+    out: &mut String,
+) -> Result<(), EditError> {
     let mut cursor = 0;
     let mut size = source.len();
-    for &TextEdit { span, replacement } in edits {
-        let end = span
-            .start
-            .checked_add(span.length)
-            .ok_or(EditError::OutOfBounds)?;
-        if end as usize > source.len() {
-            return Err(EditError::OutOfBounds);
-        }
-        if !source.is_char_boundary(span.start as usize) || !source.is_char_boundary(end as usize) {
-            return Err(EditError::NotCharBoundary);
-        }
+    for TextEdit { span, replacement } in edits.clone() {
+        let end = checked_end(source, span)?;
         if span.start < cursor {
             return Err(EditError::Overlap);
         }
@@ -275,7 +348,7 @@ fn splice(source: &str, edits: &[TextEdit<'_>], out: &mut String) -> Result<(), 
         .map_err(|_| EditError::OutputTooLarge)?;
     out.clear();
     cursor = 0;
-    for &TextEdit { span, replacement } in edits {
+    for TextEdit { span, replacement } in edits {
         out.push_str(&source[cursor as usize..span.start as usize]);
         out.push_str(replacement);
         cursor = span.end();

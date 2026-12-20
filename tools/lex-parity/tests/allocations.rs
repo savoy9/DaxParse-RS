@@ -5,8 +5,29 @@ use std::hint::black_box;
 mod counter;
 
 #[test]
+fn direct_views_borrow_the_arena() {
+    let tree = dax_core::parse("VAR x = 1 RETURN F(x,,3)", Default::default());
+    let vars = tree
+        .descendant_nodes(tree.root().unwrap(), false)
+        .next()
+        .unwrap();
+    let before = counter::snapshot().calls;
+    let decl = tree.declarations(vars).next().unwrap();
+    assert!(tree.declaration(decl).unwrap().initializer.is_some());
+    let call = tree.return_expression(vars).unwrap();
+    assert!(tree.callee(call).is_some());
+    assert!(tree.delimiters(call).is_some());
+    assert_eq!(tree.argument_slots(call).count(), 3);
+    assert_eq!(tree.arguments(call).count(), 2);
+    assert_eq!(counter::snapshot().calls, before);
+}
+
+#[test]
 fn sorted_edits_and_ascii_offsets_reuse_storage() {
-    use dax_core::{TextEdit, TextSpan, Utf16Mapper, apply_edits_into};
+    use dax_core::{
+        BoundaryOwnership, TextEdit, TextSpan, Utf16Mapper, apply_edits_in_span_into,
+        apply_edits_into,
+    };
     let mut output = String::with_capacity(32);
     let edits = [
         TextEdit {
@@ -27,6 +48,17 @@ fn sorted_edits_and_ascii_offsets_reuse_storage() {
     let before = counter::snapshot().calls;
     for _ in 0..100 {
         apply_edits_into(black_box("[X]"), black_box(&edits), &mut output).unwrap();
+        apply_edits_in_span_into(
+            black_box("[X] + 1"),
+            TextSpan {
+                start: 0,
+                length: 3,
+            },
+            black_box(&edits),
+            BoundaryOwnership::Both,
+            &mut output,
+        )
+        .unwrap();
         let mapper = Utf16Mapper::new(black_box(&output));
         assert_eq!(mapper.byte_to_utf16(8), Some(8));
         assert_eq!(mapper.utf16_to_byte(8), Some(8));

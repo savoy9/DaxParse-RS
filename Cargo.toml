@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/dax-core", "crates/dax-wasm", "crates/dax-py", "tools/lex-parity", "tools/bench"]
+exclude = ["examples/downstream-wasm"]
 resolver = "3"
 
 [workspace.package]

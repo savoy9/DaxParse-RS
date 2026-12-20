@@ -13,6 +13,7 @@ mod parser;
 mod positions;
 mod references;
 mod rewrite;
+mod views;
 
 pub use arena::*;
 pub use documentation::*;
@@ -23,6 +24,7 @@ pub use parser::{ParseOptions, parse, parse_into};
 pub use positions::*;
 pub use references::*;
 pub use rewrite::*;
+pub use views::*;
 
 pub const MAX_NESTING_DEPTH: u32 = 256;
 pub const MAX_LEXICAL_ELEMENTS: u32 = 1_000_000;

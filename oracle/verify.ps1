@@ -5,7 +5,16 @@ $project = Join-Path $PSScriptRoot 'dax-oracle'
 $fixtures = Join-Path $PSScriptRoot '..\fixtures'
 $scratch = Join-Path $project "obj\verify-$([guid]::NewGuid())"
 $counts = @{ cases = 3441; bmp = 63488; stress = 52 }
+$diagnostics = 'messages.tsv','diagnostics.tsv'
 try {
+    dotnet run --no-build --project $project -- export-diagnostics --out $scratch
+    if ($LASTEXITCODE) { throw 'Diagnostic export failed' }
+    foreach ($name in $diagnostics) {
+        if ((Get-FileHash (Join-Path $fixtures $name)).Hash -ne (Get-FileHash (Join-Path $scratch $name)).Hash) {
+            throw "$name differs from the pinned diagnostic fixtures"
+        }
+    }
+    Write-Output 'Diagnostic messages and ordered UTF-16 spans matched'
     dotnet run --no-build --project $project -- export-corpus --out $scratch
     if ($LASTEXITCODE) { throw 'Export failed' }
     foreach ($name in $counts.Keys) {
@@ -50,6 +59,10 @@ try {
     Write-Output 'UTF-16 candidate boundary: accepted at 1048576, terminal at 1048577'
 } finally {
     if (Test-Path -LiteralPath $scratch) {
+        foreach ($name in $diagnostics) {
+            $file = Join-Path $scratch $name
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+        }
         foreach ($name in $counts.Keys) {
             foreach ($extension in 'jsonl','out') {
                 $file = Join-Path $scratch "$name.$extension"

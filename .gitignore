@@ -1,4 +1,6 @@
 /target/
+/examples/downstream-wasm/target/
+/examples/downstream-wasm/pkg/
 /.oracle-ref/
 /oracle/**/bin/
 /oracle/**/obj/

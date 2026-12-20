@@ -196,7 +196,7 @@ pub enum Severity {
 }
 
 macro_rules! diagnostics {
-    ($($name:ident => $code:literal),+ $(,)?) => {
+    ($($name:ident => $code:literal, $message:literal),+ $(,)?) => {
         /// Only `as_str()` is a wire ID; the byte discriminant is arena-local.
         #[repr(u8)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -206,55 +206,64 @@ macro_rules! diagnostics {
             pub const fn as_str(self) -> &'static str {
                 match self { $(Self::$name => $code),+ }
             }
+
+            /// English v1.0.1 wording. All lexer and parser defaults are literal,
+            /// with no source-dependent substitutions.
+            pub const fn default_message(self) -> &'static str {
+                match self { $(Self::$name => $message),+ }
+            }
+
+            #[cfg(test)]
+            const ALL: &[Self] = &[$(Self::$name),+];
         }
     };
 }
 
 diagnostics! {
-    UnrecognizedCharacter => "DAXL1001",
-    UnterminatedString => "DAXL1002",
-    UnterminatedQuotedIdentifier => "DAXL1003",
-    UnterminatedBracketedIdentifier => "DAXL1004",
-    UnterminatedDateLiteral => "DAXL1005",
-    UnterminatedDelimitedComment => "DAXL1006",
-    CandidateLengthExceeded => "DAXL1007",
-    ElementCountExceeded => "DAXL1008",
-    ExpressionExpected => "DAXP1001",
-    CloseParenExpected => "DAXP1002",
-    CloseBraceExpected => "DAXP1003",
-    CommaExpected => "DAXP1004",
-    UnexpectedTokensSkipped => "DAXP1005",
-    UnexpectedContentAfterExpression => "DAXP1006",
-    MaximumNestingDepthExceeded => "DAXP1007",
-    IdentifierExpected => "DAXP1008",
-    LeadingEqualsNotPermitted => "DAXP1020",
-    DottedNameNotCallable => "DAXP1040",
-    EmptyDottedSegment => "DAXP1041",
-    DottedNameCannotQualify => "DAXP1042",
-    KeywordNotPermittedAsName => "DAXP1043",
-    NotCallable => "DAXP1045",
-    LambdaArrowExpected => "DAXP1060",
-    ParameterNameExpected => "DAXP1061",
-    ParameterHintExpected => "DAXP1062",
-    UnrecognizedParameterHint => "DAXP1063",
-    TooManyParameterHints => "DAXP1064",
-    ParameterHintsOutOfOrder => "DAXP1065",
-    DuplicateParameterHint => "DAXP1066",
-    LambdaOnlyAtUdfRoot => "DAXP1067",
-    ParameterListOpenParenExpected => "DAXP1068",
-    KeywordNotPermittedAsParameterName => "DAXP1069",
-    ReturnExpected => "DAXP1080",
-    VariableNameExpected => "DAXP1081",
-    VariableEqualsExpected => "DAXP1082",
-    VariableNameCannotBeDelimited => "DAXP1083",
-    KeywordNotPermittedAsVariableName => "DAXP1084",
-    EvaluateStatementExpected => "DAXP1200",
-    DefinitionNameExpected => "DAXP1201",
-    DefinitionEqualsExpected => "DAXP1202",
-    ByExpected => "DAXP1203",
-    AtExpected => "DAXP1204",
-    UnknownQueryStatement => "DAXP1205",
-    VisualShapeKeywordExpected => "DAXP1206",
+    UnrecognizedCharacter => "DAXL1001", "Unrecognized character.",
+    UnterminatedString => "DAXL1002", "Unterminated string literal.",
+    UnterminatedQuotedIdentifier => "DAXL1003", "Unterminated quoted identifier.",
+    UnterminatedBracketedIdentifier => "DAXL1004", "Unterminated bracketed identifier.",
+    UnterminatedDateLiteral => "DAXL1005", "Unterminated date literal.",
+    UnterminatedDelimitedComment => "DAXL1006", "Unterminated delimited comment.",
+    CandidateLengthExceeded => "DAXL1007", "Maximum token/trivia length exceeded.",
+    ElementCountExceeded => "DAXL1008", "Maximum lexical-element count exceeded.",
+    ExpressionExpected => "DAXP1001", "Expression expected.",
+    CloseParenExpected => "DAXP1002", "')' expected.",
+    CloseBraceExpected => "DAXP1003", "'}' expected.",
+    CommaExpected => "DAXP1004", "',' expected.",
+    UnexpectedTokensSkipped => "DAXP1005", "Unexpected tokens; they were skipped.",
+    UnexpectedContentAfterExpression => "DAXP1006", "Unexpected content after the end of the expression.",
+    MaximumNestingDepthExceeded => "DAXP1007", "Maximum nesting depth exceeded.",
+    IdentifierExpected => "DAXP1008", "Identifier expected.",
+    LeadingEqualsNotPermitted => "DAXP1020", "A leading '=' is not permitted for this source kind.",
+    DottedNameNotCallable => "DAXP1040", "A dotted name is valid only as a function or UDF name.",
+    EmptyDottedSegment => "DAXP1041", "Empty segment in a dotted name.",
+    DottedNameCannotQualify => "DAXP1042", "A dotted name cannot qualify a bracketed name.",
+    KeywordNotPermittedAsName => "DAXP1043", "Reserved keyword is not permitted as a name in this position.",
+    NotCallable => "DAXP1045", "Only an identifier or a dotted name can be called.",
+    LambdaArrowExpected => "DAXP1060", "'=>' expected after the parameter list.",
+    ParameterNameExpected => "DAXP1061", "Parameter name expected.",
+    ParameterHintExpected => "DAXP1062", "Parameter type hint expected after ':'.",
+    UnrecognizedParameterHint => "DAXP1063", "Unrecognized parameter type hint.",
+    TooManyParameterHints => "DAXP1064", "Too many parameter type hints; at most three are permitted.",
+    ParameterHintsOutOfOrder => "DAXP1065", "Parameter type hints are out of order; the order is type, subtype, passing mode.",
+    DuplicateParameterHint => "DAXP1066", "Duplicate parameter type hint.",
+    LambdaOnlyAtUdfRoot => "DAXP1067", "A lambda is permitted only as a UDF body root.",
+    ParameterListOpenParenExpected => "DAXP1068", "'(' expected at the start of a UDF parameter list.",
+    KeywordNotPermittedAsParameterName => "DAXP1069", "A reserved keyword cannot be used as a parameter name.",
+    ReturnExpected => "DAXP1080", "RETURN expected after the variable declarations.",
+    VariableNameExpected => "DAXP1081", "Variable name expected.",
+    VariableEqualsExpected => "DAXP1082", "'=' expected in a variable declaration.",
+    VariableNameCannotBeDelimited => "DAXP1083", "A variable name cannot be delimited or dotted.",
+    KeywordNotPermittedAsVariableName => "DAXP1084", "A reserved keyword cannot be used as a variable name.",
+    EvaluateStatementExpected => "DAXP1200", "EVALUATE statement expected.",
+    DefinitionNameExpected => "DAXP1201", "Definition target name expected.",
+    DefinitionEqualsExpected => "DAXP1202", "'=' expected in definition.",
+    ByExpected => "DAXP1203", "BY expected after ORDER.",
+    AtExpected => "DAXP1204", "AT expected after START.",
+    UnknownQueryStatement => "DAXP1205", "Unexpected statement in query.",
+    VisualShapeKeywordExpected => "DAXP1206", "VISUAL SHAPE expected after WITH.",
 }
 
 impl DiagCode {
@@ -264,4 +273,24 @@ impl DiagCode {
             _ => Severity::Error,
         }
     }
+}
+
+#[test]
+fn all_diagnostic_defaults_match_the_oracle() {
+    let mut rows = include_str!("../../../fixtures/messages.tsv")
+        .lines()
+        .skip(1);
+    for &code in DiagCode::ALL {
+        let expected = rows.next().unwrap();
+        assert_eq!(
+            alloc::format!(
+                "{}\t{:?}\t{}",
+                code.as_str(),
+                code.severity(),
+                code.default_message()
+            ),
+            expected
+        );
+    }
+    assert_eq!(rows.next(), None);
 }

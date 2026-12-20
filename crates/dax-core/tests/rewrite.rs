@@ -1,4 +1,7 @@
-use dax_core::{EditError, TextEdit, TextSpan, apply_edits, apply_edits_into};
+use dax_core::{
+    BoundaryOwnership::*, EditError, TextEdit, TextSpan, apply_edits, apply_edits_in_span,
+    apply_edits_in_span_into, apply_edits_into,
+};
 use dax_core::{NodeKind, Patch, PatchMap, SpanMode::*, parse};
 
 fn edit(start: u32, length: u32, replacement: &str) -> TextEdit<'_> {
@@ -6,6 +9,85 @@ fn edit(start: u32, length: u32, replacement: &str) -> TextEdit<'_> {
         span: TextSpan { start, length },
         replacement,
     }
+}
+
+#[test]
+fn table_subspan_owns_only_chosen_insertions_not_adjacent_replacements() {
+    let source = "F(Sales,1)";
+    let table = TextSpan {
+        start: 2,
+        length: 5,
+    };
+    let edits = [
+        edit(7, 2, ",2"),
+        edit(2, 5, "Net"),
+        edit(2, 0, "G"),
+        edit(7, 0, ")"),
+        edit(2, 0, "("),
+        edit(0, 2, "H("),
+    ];
+    assert_eq!(apply_edits(source, &edits).unwrap(), "H(G(Net),2)");
+    for (ownership, expected) in [
+        (Neither, "Net"),
+        (Start, "G(Net"),
+        (End, "Net)"),
+        (Both, "G(Net)"),
+    ] {
+        assert_eq!(
+            apply_edits_in_span(source, table, &edits, ownership).unwrap(),
+            expected
+        );
+    }
+    let empty = TextSpan {
+        start: table.end(),
+        length: 0,
+    };
+    for ownership in [Start, End, Both] {
+        assert_eq!(
+            apply_edits_in_span(source, empty, &edits, ownership).unwrap(),
+            ")"
+        );
+    }
+    assert_eq!(
+        apply_edits_in_span(source, empty, &edits, Neither).unwrap(),
+        ""
+    );
+}
+
+#[test]
+fn subspan_rejects_crossings_conflicts_and_invalid_utf8_without_writing() {
+    let source = "a😀bcde";
+    let span = TextSpan {
+        start: 1,
+        length: 6,
+    };
+    let mut out = String::from("previous");
+    for (range, edits, error) in [
+        (span, vec![edit(0, 5, "")], EditError::Overlap),
+        (span, vec![edit(6, 2, "")], EditError::Overlap),
+        (span, vec![edit(0, 8, "")], EditError::Overlap),
+        (
+            span,
+            vec![edit(1, 5, ""), edit(5, 0, "")],
+            EditError::Overlap,
+        ),
+        (span, vec![edit(1, 2, "")], EditError::NotCharBoundary),
+        (span, vec![edit(u32::MAX, 1, "")], EditError::OutOfBounds),
+        (edit(2, 5, "").span, vec![], EditError::NotCharBoundary),
+        (edit(0, 3, "").span, vec![], EditError::NotCharBoundary),
+        (edit(1, u32::MAX, "").span, vec![], EditError::OutOfBounds),
+    ] {
+        assert_eq!(
+            apply_edits_in_span_into(source, range, &edits, Both, &mut out),
+            Err(error)
+        );
+        assert_eq!(out, "previous");
+    }
+    let edits = [edit(5, 1, "x"), edit(7, 2, ""), edit(8, 1, "")];
+    assert_eq!(
+        apply_edits_in_span(source, span, &edits, Both).unwrap(),
+        "😀xc"
+    );
 }
 
 #[test]

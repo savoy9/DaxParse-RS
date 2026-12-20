@@ -1,6 +1,59 @@
 use dax_core::{NodeKind, ParseOptions, ReferenceKind::*, SourceKind, parse};
 
 #[test]
+fn variable_uses_resolve_to_exact_declarations_in_lexical_order() {
+    for (source, expected) in [
+        (
+            r#"DEFINE VAR X = 1 EVALUATE ROW("a", VAR X = 2 RETURN X, "b", X)"#,
+            &[1, 0][..],
+        ),
+        (
+            "DEFINE VAR X = 1 EVALUATE F(VAR x = X + 1 VAR X = x RETURN X, x, @X, X(), 'X', [X], X[C])",
+            &[0, 1, 2, 0],
+        ),
+        (
+            "DEFINE VAR X = 1 FUNCTION F = (x: INT64 = X, y = x) => X + y EVALUATE X",
+            &[0, 1, 1, 2, 0],
+        ),
+    ] {
+        let tree = parse(
+            source,
+            ParseOptions {
+                source_kind: SourceKind::Query,
+                ..Default::default()
+            },
+        );
+        assert!(tree.diagnostics.is_empty(), "{:?}", tree.diagnostics);
+        let declarations: Vec<_> = tree
+            .descendant_nodes(tree.root().unwrap(), false)
+            .filter(|n| {
+                matches!(
+                    tree.nodes[n.index()].kind,
+                    NodeKind::VariableDeclaration
+                        | NodeKind::QueryVariableDefinition
+                        | NodeKind::Parameter
+                )
+            })
+            .collect();
+        let actual: Vec<_> = tree
+            .references(source)
+            .filter_map(|r| {
+                assert_eq!(r.declaration.is_some(), r.kind == Variable);
+                r.declaration
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            expected
+                .iter()
+                .map(|&i| declarations[i])
+                .collect::<Vec<_>>(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn reusable_comment_output_is_unchanged_when_the_lexer_stops_early() {
     use dax_core::{DiagCode, LexOptions, lex};
     let source = "/* start */1// tail";
