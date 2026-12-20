@@ -1,0 +1,26 @@
+{
+  "name": "@daxparse/wasm",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "files": ["dist", "node.js", "pkg/*.js", "pkg/*.wasm"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "node": "./node.js",
+      "default": "./dist/index.js"
+    },
+    "./wasm": "./pkg/dax_wasm_bg.wasm"
+  },
+  "scripts": {
+    "build": "sh build.sh",
+    "test": "node --test test/*.test.js",
+    "bench": "node bench.js",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "binaryen": "132.0.0",
+    "typescript": "5.9.3"
+  }
+}

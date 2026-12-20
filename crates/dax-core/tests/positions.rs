@@ -1,6 +1,17 @@
 use dax_core::{LineIndex, TextSpan, Utf16Mapper};
 
 #[test]
+fn owned_index_keeps_the_original_buffer() {
+    let source = String::from("😀\nx");
+    let ptr = source.as_ptr();
+    let index = LineIndex::from_string(source);
+    assert_eq!(index.source().as_ptr(), ptr);
+    assert_eq!(index.position(5), Some((2, 1)));
+    let source = index.into_source();
+    assert_eq!(source.as_ptr(), ptr);
+}
+
+#[test]
 fn every_scalar_boundary_round_trips_but_no_partial_character_does() {
     let alphabet = [
         "", "ab", "é", "語", "🎉", "\r", "\n", "\u{85}", "\u{2028}", "\u{2029}",

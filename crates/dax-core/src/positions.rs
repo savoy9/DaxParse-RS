@@ -1,17 +1,21 @@
 use crate::{TextSpan, lexer::eol};
-use alloc::{vec, vec::Vec};
+use alloc::{borrow::Cow, string::String, vec, vec::Vec};
 
 /// Zero-based offsets, including EOF. No table allocation for ASCII.
 /// A boundary inside a UTF-8 scalar or UTF-16 surrogate pair returns `None`.
 #[derive(Debug)]
 pub struct Utf16Mapper<'a> {
-    source: &'a str,
+    source: Cow<'a, str>,
     // End offsets (byte, UTF-16 unit) after each non-ASCII scalar.
     ends: Vec<(u32, u32)>,
 }
 
 impl<'a> Utf16Mapper<'a> {
     pub fn new(source: &'a str) -> Self {
+        Self::build(Cow::Borrowed(source))
+    }
+
+    fn build(source: Cow<'a, str>) -> Self {
         assert!(
             u32::try_from(source.len()).is_ok(),
             "source exceeds the arena byte range"
@@ -68,10 +72,13 @@ pub struct LineIndex<'a> {
 
 impl<'a> LineIndex<'a> {
     pub fn new(source: &'a str) -> Self {
-        let mapper = Utf16Mapper::new(source);
+        Self::build(Utf16Mapper::new(source))
+    }
+
+    fn build(mapper: Utf16Mapper<'a>) -> Self {
         let mut starts = vec![0];
         let mut units = 0;
-        let mut chars = source.chars().peekable();
+        let mut chars = mapper.source.chars().peekable();
         while let Some(c) = chars.next() {
             units += c.len_utf16() as u32;
             if eol(c) {
@@ -86,6 +93,14 @@ impl<'a> LineIndex<'a> {
 
     pub fn mapper(&self) -> &Utf16Mapper<'a> {
         &self.mapper
+    }
+
+    pub fn source(&self) -> &str {
+        &self.mapper.source
+    }
+
+    pub fn into_source(self) -> String {
+        self.mapper.source.into_owned()
     }
 
     pub fn position(&self, byte: u32) -> Option<(u32, u32)> {
@@ -104,5 +119,12 @@ impl<'a> LineIndex<'a> {
             return None;
         }
         self.mapper.utf16_to_byte(offset)
+    }
+}
+
+impl LineIndex<'static> {
+    /// Take ownership for a long-lived document without copying its source.
+    pub fn from_string(source: String) -> Self {
+        Self::build(Utf16Mapper::build(Cow::Owned(source)))
     }
 }

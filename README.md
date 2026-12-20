@@ -1,7 +1,8 @@
 # DaxParse-RS
 
 Rust foundations for a lossless DAX lexer, CST parser and span-patch engine,
-with WASM and PySpark bindings planned. `dax-core` provides a dependency-free
+with [WASM bindings for Node and browsers](packages/dax-wasm/README.md)
+and PySpark bindings planned. `dax-core` provides a dependency-free
 `no_std` + `alloc` lexer and lossless CST parser, checked against the
 [v1.0.1 contract](docs/v1.0.1-spec.md) by a .NET 8 oracle.
 

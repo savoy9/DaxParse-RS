@@ -4,3 +4,7 @@
 /oracle/**/obj/
 /tools/bench/bin/
 /tools/bench/obj/
+/packages/dax-wasm/pkg/
+/packages/dax-wasm/node_modules/
+/packages/dax-wasm/dist/
+/packages/dax-wasm/LICENSE

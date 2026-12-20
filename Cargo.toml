@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/dax-core", "tools/lex-parity", "tools/bench"]
+members = ["crates/dax-core", "crates/dax-wasm", "tools/lex-parity", "tools/bench"]
 resolver = "3"
 
 [workspace.package]
@@ -11,3 +11,11 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = "deny"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
