@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/dax-core"]
+members = ["crates/dax-core", "tools/lex-parity"]
 resolver = "3"
 
 [workspace.package]

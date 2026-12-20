@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "dax-core"
 version = "0.1.0"
+
+[[package]]
+name = "lex-parity"
+version = "0.1.0"
+dependencies = [
+ "dax-core",
+]

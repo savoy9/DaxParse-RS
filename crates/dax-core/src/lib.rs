@@ -5,9 +5,11 @@ extern crate alloc;
 
 mod arena;
 mod kinds;
+mod lexer;
 
 pub use arena::*;
 pub use kinds::*;
+pub use lexer::{LexOptions, lex, lex_into};
 
 pub const MAX_NESTING_DEPTH: u32 = 256;
 pub const MAX_LEXICAL_ELEMENTS: u32 = 1_000_000;

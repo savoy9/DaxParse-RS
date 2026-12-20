@@ -1,0 +1,17 @@
+[package]
+name = "lex-parity"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dax-core = { path = "../../crates/dax-core" }
+
+# The isolated allocation test must implement GlobalAlloc. No production
+# target, including dax-core, needs to opt out of the unsafe code ban.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "deny"

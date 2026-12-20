@@ -1,11 +1,19 @@
 # DaxParse-RS
 
 Rust foundations for a lossless DAX lexer, CST parser and span-patch engine,
-with WASM and PySpark bindings planned. Phase 1 provides the dependency-free
-`no_std` + `alloc` arena, the [v1.0.1 contract](docs/v1.0.1-spec.md), and a
-.NET 8 differential oracle. The Rust lexer and parser are not implemented yet.
+with WASM and PySpark bindings planned. `dax-core` provides a dependency-free
+`no_std` + `alloc` lexer and flat arena, checked against the
+[v1.0.1 contract](docs/v1.0.1-spec.md) by a .NET 8 oracle. The Rust parser
+is not implemented yet.
 
 ## Core
+
+`lex(source, LexOptions::default())` returns a `ParseArena` including EOF.
+`lex_into(source, options, &mut arena)` clears previous results and reuses
+capacity without allocating when the buffers are large enough. Keep the
+original source for `token.span.text(source)` and `token.value_text(source)`;
+the latter borrows unless it must unescape doubled delimiters. Spans are
+UTF-8 bytes; `max_candidate_len` counts UTF-16 units, including delimiters.
 
 ```sh
 cargo test --workspace
@@ -32,3 +40,22 @@ dotnet run --no-build --project .\oracle\dax-oracle -- export-corpus --out fixtu
 `fixtures` contains replayable requests, not cached answers. Replay `bmp.jsonl`
 and `stress.jsonl` the same way as `cases.jsonl`. A failed round trip returns
 a nonzero exit code. The oracle's UTF-16 offsets are **not** Rust byte indices.
+
+## Lexer parity
+
+After building the oracle, generate a fresh binary stream (the output must
+not already exist). Run Cargo from the same checkout, including under WSL:
+
+```powershell
+dotnet run --no-build --project .\oracle\dax-oracle -- lex-stream --fixtures fixtures --output oracle\dax-oracle\obj\lex.bin
+```
+
+```sh
+cargo run --release -p lex-parity -- oracle/dax-oracle/obj/lex.bin
+```
+
+The runner checks token and trivia fields, decoded values, lexical diagnostics,
+UTF-16 spans and lossless byte tiling for 66,981 fixtures, 41,811 representable
+fuzz inputs and two supplementary-character limit cases. Delete the generated
+`lex.bin` after replay. `cargo test --workspace` also checks warmed allocations
+without requiring the oracle.

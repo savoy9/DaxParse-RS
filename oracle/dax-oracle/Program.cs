@@ -21,7 +21,13 @@ if (args is ["export-corpus", "--out", var directory])
     return 0;
 }
 
-const string usage = "Usage: dax-oracle eval [--input FILE] [--output FILE] | export-corpus --out DIR";
+if (args is ["lex-stream", "--fixtures", var fixtures, "--output", var streamPath])
+{
+    LexStream.Write(fixtures, streamPath, json);
+    return 0;
+}
+
+const string usage = "Usage: dax-oracle eval [--input FILE] [--output FILE] | export-corpus --out DIR | lex-stream --fixtures DIR --output FILE";
 string? input = null, output = null;
 if (args.Length == 0 || args[0] != "eval" || args.Length % 2 == 0)
     throw new ArgumentException(usage);
@@ -52,11 +58,7 @@ while (reader.ReadLine() is { } line)
         return 2;
     }
     var source = DaxSourceText.From(request.Source);
-    var lex = DaxLexer.Lex(source, new DaxLexOptions
-    {
-        MaximumLexicalElementCount = request.MaxElements,
-        MaximumCandidateLength = request.MaxCandidateLen
-    });
+    var lex = request.Lex(source);
     // The v1.0.1 parser always re-lexes with DaxLexOptions.Default.
     var tree = DaxSyntaxTree.Parse(source, new DaxParseOptions
     {
@@ -172,4 +174,11 @@ void Export(string path)
 }
 
 sealed record Request(JsonElement Id, string Source, string SourceKind = nameof(DaxSourceKind.Expression),
-    bool AllowLeadingEquals = false, int MaxDepth = 256, int MaxElements = 1_000_000, int MaxCandidateLen = 1_048_576);
+    bool AllowLeadingEquals = false, int MaxDepth = 256, int MaxElements = 1_000_000, int MaxCandidateLen = 1_048_576)
+{
+    public DaxLexResult Lex(DaxSourceText source) => DaxLexer.Lex(source, new DaxLexOptions
+    {
+        MaximumLexicalElementCount = MaxElements,
+        MaximumCandidateLength = MaxCandidateLen
+    });
+}

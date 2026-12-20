@@ -1,5 +1,5 @@
 use crate::{DiagCode, NodeKind, Severity, TokenKind, TriviaKind};
-use alloc::vec::Vec;
+use alloc::{borrow::Cow, vec::Vec};
 use core::num::NonZeroU32;
 
 /// Half-open UTF-8 byte range in the original source, not an oracle UTF-16 span.
@@ -8,6 +8,13 @@ use core::num::NonZeroU32;
 pub struct TextSpan {
     pub start: u32,
     pub length: u32,
+}
+
+impl TextSpan {
+    pub fn text(self, source: &str) -> &str {
+        let start = self.start as usize;
+        &source[start..][..self.length as usize]
+    }
 }
 
 const TOKEN_BIT: u32 = 1 << 31;
@@ -84,6 +91,31 @@ pub struct Token {
     pub state: TokenState,
     pub contains_diagnostics: bool,
     pub owns_diagnostics: bool,
+}
+
+impl Token {
+    /// Decode on demand from the original source. Only doubled closing
+    /// delimiters require a new string, including in an unterminated token.
+    pub fn value_text<'src>(&self, source: &'src str) -> Cow<'src, str> {
+        let raw = self.span.text(source);
+        if self.state == TokenState::Missing {
+            return Cow::Borrowed("");
+        }
+        let (prefix, doubled, single) = match self.kind {
+            TokenKind::StringLiteralToken => (1, "\"\"", "\""),
+            TokenKind::DateLiteralToken => (3, "\"\"", "\""),
+            TokenKind::BracketedIdentifierToken => (1, "]]", "]"),
+            TokenKind::QuotedIdentifierToken => (1, "''", "'"),
+            _ => return Cow::Borrowed(raw),
+        };
+        let end = raw.len() - usize::from(self.state == TokenState::Terminated);
+        let body = &raw[prefix..end];
+        if body.contains(doubled) {
+            Cow::Owned(body.replace(doubled, single))
+        } else {
+            Cow::Borrowed(body)
+        }
+    }
 }
 
 #[repr(C)]
