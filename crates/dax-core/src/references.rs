@@ -99,16 +99,43 @@ impl ParseArena {
     /// token separators. The original text is borrowed when there are no comments.
     pub fn without_comments<'a>(&self, source: &'a str) -> Cow<'a, str> {
         let mut result = String::new();
+        if self.write_without_comments(source, &mut result) {
+            Cow::Owned(result)
+        } else {
+            Cow::Borrowed(source)
+        }
+    }
+
+    /// Reuse output storage and fail before writing if a lexer limit hid trivia.
+    pub fn strip_comments_into(
+        &self,
+        source: &str,
+        out: &mut String,
+    ) -> Result<(), crate::DiagCode> {
+        use crate::DiagCode::{CandidateLengthExceeded, ElementCountExceeded};
+        if let Some(d) = self
+            .diagnostics()
+            .find(|d| matches!(d.code, CandidateLengthExceeded | ElementCountExceeded))
+        {
+            return Err(d.code);
+        }
+        out.clear();
+        if !self.write_without_comments(source, out) {
+            out.push_str(source);
+        }
+        Ok(())
+    }
+
+    fn write_without_comments(&self, source: &str, result: &mut String) -> bool {
         let mut cursor = 0;
         for t in self.trivia.iter().filter(|t| t.kind.is_comment_trivia()) {
             result.push_str(&source[cursor..t.span.start as usize]);
             cursor = t.span.end() as usize;
         }
-        if cursor == 0 {
-            return Cow::Borrowed(source);
+        if cursor != 0 {
+            result.push_str(&source[cursor..]);
         }
-        result.push_str(&source[cursor..]);
-        Cow::Owned(result)
+        cursor != 0
     }
 
     /// Expression references in source order, excluding definition names,

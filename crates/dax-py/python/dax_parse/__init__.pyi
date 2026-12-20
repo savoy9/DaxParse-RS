@@ -1,0 +1,63 @@
+from typing import Literal, Optional, Protocol, Sequence, TypedDict, overload
+
+import pyarrow as pa
+
+class _Issue(TypedDict):
+    code: str
+    severity: Literal["Error", "Warning", "Info", "Hidden"]
+    start: int
+    length: int
+
+class _Summary(TypedDict):
+    valid: bool
+    error_count: int
+    warning_count: int
+    diagnostics: list[_Issue]
+
+class _Reference(TypedDict):
+    kind: Literal["Table", "Column", "Measure", "Function", "Variable", "Parameter"]
+    name: str
+    qualifier: Optional[str]
+    start: int
+    length: int
+
+class _Array(Protocol):
+    def __arrow_c_array__(self, requested_schema: object = ...) -> object: ...
+
+class _Stream(Protocol):
+    def __arrow_c_stream__(self, requested_schema: object = ...) -> object: ...
+
+def validate(source: str, source_kind: str = ...) -> _Summary: ...
+def extract_references(source: str, source_kind: str = ...) -> list[_Reference]: ...
+def strip_comments(source: str) -> str: ...
+def apply_edits(source: str, edits: Sequence[tuple[int, int, str]]) -> str: ...
+def quote_table_name(value: str) -> str: ...
+def quote_bracketed_name(value: str) -> str: ...
+def quote_string_literal(value: str) -> str: ...
+def rename_references(
+    source: str, kind: str, old_name: str, new_name: str, source_kind: str = ...,
+    *, qualifier: Optional[str] = ...,
+) -> str: ...
+
+@overload
+def validate_arrow(array: _Array, source_kind: str = ...) -> pa.StructArray: ...
+@overload
+def validate_arrow(array: _Stream, source_kind: str = ...) -> pa.ChunkedArray: ...
+@overload
+def extract_references_arrow(array: _Array, source_kind: str = ...) -> pa.ListArray: ...
+@overload
+def extract_references_arrow(array: _Stream, source_kind: str = ...) -> pa.ChunkedArray: ...
+@overload
+def strip_comments_arrow(array: _Array) -> pa.Array: ...
+@overload
+def strip_comments_arrow(array: _Stream) -> pa.ChunkedArray: ...
+@overload
+def rename_references_arrow(
+    array: _Array, kind: str, old_name: str, new_name: str, source_kind: str = ...,
+    *, qualifier: Optional[str] = ...,
+) -> pa.Array: ...
+@overload
+def rename_references_arrow(
+    array: _Stream, kind: str, old_name: str, new_name: str, source_kind: str = ...,
+    *, qualifier: Optional[str] = ...,
+) -> pa.ChunkedArray: ...

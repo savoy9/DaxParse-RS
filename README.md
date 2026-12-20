@@ -1,10 +1,43 @@
 # DaxParse-RS
 
-Rust foundations for a lossless DAX lexer, CST parser and span-patch engine,
-with [WASM bindings for Node and browsers](packages/dax-wasm/README.md)
-and PySpark bindings planned. `dax-core` provides a dependency-free
-`no_std` + `alloc` lexer and lossless CST parser, checked against the
-[v1.0.1 contract](docs/v1.0.1-spec.md) by a .NET 8 oracle.
+Lossless DAX syntax, diagnostics, reference extraction and source rewriting.
+This workspace does not evaluate DAX or bind names to a semantic model.
+
+| Module | Use |
+|---|---|
+| [`dax-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
+| [`dax-wasm`](packages/dax-wasm/README.md) | Typed browser/Node ESM, one-shot operations and reusable `DaxDocument` |
+| [`dax-py`](crates/dax-py/README.md) | CPython 3.9+ stable-ABI wheel, scalar helpers, Arrow columns and PySpark examples |
+| [`oracle`](oracle) | .NET 8 differential checks against the pinned [v1.0.1 contract](docs/v1.0.1-spec.md) |
+
+Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
+All edits address the original revision.
+
+## Measured results
+
+Local Release measurements on WSL Ubuntu 24.04 (Ryzen 9 5950X, CPU 6).
+They describe syntax work, not end-to-end UI or Spark jobs.
+
+- Native Rust: 216,221 rows/s on the 10k-row rewrite loop with no warmed
+  allocations. Worst p95 across the six SpaceParts queries was 32.4 us.
+- WASM + browser JS: 126,816 bytes raw, 52,767 gzip, 45,247 Brotli.
+  Node 22.24.0 measured 30.0 ms median cold compilation/instantiation
+  and 0.237 ms worst SpaceParts p95 in the [binding benchmark](packages/dax-wasm/README.md).
+- Python: the installed wheel processed 100k rows **2.54–6.43x faster**
+  than a Python loop with the same Arrow inputs and typed results.
+
+| 100k strings | Rows/s | Input MB/s | Arrow p50 / p95 ms | Python loop p50 / p95 ms |
+|---|---:|---:|---:|---:|
+| Validate | 1,957,842 | 62.65 | 51.077 / 53.029 | 292.212 / 311.223 |
+| Extract references | 1,129,202 | 36.13 | 88.558 / 92.752 | 569.140 / 603.586 |
+| Strip comments | 4,026,526 | 128.85 | 24.835 / 26.396 | 113.868 / 120.700 |
+| Rename and revalidate | 800,641 | 25.62 | 124.900 / 128.739 | 316.786 / 328.891 |
+
+[`bench.py`](crates/dax-py/bench.py) cycles six short expressions on CPython
+3.13.18 / PyArrow 26.0.1. It compares outputs before timing 21 alternating
+batch/loop pairs at 10k and 100k rows. The loop converts each Arrow scalar
+to Python, calls the scalar binding and builds a matching Arrow result.
+Rates use median batch time and decimal input MB; p95 uses nearest rank.
 
 ## Core
 
@@ -35,6 +68,10 @@ tree or skipped run and optionally include zero-width tokens. `trimmed_span`
 excludes exterior trivia. `doc_comment` decodes attached `///` blocks lazily.
 Syntax facts are methods on `TokenKind` and `TriviaKind`; `quote_table_name`,
 `quote_bracketed_name` and `quote_string_literal` escape DAX delimiters.
+
+Workspace tests require a Python with development libraries for PyO3. Set
+`PYO3_PYTHON` to that interpreter if it is not the default (e.g. the
+[uv environment](crates/dax-py/README.md)). Core-only tests need no Python.
 
 ```sh
 cargo test --workspace

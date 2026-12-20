@@ -8,3 +8,8 @@
 /packages/dax-wasm/node_modules/
 /packages/dax-wasm/dist/
 /packages/dax-wasm/LICENSE
+__pycache__/
+.pytest_cache/
+/crates/dax-py/.venv/
+/crates/dax-py/python/dax_parse/_native*.so
+/crates/dax-py/python/dax_parse/_native*.pyd

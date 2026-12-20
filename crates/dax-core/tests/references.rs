@@ -1,6 +1,33 @@
 use dax_core::{NodeKind, ParseOptions, ReferenceKind::*, SourceKind, parse};
 
 #[test]
+fn reusable_comment_output_is_unchanged_when_the_lexer_stops_early() {
+    use dax_core::{DiagCode, LexOptions, lex};
+    let source = "/* start */1// tail";
+    let mut out = String::from("previous");
+    let partial = lex(
+        source,
+        LexOptions {
+            max_elements: 2,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        partial.strip_comments_into(source, &mut out),
+        Err(DiagCode::ElementCountExceeded)
+    );
+    assert_eq!(out, "previous");
+    lex(source, Default::default())
+        .strip_comments_into(source, &mut out)
+        .unwrap();
+    assert_eq!(out, "1");
+    lex("42", Default::default())
+        .strip_comments_into("42", &mut out)
+        .unwrap();
+    assert_eq!(out, "42");
+}
+
+#[test]
 fn quoting_and_comment_removal_round_trip_reference_values() {
     for table in ["O'Brien", "Été", "😀", "/* not a comment */"] {
         for member in ["a]b", "漢字", "//", "]]"] {

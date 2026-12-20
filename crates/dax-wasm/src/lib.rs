@@ -1,7 +1,7 @@
 //! Coarse-grained WebAssembly bindings for the DAX syntax engine.
 use dax_core::{
-    DiagCode, EditError, LineIndex, ParseArena, ParseOptions, Severity, SourceKind, TextEdit,
-    TextSpan, TokenId, Utf16Mapper, apply_edits_into, parse_into,
+    EditError, LineIndex, ParseArena, ParseOptions, Severity, SourceKind, TextEdit, TextSpan,
+    TokenId, Utf16Mapper, apply_edits_into, parse_into,
 };
 use std::mem;
 use wasm_bindgen::prelude::*;
@@ -240,18 +240,11 @@ pub fn syntax_facts(source: &str) -> String {
 #[wasm_bindgen]
 pub fn strip_comments(source: &str) -> Result<String, String> {
     let arena = dax_core::lex(source, Default::default());
-    if let Some(d) = arena.diagnostics().find(|d| {
-        matches!(
-            d.code,
-            DiagCode::CandidateLengthExceeded | DiagCode::ElementCountExceeded
-        )
-    }) {
-        return Err(format!(
-            "{}: cannot strip comments past lexer limit",
-            d.code.as_str()
-        ));
-    }
-    Ok(arena.without_comments(source).into_owned())
+    let mut out = String::new();
+    arena
+        .strip_comments_into(source, &mut out)
+        .map_err(|code| format!("{}: cannot strip comments past lexer limit", code.as_str()))?;
+    Ok(out)
 }
 
 #[wasm_bindgen]
