@@ -1,4 +1,5 @@
 # DaxParse-RS
+AI Port of [tenfingerseddy/dax-parser](https://github.com/tenfingerseddy/dax-parser) to Rust.
 
 Lossless DAX syntax, diagnostics, reference extraction and source rewriting.
 This workspace does not evaluate DAX or bind names to a semantic model.
