@@ -4,12 +4,19 @@
 extern crate alloc;
 
 mod arena;
+mod documentation;
+mod facts;
 mod kinds;
 mod lexer;
+mod navigation;
+mod parser;
 
 pub use arena::*;
+pub use documentation::*;
+pub use facts::*;
 pub use kinds::*;
 pub use lexer::{LexOptions, lex, lex_into};
+pub use parser::{ParseOptions, parse, parse_into};
 
 pub const MAX_NESTING_DEPTH: u32 = 256;
 pub const MAX_LEXICAL_ELEMENTS: u32 = 1_000_000;
@@ -34,5 +41,5 @@ const _: () = {
     assert!(size_of::<Node>() == 20);
     assert!(size_of::<Diagnostic>() == 12);
     assert!(size_of::<DiagnosticOwner>() == 8);
-    assert!(size_of::<ParseArena>() == 21 * size_of::<usize>());
+    assert!(size_of::<ParseArena>() == 25 * size_of::<usize>());
 };

@@ -29,6 +29,7 @@
         foreach (var file in Sources) {
             var source = File.ReadAllText(file.ItemSpec).Replace("\r\n", "\n")
                 .Replace("public class FuzzTests", "public partial class FuzzTests")
+                .Replace("public class ParserFuzzTests", "public partial class ParserFuzzTests")
                 .Replace("DaxSyntaxTree.Parse", "Capture.Parse")
                 .Replace("DaxLexer.Lex", "Capture.Lex")
                 .Replace("DaxParser.ParseRootAndReportFinalDepth", "Capture.FinalDepth")

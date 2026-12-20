@@ -1,0 +1,298 @@
+use super::*;
+use K::*;
+use core::option::Option::None;
+
+impl Parser<'_> {
+    pub(super) fn root(&mut self) -> NodeId {
+        let family = self.options.source_kind.root();
+        if family == N::QueryCompilationUnit {
+            return self.query();
+        }
+        match family {
+            N::UdfBodyCompilationUnit => self.lambda(),
+            N::FormulaDefinitionCompilationUnit => {
+                let kind = match self.kind() {
+                    MeasureKeyword => Some(N::MeasureDefinition),
+                    ColumnKeyword => Some(N::ColumnDefinition),
+                    TableKeyword => Some(N::TableDefinition),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    self.eat();
+                    self.target(kind);
+                    self.expect(EqualsToken, D::DefinitionEqualsExpected);
+                } else {
+                    let name = matches!(
+                        self.kind(),
+                        IdentifierToken | QuotedIdentifierToken | TotalKeyword
+                    );
+                    if ((name || self.kind() == BracketedIdentifierToken)
+                        && self.peek(1) == EqualsToken)
+                        || (name
+                            && self.peek(1) == BracketedIdentifierToken
+                            && self.peek(2) == EqualsToken)
+                    {
+                        self.target(family);
+                    }
+                    self.eat_if(EqualsToken);
+                }
+                self.expression();
+            }
+            _ => {
+                if self.kind() == EqualsToken {
+                    let span = self.span();
+                    let t = self.eat();
+                    if family == N::ExpressionCompilationUnit && !self.options.allow_leading_equals
+                    {
+                        self.diagnose(Owner::Token(t), D::LeadingEqualsNotPermitted, span);
+                    }
+                }
+                self.expression();
+            }
+        }
+        let start = self.index;
+        while self.index != self.eof {
+            self.skip(None);
+        }
+        self.end_run(start, D::UnexpectedContentAfterExpression);
+        self.eat();
+        self.finish(0, family)
+    }
+
+    fn target(&mut self, definition: N) {
+        let mark = self.mark();
+        let qualified = matches!(
+            definition,
+            N::MeasureDefinition | N::ColumnDefinition | N::FormulaDefinitionCompilationUnit
+        );
+        let total = match definition {
+            N::FunctionDefinition
+            | N::TableDefinition
+            | N::MParameterDefinition
+            | N::FormulaDefinitionCompilationUnit => true,
+            N::MeasureDefinition | N::ColumnDefinition => self.peek(1) == BracketedIdentifierToken,
+            _ => false,
+        };
+        match self.kind() {
+            BracketedIdentifierToken => {
+                self.atom(N::BracketedName);
+                return;
+            }
+            QuotedIdentifierToken => {
+                self.atom(N::QuotedName);
+            }
+            k if k == IdentifierToken || (k == TotalKeyword && total) => {
+                if definition == N::FunctionDefinition {
+                    self.name();
+                    return;
+                }
+                self.atom(N::IdentifierName);
+            }
+            _ => {
+                self.missing_token(
+                    IdentifierToken,
+                    Some((D::DefinitionNameExpected, self.insertion())),
+                );
+                self.finish(mark, N::IdentifierName);
+                return;
+            }
+        }
+        if qualified && self.kind() == BracketedIdentifierToken {
+            self.atom(N::BracketedName);
+            self.finish(mark, N::QualifiedName);
+        }
+    }
+
+    fn query(&mut self) -> NodeId {
+        self.resync = Resync::Statement;
+        if self.kind() == DefineKeyword {
+            self.definitions();
+        }
+        if self.kind() == WithKeyword {
+            self.shape(false);
+        }
+        let empty = self.index == self.eof;
+        while self.index != self.eof {
+            let mark = self.mark();
+            if self.eat_if(EvaluateKeyword) {
+                self.expression();
+                if self.kind() == WithKeyword {
+                    self.shape(true);
+                }
+                if self.kind() == OrderKeyword {
+                    self.clause(N::OrderByClause);
+                }
+                if self.kind() == StartKeyword {
+                    self.clause(N::StartAtClause);
+                }
+                self.finish(mark, N::EvaluateStatement);
+            } else {
+                let start = self.index;
+                self.eat();
+                while self.index != self.eof
+                    && self.kind() != EvaluateKeyword
+                    && !self.with_visual()
+                {
+                    self.eat();
+                }
+                let n = self.finish(mark, N::UnknownStatement);
+                self.diagnose(
+                    Owner::Node(n),
+                    D::UnknownQueryStatement,
+                    self.run_span(start),
+                );
+            }
+        }
+        self.eat();
+        let root = self.finish(0, N::QueryCompilationUnit);
+        if empty {
+            self.diagnose(
+                Owner::Node(root),
+                D::EvaluateStatementExpected,
+                self.insertion(),
+            );
+        }
+        root
+    }
+
+    fn definitions(&mut self) {
+        let section = self.mark();
+        self.defining = true;
+        self.resync = Resync::Definition;
+        self.eat();
+        while self.index != self.eof {
+            let mark = self.mark();
+            let kind = match self.kind() {
+                MeasureKeyword => N::MeasureDefinition,
+                ColumnKeyword => N::ColumnDefinition,
+                TableKeyword => N::TableDefinition,
+                FunctionKeyword => N::FunctionDefinition,
+                VarKeyword => {
+                    self.variable_header();
+                    self.expression();
+                    self.finish(mark, N::QueryVariableDefinition);
+                    continue;
+                }
+                IdentifierToken if self.contextual("MPARAMETER") => N::MParameterDefinition,
+                IdentifierToken if self.contextual("ENTITY") => N::EntityDefinition,
+                EvaluateKeyword | DefineKeyword => break,
+                _ if self.with_visual() => break,
+                _ => {
+                    self.recover_progress();
+                    continue;
+                }
+            };
+            self.eat();
+            self.target(kind);
+            self.expect(EqualsToken, D::DefinitionEqualsExpected);
+            if kind == N::FunctionDefinition {
+                self.lambda();
+            } else {
+                self.expression();
+            }
+            while self.annotation() {
+                let annotation = self.mark();
+                self.eat();
+                self.eat();
+                self.expression();
+                self.finish(annotation, N::DefinitionAnnotation);
+            }
+            self.finish(mark, kind);
+        }
+        self.finish(section, N::DefineSection);
+        self.defining = false;
+        self.resync = Resync::Statement;
+    }
+
+    fn clause(&mut self, kind: N) {
+        let mark = self.mark();
+        let saved = mem::replace(&mut self.resync, Resync::ClauseList);
+        self.lists += 1;
+        self.eat();
+        match kind {
+            N::OrderByClause => self.expect(ByKeyword, D::ByExpected),
+            N::StartAtClause => self.expect(AtKeyword, D::AtExpected),
+            _ => {}
+        }
+        loop {
+            let item = self.mark();
+            self.expression();
+            if kind == N::OrderByClause {
+                if self.contextual("ASC") || self.contextual("DESC") {
+                    self.eat();
+                }
+                self.finish(item, N::OrderByItem);
+            }
+            if !self.eat_if(CommaToken) {
+                break;
+            }
+        }
+        self.finish(mark, kind);
+        self.lists -= 1;
+        self.resync = saved;
+    }
+
+    fn shape(&mut self, inside_evaluate: bool) {
+        let mark = self.mark();
+        self.resync = Resync::Shape;
+        self.eat();
+        self.expect(VisualKeyword, D::VisualShapeKeywordExpected);
+        self.expect(ShapeKeyword, D::VisualShapeKeywordExpected);
+        while self.index != self.eof {
+            match self.kind() {
+                AxisKeyword => self.axis(),
+                DensifyKeyword => {
+                    let densify = self.mark();
+                    self.visual = Visual::None;
+                    self.resync = Resync::Statement;
+                    self.eat();
+                    self.expression();
+                    self.finish(densify, N::VisualDensifyClause);
+                    break;
+                }
+                EvaluateKeyword | DefineKeyword => break,
+                StartKeyword | OrderKeyword if inside_evaluate => break,
+                _ if self.with_visual() => break,
+                _ => self.recover_progress(),
+            }
+        }
+        self.finish(mark, N::VisualShapeClause);
+        self.visual = Visual::None;
+        self.resync = Resync::Statement;
+    }
+    fn axis(&mut self) {
+        let mark = self.mark();
+        self.visual = Visual::Items;
+        self.eat();
+        match self.kind() {
+            IntegerLiteralToken | StringLiteralToken => {
+                self.atom(N::LiteralExpression);
+            }
+            IdentifierToken => {
+                self.atom(N::IdentifierName);
+            }
+            QuotedIdentifierToken => {
+                self.atom(N::QuotedName);
+            }
+            _ => self.missing_expr(),
+        }
+        loop {
+            match self.kind() {
+                GroupKeyword => self.clause(N::VisualGroupClause),
+                TotalKeyword => self.clause(N::VisualTotalClause),
+                _ => break,
+            }
+        }
+        self.visual = Visual::Order;
+        if self.kind() == OrderKeyword {
+            self.clause(N::OrderByClause);
+        }
+        if self.contextual("BLANKS") {
+            self.eat();
+            if self.contextual("FIRST") || self.contextual("LAST") {
+                self.eat();
+            }
+        }
+        self.finish(mark, N::VisualAxisClause);
+    }
+}

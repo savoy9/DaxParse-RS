@@ -1,0 +1,213 @@
+use dax_core::{
+    DiagCode as D, NodeKind as N, ParseOptions, SourceKind, TokenKind as K, TokenState, parse,
+};
+
+#[test]
+fn expression_and_visual_ordering_have_separate_owners() {
+    let src = "DEFINE FUNCTION F = (x: VAL, y = 2) => x + y FORMAT_STRING = \"0\" EVALUATE { F(1) } WITH VISUAL SHAPE AXIS 0 GROUP [a] TOTAL [b] ORDER BY [a] DESC BLANKS FIRST DENSIFY [d] ORDER BY [a] START AT 1";
+    let tree = parse(
+        src,
+        ParseOptions {
+            source_kind: SourceKind::Query,
+            ..Default::default()
+        },
+    );
+    assert!(tree.diagnostics.is_empty());
+    let parents = tree
+        .descendant_nodes(tree.root().unwrap(), false)
+        .map(|n| tree.nodes[n.index()])
+        .filter(|n| n.kind == N::OrderByClause)
+        .map(|n| tree.nodes[n.parent.unwrap().index()].kind)
+        .collect::<Vec<_>>();
+    assert_eq!(parents, [N::VisualAxisClause, N::EvaluateStatement]);
+}
+
+#[test]
+fn repeated_hint_reports_duplicate_before_inversion_on_identical_span() {
+    let src = "(x: scalar val scalar)=> x";
+    let tree = parse(
+        src,
+        ParseOptions {
+            source_kind: SourceKind::UdfBody,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        tree.diagnostics()
+            .map(|d| (d.code, d.span.start, d.span.length))
+            .collect::<Vec<_>>(),
+        [
+            (D::DuplicateParameterHint, 15, 6),
+            (D::ParameterHintsOutOfOrder, 15, 6)
+        ]
+    );
+}
+
+#[test]
+fn lexer_terminal_remainder_is_skipped_onto_physical_eof() {
+    let source = format!("1 + {} + 2", "x".repeat(1_048_577));
+    let tree = parse(&source, ParseOptions::default());
+    let root = tree.root().unwrap();
+    assert_eq!(tree.to_full_string(root, &source), source);
+    assert_eq!(
+        tree.diagnostics().map(|d| d.code).collect::<Vec<_>>(),
+        [
+            D::ExpressionExpected,
+            D::UnexpectedContentAfterExpression,
+            D::CandidateLengthExceeded
+        ]
+    );
+    let eof = tree.find_token(root, 4, false).unwrap();
+    let skipped = tree.find_token(root, 4, true).unwrap();
+    assert_eq!(tree.tokens[eof.index()].kind, K::EndOfFileToken);
+    assert_eq!(
+        tree.tokens[skipped.index()].state,
+        TokenState::TerminalRecovery
+    );
+}
+
+#[test]
+fn quoting_preserves_values_and_contextual_names() {
+    use dax_core::{
+        is_valid_bare_identifier, quote_bracketed_name, quote_string_literal, quote_table_name,
+    };
+    assert!(is_valid_bare_identifier("ToTaL"));
+    assert!(!is_valid_bare_identifier("DEFINE"));
+    assert!(!is_valid_bare_identifier("9abc"));
+    let name = "O'Brien] \"Net\"";
+    for text in [
+        quote_table_name(name),
+        quote_bracketed_name(name),
+        quote_string_literal(name),
+    ] {
+        let tree = parse(&text, ParseOptions::default());
+        assert!(tree.diagnostics.is_empty());
+        assert_eq!(tree.tokens[0].value_text(&text), name);
+    }
+}
+
+#[test]
+fn doc_tags_use_dotnet_letter_and_decimal_digit_categories() {
+    let src = "/// @param x - scale\n/// @x\u{b2} is shorthand\n/// @\u{2170} text\n/// @\u{345} mark\n/// @\u{3b1}\u{660} ok\n(x) => x^2";
+    let tree = parse(
+        src,
+        ParseOptions {
+            source_kind: SourceKind::UdfBody,
+            ..Default::default()
+        },
+    );
+    let doc = tree.doc_comment(tree.root().unwrap(), src).unwrap();
+    assert_eq!(
+        doc.parameters[0].description,
+        "scale\n@x\u{b2} is shorthand\n@\u{2170} text\n@\u{345} mark"
+    );
+    assert_eq!(doc.tags[1].name, "\u{3b1}\u{660}");
+    assert_eq!(doc.tags.len(), 2);
+}
+
+#[test]
+fn refused_lambda_does_not_duplicate_or_displace_eof_trivia() {
+    let source = "  /* open";
+    let tree = parse(
+        source,
+        ParseOptions {
+            source_kind: SourceKind::UdfBody,
+            max_depth: 0,
+            ..Default::default()
+        },
+    );
+    let root = tree.root().unwrap();
+    assert_eq!(tree.to_full_string(root, source), source);
+    assert_eq!(tree.nodes[root.index()].full_span.text(source), source);
+    assert_eq!(
+        tree.token_full_span(tree.find_token(root, 0, false).unwrap())
+            .start,
+        0
+    );
+    assert_eq!(
+        tree.diagnostics()
+            .filter(|d| d.code == D::UnterminatedDelimitedComment)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn udf_docs_attach_across_one_line_break_and_preserve_tag_order() {
+    let src = "/// detached\n\n/// Double it\n/// @param {INT64} x - value\n/// @returns {INT64} - result\n/// @custom info\n(x: INT64) => x*2";
+    let tree = parse(
+        src,
+        ParseOptions {
+            source_kind: SourceKind::UdfBody,
+            ..Default::default()
+        },
+    );
+    let doc = tree.doc_comment(tree.root().unwrap(), src).unwrap();
+    assert_eq!(doc.summary, "Double it");
+    assert_eq!(doc.parameters[0].name, "x");
+    assert_eq!(doc.parameters[0].type_hint.as_deref(), Some("INT64"));
+    assert_eq!(doc.parameters[0].description, "value");
+    assert_eq!(doc.returns.as_deref(), Some("result"));
+    assert_eq!(doc.tags[2].name, "custom");
+    let xml = "/// <summary>Do it</summary>\n/// <param name='x'>arg</param>\nx";
+    let tree = parse(xml, ParseOptions::default());
+    let doc = tree.doc_comment(tree.root().unwrap(), xml).unwrap();
+    assert_eq!(doc.summary, "Do it");
+    assert_eq!(doc.parameters[0].description, "arg");
+}
+
+#[test]
+fn navigation_can_enter_skipped_tokens_without_changing_ordinary_neighbors() {
+    let src = "  1 + # 2  ";
+    let tree = parse(src, ParseOptions::default());
+    let root = tree.root().unwrap();
+    let outer = tree.find_token(root, 6, false).unwrap();
+    let inner = tree.find_token(root, 6, true).unwrap();
+    assert_eq!(tree.tokens[outer.index()].span.text(src), "2");
+    assert_eq!(tree.tokens[inner.index()].span.text(src), "#");
+    let plus = tree.prev_token(outer, false).unwrap();
+    assert_eq!(tree.next_token(plus, false), Some(outer));
+    assert_eq!(tree.next_token(inner, true), None);
+    let skipped = tree
+        .find_node(root, tree.tokens[inner.index()].span, true, true)
+        .unwrap();
+    assert_eq!(tree.nodes[skipped.index()].kind, N::SkippedTokens);
+    assert_eq!(tree.ancestors(skipped).count(), 0);
+    assert_eq!(tree.trimmed_span(root).text(src), "1 + # 2");
+    assert_eq!(tree.descendant_tokens(root, true).count(), 5);
+    assert_eq!(tree.to_full_string(root, src), src);
+}
+
+#[test]
+fn refused_call_keeps_coincident_missing_tokens_and_skipped_structure() {
+    let tree = parse(
+        "f(g(1))",
+        ParseOptions {
+            max_depth: 1,
+            ..Default::default()
+        },
+    );
+    let missing: Vec<_> = tree
+        .tokens
+        .iter()
+        .filter(|t| t.state == TokenState::Missing)
+        .map(|t| (t.kind, t.span.start, t.owns_diagnostics))
+        .collect();
+    assert_eq!(
+        missing,
+        [(K::OpenParenToken, 3, true), (K::CloseParenToken, 3, false)]
+    );
+    assert_eq!(tree.skipped.len(), 2);
+    assert_eq!(tree.nodes[tree.skipped[0].1.index()].kind, N::SkippedTokens);
+    assert_eq!(
+        tree.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        [
+            D::MaximumNestingDepthExceeded,
+            D::UnexpectedContentAfterExpression
+        ]
+    );
+    assert_eq!(
+        tree.nodes.last().unwrap().kind,
+        SourceKind::Expression.root()
+    );
+}

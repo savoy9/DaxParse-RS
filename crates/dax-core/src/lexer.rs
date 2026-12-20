@@ -358,7 +358,7 @@ impl<'s> Candidate<'s> {
     }
 }
 
-fn keyword(text: &str) -> K {
+pub(crate) fn keyword(text: &str) -> K {
     if !(2..=8).contains(&text.len()) {
         return K::IdentifierToken;
     }

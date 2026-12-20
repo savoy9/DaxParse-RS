@@ -1,10 +1,43 @@
-//! Compare every lexical field with the .NET oracle's `lex-stream` output.
+//! Compare lexical or CST records produced by the pinned .NET oracle.
 #![forbid(unsafe_code)]
 
 use dax_core::{LexOptions, ParseArena, TextSpan, TokenId, TokenState, lex_into};
 use std::{env, fs};
 
+mod parser;
+
+#[derive(Clone, Copy)]
 struct Stream<'a>(&'a [u8]);
+
+struct Utf16(Vec<u32>);
+
+impl Utf16 {
+    fn new(source: &str) -> Self {
+        let mut units = Vec::new();
+        if !source.is_ascii() {
+            units.resize(source.len() + 1, u32::MAX);
+            let mut offset = 0;
+            for (byte, ch) in source.char_indices() {
+                units[byte] = offset;
+                offset += ch.len_utf16() as u32;
+            }
+            units[source.len()] = offset;
+        }
+        Self(units)
+    }
+
+    fn bounds(&self, span: TextSpan) -> (u32, u32) {
+        let offset = |byte: u32| {
+            if self.0.is_empty() {
+                byte
+            } else {
+                self.0[byte as usize]
+            }
+        };
+        let start = offset(span.start);
+        (start, offset(span.end()) - start)
+    }
+}
 
 impl<'a> Stream<'a> {
     fn take(&mut self, count: usize) -> &'a [u8] {
@@ -26,31 +59,14 @@ impl<'a> Stream<'a> {
         str::from_utf8(self.take(length)).expect("invalid oracle UTF-8")
     }
 
-    fn span(&mut self, id: &str, span: TextSpan, units: &[u32]) {
-        let offset = |byte: u32| {
-            if units.is_empty() {
-                byte
-            } else {
-                units[byte as usize]
-            }
-        };
-        let start = offset(span.start);
-        let end = offset(span.start + span.length);
+    fn span(&mut self, id: &str, span: TextSpan, units: &Utf16) {
+        let (start, len) = units.bounds(span);
         assert_eq!(start, self.int() as u32, "{id}: start of {span:?}");
-        assert_eq!(end - start, self.int() as u32, "{id}: length of {span:?}");
+        assert_eq!(len, self.int() as u32, "{id}: length of {span:?}");
     }
 
     fn compare(&mut self, id: &str, source: &str, arena: &ParseArena) {
-        let mut units = Vec::new();
-        if !source.is_ascii() {
-            units.resize(source.len() + 1, 0);
-            let mut offset = 0;
-            for (byte, ch) in source.char_indices() {
-                units[byte] = offset;
-                offset += ch.len_utf16() as u32;
-            }
-            units[source.len()] = offset;
-        }
+        let units = Utf16::new(source);
         assert_eq!(arena.tokens.len(), self.int() as usize, "{id}: token count");
         let mut rebuilt = String::with_capacity(source.len());
         let mut append = |span: TextSpan| {
@@ -90,6 +106,10 @@ impl<'a> Stream<'a> {
             }
         }
         assert_eq!(rebuilt, source, "{id}: round trip");
+        self.diagnostics(id, arena, &units);
+    }
+
+    fn diagnostics(&mut self, id: &str, arena: &ParseArena, units: &Utf16) {
         assert_eq!(
             arena.diagnostics.len(),
             self.int() as usize,
@@ -98,7 +118,7 @@ impl<'a> Stream<'a> {
         for d in &arena.diagnostics {
             assert_eq!(d.code.as_str(), self.text(), "{id}: code");
             assert_eq!(d.severity as u8, self.byte(), "{id}: severity");
-            self.span(id, d.span, &units);
+            self.span(id, d.span, units);
         }
     }
 }
@@ -106,24 +126,33 @@ impl<'a> Stream<'a> {
 fn main() {
     let path = env::args_os()
         .nth(1)
-        .expect("usage: lex-parity <lex-stream file>");
+        .expect("usage: lex-parity <lex-stream or parse-stream file>");
     let data = fs::read(path).expect("cannot read oracle stream");
     let mut stream = Stream(&data);
-    assert_eq!(stream.take(7), b"DAXLEX1");
+    let parser = match stream.take(7) {
+        b"DAXLEX1" => false,
+        b"DAXCST1" => true,
+        _ => panic!("unknown stream format"),
+    };
     let mut arena = ParseArena::default();
+    let mut lexical = ParseArena::default();
     let (mut fixtures, mut fuzz, mut boundaries) = (0, 0, 0);
     loop {
         let id = stream.text();
         if id.is_empty() {
             break;
         }
-        let options = LexOptions {
-            max_elements: stream.int(),
-            max_candidate_len: stream.int(),
-        };
-        let source = stream.text();
-        lex_into(source, options, &mut arena);
-        stream.compare(id, source, &arena);
+        if parser {
+            parser::compare(&mut stream, id, &mut arena, &mut lexical);
+        } else {
+            let options = LexOptions {
+                max_elements: stream.int(),
+                max_candidate_len: stream.int(),
+            };
+            let source = stream.text();
+            lex_into(source, options, &mut arena);
+            stream.compare(id, source, &arena);
+        }
         if id.starts_with("fuzz-") {
             fuzz += 1;
         } else if id.starts_with("boundary-") {
@@ -136,7 +165,11 @@ fn main() {
     assert!(stream.0.is_empty(), "trailing oracle data");
     assert_eq!(
         (fixtures, generated, fuzz, boundaries),
-        (66_981, 100_000, 41_811, 2)
+        if parser {
+            (66_981, 20_000, 14_052, 3)
+        } else {
+            (66_981, 100_000, 41_811, 2)
+        }
     );
     println!(
         "{fixtures} fixtures, {fuzz}/{generated} fuzz ({} unpaired), {boundaries} boundaries: identical",

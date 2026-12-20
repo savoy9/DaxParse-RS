@@ -1,5 +1,5 @@
 use crate::{DiagCode, NodeKind, Severity, TokenKind, TriviaKind};
-use alloc::{borrow::Cow, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, vec::Vec};
 use core::num::NonZeroU32;
 
 /// Half-open UTF-8 byte range in the original source, not an oracle UTF-16 span.
@@ -11,6 +11,17 @@ pub struct TextSpan {
 }
 
 impl TextSpan {
+    pub fn end(self) -> u32 {
+        self.start + self.length
+    }
+
+    pub(crate) fn bounds(start: u32, end: u32) -> Self {
+        Self {
+            start,
+            length: end - start,
+        }
+    }
+
     pub fn text(self, source: &str) -> &str {
         let start = self.start as usize;
         &source[start..][..self.length as usize]
@@ -170,9 +181,31 @@ pub struct ParseArena {
     pub diagnostics: Vec<Diagnostic>,
     /// Parallel to diagnostics, preserving ownership through stable ordering.
     pub diagnostic_owners: Vec<DiagnosticOwner>,
+    pub(crate) token_parents: Vec<Option<NodeId>>,
+    pub(crate) workspace: Option<Box<crate::parser::Workspace>>,
 }
 
 impl ParseArena {
+    pub fn root(&self) -> Option<NodeId> {
+        NodeId::new(self.nodes.len().checked_sub(1)? as u32)
+    }
+
+    pub fn token_full_span(&self, id: TokenId) -> TextSpan {
+        let span = self.tokens[id.index()].span;
+        let (leading, trailing) = self.trivia(id);
+        TextSpan::bounds(
+            leading.first().map_or(span.start, |t| t.span.start),
+            trailing.last().map_or(span.end(), |t| t.span.end()),
+        )
+    }
+
+    pub fn structure(&self, trivia_index: u32) -> Option<NodeId> {
+        self.skipped
+            .binary_search_by_key(&trivia_index, |&(i, _)| i)
+            .ok()
+            .map(|i| self.skipped[i].1)
+    }
+
     pub fn children(&self, id: NodeId) -> &[TaggedChild] {
         let i = id.index();
         let end = self
@@ -205,6 +238,7 @@ impl ParseArena {
         self.skipped.clear();
         self.diagnostics.clear();
         self.diagnostic_owners.clear();
+        self.token_parents.clear();
     }
 }
 
