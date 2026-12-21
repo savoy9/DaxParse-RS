@@ -63,9 +63,9 @@ The build generates web glue in `pkg/`, runs Binaryen `wasm-opt -Oz` when
 available, and compiles the typed wrapper and declarations into `dist/`.
 `npm pack` builds the local package. No runtime npm dependencies are required.
 
-Tests and benchmarks include a standalone query. Set `SPACEPARTS_DIR` to
-load additional `.dax` queries read-only; the local DaxInteract fixture
-directory is detected automatically on Windows and WSL. The browser total
+Tests and benchmarks use only the built-in query by default. Set
+`SPACEPARTS_DIR` to a directory containing `.dax` files to load additional
+queries read-only. The browser total
 sums unminified ESM and WASM, each compressed separately (gzip 9 and Brotli
 11); Node adds its own loader. Cold timings use 15 fresh Node processes per
 mode, excluding process startup. Compile + instantiate starts with bytes in
