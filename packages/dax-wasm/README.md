@@ -1,5 +1,11 @@
 # @daxparse/wasm
 
+Install the prebuilt package directly from GitHub Releases:
+
+```sh
+npm install https://github.com/savoy9/DaxParse-RS/releases/download/v0.1.1/daxparse-wasm-0.1.1.tgz
+```
+
 Typed ESM for Node and browsers. Call `await init()` once. Node reads the
 bundled WASM file; browsers fetch it relative to the module. For a separate
 asset pipeline, `@daxparse/wasm/wasm` exports the binary and `init(bytes)`

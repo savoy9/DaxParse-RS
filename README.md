@@ -14,35 +14,18 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
 
-## Measured results
+## Install v0.1.1
 
-Local Release measurements on WSL Ubuntu 24.04 (Ryzen 9 5950X, CPU 6).
-They describe syntax work, not end-to-end UI or Spark jobs.
+Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.1.1),
+not crates.io, npm or PyPI. To download and verify all four packages in a
+fresh directory with GitHub CLI and GNU coreutils:
 
-- Native Rust: 216,221 rows/s on the 10k-row rewrite loop with no warmed
-  allocations. Worst p95 across the six SpaceParts queries was 32.4 us.
-- WASM + browser JS: 126,816 bytes raw, 52,767 gzip, 45,247 Brotli.
-  Node 22.24.0 measured 30.0 ms median cold compilation/instantiation
-  and 0.237 ms worst SpaceParts p95 in the [binding benchmark](packages/dax-wasm/README.md).
-- Python: the installed wheel processed 100k rows **2.54–6.43x faster**
-  than a Python loop with the same Arrow inputs and typed results.
+```sh
+gh release download v0.1.1 --repo savoy9/DaxParse-RS
+sha256sum --check SHA256SUMS
+```
 
-| 100k strings | Rows/s | Input MB/s | Arrow p50 / p95 ms | Python loop p50 / p95 ms |
-|---|---:|---:|---:|---:|
-| Validate | 1,957,842 | 62.65 | 51.077 / 53.029 | 292.212 / 311.223 |
-| Extract references | 1,129,202 | 36.13 | 88.558 / 92.752 | 569.140 / 603.586 |
-| Strip comments | 4,026,526 | 128.85 | 24.835 / 26.396 | 113.868 / 120.700 |
-| Rename and revalidate | 800,641 | 25.62 | 124.900 / 128.739 | 316.786 / 328.891 |
-
-[`bench.py`](crates/dax-py/bench.py) cycles six short expressions on CPython
-3.13.18 / PyArrow 26.0.1. It compares outputs before timing 21 alternating
-batch/loop pairs at 10k and 100k rows. The loop converts each Arrow scalar
-to Python, calls the scalar binding and builds a matching Arrow result.
-Rates use median batch time and decimal input MB; p95 uses nearest rank.
-
-## Core
-
-For a downstream Cargo project, once the `v0.1.1` tag is published, use:
+**Rust** (edition 2024 toolchain): add the tagged dependency to `Cargo.toml`.
 
 ```toml
 [dependencies]
@@ -50,9 +33,79 @@ dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.1.1" }
 ```
 
 Commit the consumer's `Cargo.lock` to pin the resolved commit and build with
-`--locked`. The [standalone WASM example](examples/downstream-wasm) is outside
+`--locked`. Alternatively, extract `tar -xzf dax-core-0.1.1.crate` beside
+`Cargo.toml` and use `dax-core = { path = "dax-core-0.1.1" }` instead.
+
+**JavaScript / TypeScript** (Node 22 or browser ESM): install the tarball
+in your project. It includes the WASM binary, loaders and type declarations.
+Call `await init()` before parsing; see the [binding examples](packages/dax-wasm/README.md).
+
+```sh
+npm install ./daxparse-wasm-0.1.1.tgz
+```
+
+**Python** (standard CPython 3.9+, x86-64): in a virtual environment, install
+one wheel matching your system. For macOS, ARM, musl or older glibc, follow
+the [source build instructions](crates/dax-py/README.md) at tag `v0.1.1`.
+Only column operations need PyArrow 16+.
+
+```sh
+# Linux (glibc 2.34+)
+uv pip install ./dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
+# Windows x64
+uv pip install ./dax_parse-0.1.1-cp39-abi3-win_amd64.whl
+```
+
+## Measured results
+
+These are local syntax benchmarks on a shared Ryzen 9 5950X running Ubuntu
+24.04 under WSL (Rust 1.100.1, Node 22.24.0). They compare v0.1.0 with
+the parser and bindings in v0.1.1 (commit `3a59ac7`, before version and
+documentation changes), including each revision's build settings.
+
+| Operation | v0.1.0 p50 | v0.1.1 p50 | Paired speedup |
+|---|---:|---:|---:|
+| Rust: parse six Quickstart inputs in rotation | 2.430 us | 0.860 us | 2.840x |
+| Rust: parse a 100,060-byte query | 1,067.960 us | 381.803 us | 2.850x |
+| Rust: parse, rename and update syntax (10k rows, per row) | 4.960 us | 0.945 us | 5.227x |
+| Node: read local WASM and initialize | 28.850 ms | 3.891 ms | 7.226x |
+| Node: warm document rewrite, built-in query | 20.530 us | 4.325 us | 4.717x |
+
+Times are medians of run medians. Speedup is the median of **paired**
+baseline/new time ratios (16 native pairs, 10 Node pairs), not the ratio
+of the displayed medians. The rename baseline reparses from scratch.
+Node initialization excludes import and process startup. The warm loop
+includes update, validation, reference and node lookup, rename and render.
+The browser payload grew from 128,298 to 156,104 bytes (53,454 to 61,498
+gzip) for WASM and unminified browser JS combined. These are not browser
+latencies or end-to-end application timings.
+
+For the public workloads, run the [native drivers](#matched-release-benchmarks)
+without a fixture directory and the [Node benchmark](packages/dax-wasm/README.md#build-and-measure)
+with `SPACEPARTS_DIR` unset. Compare the same cases in separate checkouts
+of each tag, alternating order on the same machine.
+
+**Python: batch vs scalar, both on v0.1.1.** These are milliseconds per
+100,000 strings using the installed Linux wheel, not a comparison to v0.1.0
+or a Spark job. [`bench.py`](crates/dax-py/bench.py) cycles six expressions
+and checks identical Arrow results. The scalar loop converts each input
+to Python, calls the binding and builds a typed Arrow array. Run
+`taskset -c 6 python bench.py` from `crates/dax-py` (choose an available
+CPU). This run used CPython 3.13.18, PyArrow 26.0.1 and 21 alternating
+batch/loop pairs with nearest-rank percentiles.
+
+| Operation | Arrow batch p50 / p95 ms | Python loop p50 / p95 ms |
+|---|---:|---:|
+| Validate | 17.490 / 18.705 | 254.792 / 276.717 |
+| Extract references | 62.198 / 68.321 | 604.078 / 684.313 |
+| Strip comments | 16.385 / 26.225 | 128.338 / 148.268 |
+| Rename and revalidate | 59.316 / 73.406 | 225.446 / 289.809 |
+
+## Core
+
+The [standalone WASM example](examples/downstream-wasm) is outside
 the workspace and has its own lockfile. In this checkout it uses a relative
-path to test the exact revision under development, including before tagging.
+path to test the checked-out revision.
 No parser edits or npm packages are needed. With Rust and Node 22:
 
 ```sh
@@ -62,7 +115,7 @@ sh examples/downstream-wasm/build.sh
 node --test examples/downstream-wasm/smoke.cjs
 ```
 
-To use the example outside this checkout after release, copy its directory,
+To use the example outside this checkout, copy its directory,
 replace the `dax-core` line with the git dependency above, and run `cargo build`
 once there to update its lockfile before running the locked build.
 
@@ -253,11 +306,11 @@ checks warmed allocations and small-stack navigation without the oracle.
 After oracle setup, run from the repository root on the same machine and OS:
 
 ```sh
-dotnet run -c Release --project tools/bench/Bench.csproj -- "$fixture_dir"
-cargo run --release -p dax-bench -- "$fixture_dir"
+dotnet run -c Release --project tools/bench/Bench.csproj
+cargo run --locked --release -p dax-bench
 ```
 
-Omit the directory argument on both commands to skip SpaceParts. The C#
+Optionally append `-- "$fixture_dir"` to both commands for SpaceParts. The C#
 driver first extracts the six pinned Quickstart inputs (LF) and generates a
 100,060-byte DEFINE/EVALUATE query under ignored `tools/bench/obj/inputs`.
 Both programs read the six external ASCII `.dax` files directly if supplied.
@@ -267,9 +320,9 @@ Compare the CSV `case`, `bytes/row`, `rows` and `check` fields before comparing
 timings. Each timed operation validates parser diagnostics. Parse-only and
 parse + lossless reconstruction are separate. SpaceParts walks all descendant
 nodes, wraps the EVALUATE expression in `CALCULATETABLE(...)` via two insertions,
-then reparses and validates. This measures syntax work, not the downstream
+then updates the syntax and validates. This measures syntax work, not the downstream
 interaction engine. The 10,000-row loop cycles the four Quickstart expressions,
-renames the first bracketed token and reparses using one arena and output buffer
+renames the first bracketed token and updates syntax using one arena and output buffer
 in Rust. There is no Spark runtime or transport in these timings.
 
 Each case warms up for 1,200 rows (12 for the large query), excluding file
