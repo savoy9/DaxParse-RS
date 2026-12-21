@@ -11,7 +11,8 @@ pkg=packages/dax-wasm/pkg
 wasm-bindgen --target web --out-dir "$pkg" --out-name dax_wasm \
     "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/wasm-release/dax_wasm.wasm"
 if command -v wasm-opt >/dev/null; then
-    wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
+    wasm-opt -O3 --converge --merge-similar-functions --one-caller-inline-max-function-size=80 \
+        --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
         --enable-reference-types --enable-multivalue "$pkg/dax_wasm_bg.wasm" -o "$pkg/optimized.wasm"
     mv "$pkg/optimized.wasm" "$pkg/dax_wasm_bg.wasm"
 else

@@ -76,7 +76,7 @@ impl<'a> PatchMap<'a> {
             return Err(EditError::OutOfBounds);
         }
         if self.entries.is_empty() {
-            return splice(source, core::iter::empty(), out);
+            return apply_edits_into(source, &[], out);
         }
         let slot = |c: TaggedChild| match c.node() {
             Some(n) => n.index(),
@@ -171,7 +171,7 @@ impl<'a> PatchMap<'a> {
                 stack.push(Step::Visit(n.into(), bounds));
             }
         }
-        splice(source, edits.iter().copied(), out)
+        splice(source, edits.iter().copied(), out, usize::MAX)
     }
 }
 
@@ -240,18 +240,27 @@ pub fn apply_edits_into(
     edits: &[TextEdit<'_>],
     out: &mut String,
 ) -> Result<(), EditError> {
+    apply_edits_bounded(source, edits, out, usize::MAX)
+}
+
+pub(crate) fn apply_edits_bounded(
+    source: &str,
+    edits: &[TextEdit<'_>],
+    out: &mut String,
+    max_bytes: usize,
+) -> Result<(), EditError> {
     match edits {
-        [] => splice(source, core::iter::empty(), out),
-        &[edit] => splice(source, core::iter::once(edit), out),
+        [] => splice(source, core::iter::empty(), out, max_bytes),
+        &[edit] => splice(source, core::iter::once(edit), out, max_bytes),
         &[a, b] => {
             let pair = if edit_key(&a) <= edit_key(&b) {
                 [a, b]
             } else {
                 [b, a]
             };
-            splice(source, pair.into_iter(), out)
+            splice(source, pair.into_iter(), out, max_bytes)
         }
-        _ => splice(source, ordered(edits).iter().copied(), out),
+        _ => splice(source, ordered(edits).iter().copied(), out, max_bytes),
     }
 }
 
@@ -312,7 +321,7 @@ pub fn apply_edits_in_span_into(
             edit
         })
     });
-    splice(span.text(source), local, out)
+    splice(span.text(source), local, out, usize::MAX)
 }
 
 fn edit_key(e: &TextEdit<'_>) -> (u32, bool) {
@@ -346,6 +355,7 @@ fn splice<'a>(
     source: &str,
     edits: impl Iterator<Item = TextEdit<'a>> + Clone,
     out: &mut String,
+    max_bytes: usize,
 ) -> Result<(), EditError> {
     let mut cursor = 0;
     let mut size = source.len();
@@ -358,6 +368,9 @@ fn splice<'a>(
             .checked_add(replacement.len())
             .ok_or(EditError::OutputTooLarge)?;
         cursor = end;
+    }
+    if size > max_bytes {
+        return Err(EditError::OutputTooLarge);
     }
     out.try_reserve(size.saturating_sub(out.len()))
         .map_err(|_| EditError::OutputTooLarge)?;

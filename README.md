@@ -141,6 +141,13 @@ a `String` and does not sort or allocate scratch for ordered edits. Insertions
 precede replacements at the same byte and preserve input order. Invalid bounds,
 split characters and overlaps fail without modifying the output.
 
+`apply_edits_and_parse_into(source, edits, options, &mut tree, &mut out)`
+also updates the tree. Supply the unmodified parse of `source`; on success
+the new IDs and spans refer to `out`. Clean, localized edits can reuse
+unchanged tokens, and a single bracketed-name rename with unchanged options
+can retain tree structure. Other edits fall back to a full parse. Invalid
+edits leave both buffers unchanged.
+
 `apply_edits_in_span(source, span, edits, BoundaryOwnership::Start)` renders
 just the selected bytes, including insertions at the start but not at the end.
 Use `End`, `Both` or `Neither` for other ownership policies. An empty span

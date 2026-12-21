@@ -1,6 +1,6 @@
 use dax_core::{
     NodeKind, ParseArena, ParseOptions, SourceKind, TextEdit, TextSpan, TokenKind,
-    apply_edits_into, parse, parse_into,
+    apply_edits_and_parse_into, parse, parse_into,
 };
 use std::{env, fs, hint::black_box, io, path::Path, time::Instant};
 
@@ -50,7 +50,7 @@ fn execute(work: Work, input: &Input, arena: &mut ParseArena, out: &mut String) 
     let source = black_box(input.text.as_str());
     let root = parse_into(source, input.options, arena);
     assert!(arena.diagnostics.is_empty());
-    let check = match work {
+    let (check, rewritten) = match work {
         Work::Parse => return arena.nodes[root.index()].full_span.length as usize,
         Work::RoundTrip => {
             let text = arena.to_full_string(root, source);
@@ -78,8 +78,12 @@ fn execute(work: Work, input: &Input, arena: &mut ParseArena, out: &mut String) 
                 insert(span.start, "CALCULATETABLE("),
                 insert(span.end(), ")"),
             ];
-            apply_edits_into(source, &edits, out).unwrap();
-            count + span.start as usize * 31 + span.end() as usize
+            let rewritten =
+                apply_edits_and_parse_into(source, &edits, input.options, arena, out).unwrap();
+            (
+                count + span.start as usize * 31 + span.end() as usize,
+                rewritten,
+            )
         }
         Work::Rename => {
             let span = arena
@@ -88,19 +92,20 @@ fn execute(work: Work, input: &Input, arena: &mut ParseArena, out: &mut String) 
                 .find(|t| t.kind == TokenKind::BracketedIdentifierToken)
                 .unwrap()
                 .span;
-            apply_edits_into(
+            let rewritten = apply_edits_and_parse_into(
                 source,
                 &[TextEdit {
                     span,
                     replacement: "[Renamed]",
                 }],
+                input.options,
+                arena,
                 out,
             )
             .unwrap();
-            span.start as usize
+            (span.start as usize, rewritten)
         }
     };
-    let rewritten = parse_into(out, input.options, arena);
     assert!(arena.diagnostics.is_empty());
     check + arena.nodes[rewritten.index()].full_span.length as usize
 }
@@ -142,7 +147,7 @@ fn run(name: &str, inputs: &[Input], rows: usize, work: Work) {
     let seconds = start.elapsed().as_secs_f64();
     let after = counter::snapshot();
     let calls = after.calls - before.calls;
-    if matches!(work, Work::Parse | Work::Rename) {
+    if matches!(work, Work::Parse | Work::Rewrite | Work::Rename) {
         assert_eq!(calls, 0, "{name}: unexpected warmed allocations");
     }
     timings.sort_unstable();

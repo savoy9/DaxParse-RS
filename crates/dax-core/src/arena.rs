@@ -94,6 +94,7 @@ pub enum TokenState {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Token {
     pub span: TextSpan,
     pub leading_start: u32,
@@ -155,6 +156,7 @@ impl Token {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Trivia {
     pub span: TextSpan,
     pub kind: TriviaKind,
@@ -165,6 +167,7 @@ pub struct Trivia {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Node {
     pub full_span: TextSpan,
     pub parent: Option<NodeId>,
@@ -210,12 +213,14 @@ pub struct ParseArena {
 }
 
 impl ParseArena {
-    pub(crate) fn reserve_lex(&mut self, bytes: usize, max_elements: usize) {
+    pub(crate) fn reserve_lex(&mut self, bytes: usize, max_elements: usize, store_trivia: bool) {
+        // Bound speculation for long comments, literals and terminal remainders.
+        let bytes = bytes.min(128 * 1024);
         if self.tokens.capacity() == 0 {
-            // Bound speculation for long comments, literals and terminal remainders.
-            let bytes = bytes.min(128 * 1024);
             self.tokens
                 .reserve_exact(bytes.div_ceil(10).min(max_elements) + 1);
+        }
+        if store_trivia && self.trivia.capacity() == 0 {
             self.trivia
                 .reserve_exact(bytes.div_ceil(8).min(max_elements));
         }
@@ -224,7 +229,10 @@ impl ParseArena {
     pub(crate) fn reserve_parse(&mut self) {
         if self.nodes.capacity() == 0 {
             let tokens = self.tokens.len();
-            let nodes = tokens + tokens.div_ceil(4);
+            // Allow one extra node per five tokens plus the compilation unit,
+            // capping that headroom at 25% for short expressions.
+            let extra = tokens.div_ceil(4).min(tokens.div_ceil(5) + 1);
+            let nodes = tokens + extra;
             self.token_parents.reserve_exact(tokens);
             self.nodes.reserve_exact(nodes);
             self.children.reserve_exact(tokens + nodes - 1);

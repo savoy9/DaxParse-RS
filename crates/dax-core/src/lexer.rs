@@ -30,14 +30,29 @@ pub fn lex(source: &str, options: LexOptions) -> ParseArena {
 /// # Panics
 /// If byte offsets exceed u32 or the number of tokens exceeds the 31-bit ID space.
 pub fn lex_into(source: &str, options: LexOptions, arena: &mut ParseArena) {
+    lex_for_parse(source, options, arena, true);
+}
+
+pub(crate) fn lex_for_parse(
+    source: &str,
+    options: LexOptions,
+    arena: &mut ParseArena,
+    store_trivia: bool,
+) {
     let end = u32::try_from(source.len()).expect("source exceeds the arena byte range");
     arena.clear();
-    // A candidate's UTF-16 length cannot exceed its UTF-8 byte length.
-    let limit = options.max_candidate_len.max(0);
-    if source.len() <= limit as usize {
-        scan_elements::<false>(source, options, arena);
+    arena.reserve_lex(
+        source.len(),
+        options.max_elements.max(0) as usize,
+        store_trivia,
+    );
+    // Every element consumes a byte and each UTF-16 unit costs at least a byte.
+    let limit = options.max_candidate_len.min(options.max_elements).max(0);
+    // Share one checked scanner for whole and incremental parses on wasm32.
+    if !cfg!(target_arch = "wasm32") && source.len() <= limit as usize {
+        scan_elements::<false>(source, options, arena, store_trivia, None);
     } else {
-        scan_elements::<true>(source, options, arena);
+        scan_elements::<true>(source, options, arena, store_trivia, None);
     }
     // Only an unterminated block comment can diagnose trivia, and it always
     // reaches physical EOF. Final trivia never splits, even after a newline.
@@ -50,44 +65,254 @@ pub fn lex_into(source: &str, options: LexOptions, arena: &mut ParseArena) {
             length: 0,
         },
         TokenState::Terminated,
-        None,
+        arena.tokens.is_empty().then_some(0),
         false,
     );
-    if arena.trivia.last().is_some_and(|t| t.contains_diagnostics) {
+    if matches!(
+        arena.diagnostic_owners.last(),
+        Some(DiagnosticOwner::Trivia(_))
+    ) {
         arena.tokens[owner].contains_diagnostics = true;
     }
 }
 
-fn scan_elements<const LIMITED: bool>(source: &str, options: LexOptions, arena: &mut ParseArena) {
-    let mut start = 0;
-    let mut split = None;
-    let max_elements = options.max_elements.max(0) as usize;
-    arena.reserve_lex(source.len(), max_elements);
-    while start < source.len() {
-        let mut candidate = Candidate::<LIMITED>::new(source, start, options.max_candidate_len);
-        let mut kind = if arena.tokens.len() + arena.trivia.len() >= max_elements {
-            candidate.terminal(D::ElementCountExceeded)
-        } else {
-            candidate.scan()
-        };
-        if LIMITED && candidate.remaining < 0 {
-            kind = candidate.terminal(D::CandidateLengthExceeded);
+/// Both spellings start with `[`, so no earlier candidate can change. Scan
+/// against the suffix too: a following `]` could escape the intended closer.
+pub(crate) fn rename_bracketed(
+    source: &str,
+    edit: crate::TextEdit<'_>,
+    tree: &mut ParseArena,
+) -> bool {
+    if !edit.replacement.starts_with('[') {
+        return false;
+    }
+    let i = tree
+        .tokens
+        .partition_point(|t| t.span.start < edit.span.start);
+    let token = &mut tree.tokens[i];
+    if token.kind != K::BracketedIdentifierToken || token.span != edit.span {
+        return false;
+    }
+    let start = edit.span.start as usize;
+    let mut candidate = Candidate {
+        text: source,
+        pos: start + 1,
+        remaining: crate::MAX_CANDIDATE_LENGTH as i32 - 1,
+        line_break: false,
+        error: None,
+    };
+    candidate.bracketed();
+    if candidate.pos != start + edit.replacement.len() || candidate.error.is_some() {
+        return false;
+    }
+
+    // The parser never interprets bracketed name text. Kind, adjacency,
+    // trivia and options are identical, so only byte ranges can change.
+    let delta = edit.replacement.len() as i32 - edit.span.length as i32;
+    if delta != 0 {
+        token.span.length = edit.replacement.len() as u32;
+        let trivia = token.trailing_start as usize;
+        shift_suffix(tree, i + 1, trivia, delta, 0);
+        for node in &mut tree.nodes {
+            let span = &mut node.full_span;
+            if span.start >= edit.span.end() {
+                span.start = span.start.wrapping_add_signed(delta);
+            } else if span.end() >= edit.span.end() {
+                span.length = span.length.wrapping_add_signed(delta);
+            }
         }
-        let span = TextSpan::bounds(start as u32, candidate.pos as u32);
-        let error = candidate.error;
+    }
+    true
+}
+
+/// Rescan between two token ends. At either boundary the lexer has no pending
+/// trivia split, and all trivia following the boundary belongs to the next run.
+pub(crate) fn relex_window(
+    source: &str,
+    change: TextSpan,
+    delta: i32,
+    next_edit: u32,
+    tree: &mut ParseArena,
+    window: &mut ParseArena,
+) -> bool {
+    // Number exponents can look three bytes past a token (e.g. `1e+?`).
+    // Retain only tokens whose entire lookahead is unchanged.
+    let eof = tree.tokens.len() - 1;
+    let first = tree.tokens[..eof].partition_point(|t| t.span.end() + 3 <= change.start);
+    let (start, trivia_start) = if first == 0 {
+        (0, 0)
+    } else {
+        let prev = tree.tokens[first - 1];
+        (prev.span.end(), prev.trailing_start)
+    };
+    let last = tree.tokens[..eof].partition_point(|t| t.span.end() <= change.end());
+    let anchor = tree.tokens[last];
+    let stop = anchor.span.end().checked_add_signed(delta).unwrap();
+    let trivia_end = anchor.trailing_start;
+    if (last == eof && next_edit != u32::MAX)
+        || stop + 3 > next_edit
+        || tree.trivia[trivia_start as usize..trivia_end as usize]
+            .iter()
+            .any(|t| t.kind == T::DelimitedCommentTrivia)
+    {
+        return false;
+    }
+
+    // Scan against the *whole* new source: an escaped delimiter, merged
+    // number, etc. can run past stop. Only a token ending exactly there
+    // proves synchronization; EOF instead owns the final unsplit trivia run.
+    if !scan_elements::<{ cfg!(target_arch = "wasm32") }>(
+        source,
+        LexOptions::default(),
+        window,
+        true,
+        Some(start as usize..stop as usize),
+    ) || window
+        .trivia
+        .iter()
+        .any(|t| t.kind == T::DelimitedCommentTrivia)
+        || (last != eof && window.tokens.last().is_none_or(|t| t.span.end() != stop))
+        || (first == 0 && window.tokens.is_empty())
+    {
+        return false;
+    }
+
+    let end = (last + 1).min(eof);
+    let trivia_delta = window.trivia.len() as i32 - (trivia_end - trivia_start) as i32;
+    let changed = &mut window.tokens;
+    for token in &mut *changed {
+        token.leading_start += trivia_start;
+        token.trailing_start += trivia_start;
+    }
+    replace(&mut tree.tokens, first, end, changed);
+    replace(
+        &mut tree.trivia,
+        trivia_start as usize,
+        trivia_end as usize,
+        &window.trivia,
+    );
+    shift_suffix(
+        tree,
+        first + changed.len(),
+        trivia_start as usize + window.trivia.len(),
+        delta,
+        trivia_delta,
+    );
+    true
+}
+
+fn replace<T: Copy>(items: &mut alloc::vec::Vec<T>, start: usize, end: usize, new: &[T]) {
+    let len = items.len();
+    let next = start + new.len();
+    if next > end {
+        items.extend_from_slice(&new[..next - end]);
+    }
+    items.copy_within(end..len, next);
+    items.truncate(next + (len - end));
+    items[start..next].copy_from_slice(new);
+}
+
+// The suffix follows all replaced bytes/trivia. Both revisions fit well
+// within u32 by the caller's size guard, even for shrinking windows.
+fn shift_suffix(tree: &mut ParseArena, token: usize, trivia: usize, delta: i32, trivia_delta: i32) {
+    for t in &mut tree.tokens[token..] {
+        t.span.start = t.span.start.wrapping_add_signed(delta);
+        if trivia_delta != 0 {
+            t.leading_start = t.leading_start.wrapping_add_signed(trivia_delta);
+            t.trailing_start = t.trailing_start.wrapping_add_signed(trivia_delta);
+        }
+    }
+    if delta != 0 {
+        for t in &mut tree.trivia[trivia..] {
+            t.span.start = t.span.start.wrapping_add_signed(delta);
+        }
+    }
+}
+
+fn scan_elements<const LIMITED: bool>(
+    source: &str,
+    options: LexOptions,
+    arena: &mut ParseArena,
+    store_trivia: bool,
+    window: Option<core::ops::Range<usize>>,
+) -> bool {
+    let speculative = window.is_some();
+    let core::ops::Range {
+        start: mut pos,
+        end: stop,
+    } = window.unwrap_or(0..source.len());
+    // All initial trivia leads the first token, even across line breaks.
+    let mut split = (pos == 0).then_some(0);
+    let mut elements_left = options.max_elements.max(0);
+    let limit = options.max_candidate_len.max(0);
+    let bytes = source.as_bytes();
+    while pos < stop {
+        let start = pos;
+        let mut error = None;
+        let mut line_break = false;
+        let mut input = &bytes[start..];
+        if LIMITED {
+            elements_left -= 1;
+            // One byte of lookahead distinguishes an exact fit from overflow.
+            // Only the ASCII path uses this potentially partial UTF-8 slice.
+            input = &input[..input.len().min(limit as usize + 1)];
+        }
+        let kind = if LIMITED && elements_left < 0 {
+            error = Some(D::ElementCountExceeded);
+            pos = bytes.len();
+            Element::Token(K::BadToken)
+        } else if let Some((element, len)) = simple(input) {
+            if LIMITED && len > limit as usize {
+                error = Some(D::CandidateLengthExceeded);
+                pos = bytes.len();
+                Element::Token(K::BadToken)
+            } else {
+                pos += len;
+                element
+            }
+        } else {
+            let mut cursor = Candidate {
+                text: source,
+                pos: start,
+                remaining: limit,
+                line_break: false,
+                error: None,
+            };
+            let element = cursor.scan(input[0]);
+            if cursor.remaining < 0 {
+                error = Some(D::CandidateLengthExceeded);
+                pos = bytes.len();
+                Element::Token(K::BadToken)
+            } else {
+                pos = cursor.pos;
+                line_break = cursor.line_break;
+                error = cursor.error;
+                element
+            }
+        };
+        // The full parse will report the error; don't allocate speculative diagnostics.
+        if speculative && error.is_some() {
+            return false;
+        }
+        let span = TextSpan::bounds(start as u32, pos as u32);
         let owner = match kind {
             Element::Trivia(kind) => {
                 let id = arena.trivia.len() as u32;
-                arena.trivia.push(Trivia {
-                    span,
-                    kind,
-                    terminated: error.is_none(),
-                    owns_diagnostics: error.is_some(),
-                    contains_diagnostics: error.is_some(),
-                });
-                if candidate.line_break {
-                    split.get_or_insert(id + 1);
+                if store_trivia {
+                    arena.trivia.push(Trivia {
+                        span,
+                        kind,
+                        terminated: error.is_none(),
+                        owns_diagnostics: error.is_some(),
+                        contains_diagnostics: error.is_some(),
+                    });
+                    if kind == T::EndOfLineTrivia || line_break {
+                        split.get_or_insert(id + 1);
+                    }
+                } else if error.is_none() {
+                    continue;
                 }
+                // Validation needs only the owner tag for a trailing comment.
                 DiagnosticOwner::Trivia(id)
             }
             Element::Token(kind) => {
@@ -110,8 +335,8 @@ fn scan_elements<const LIMITED: bool>(source: &str, options: LexOptions, arena: 
             });
             arena.diagnostic_owners.push(owner);
         }
-        start = candidate.pos;
     }
+    true
 }
 
 fn push_token(
@@ -124,11 +349,7 @@ fn push_token(
 ) -> TokenId {
     let id = TokenId::new(arena.tokens.len() as u32).expect("too many tokens for arena");
     let trailing_start = arena.trivia.len() as u32;
-    let leading_start = if arena.tokens.is_empty() {
-        0
-    } else {
-        split.unwrap_or(trailing_start)
-    };
+    let leading_start = split.unwrap_or(trailing_start);
     arena.tokens.push(Token {
         span,
         leading_start,
@@ -210,7 +431,89 @@ enum Element {
     Trivia(T),
 }
 
-struct Candidate<'s, const LIMITED: bool> {
+// Only return complete ASCII elements: their byte and UTF-16 lengths agree.
+// Complex tokens and mixed whitespace use the budgeted scanner below.
+#[inline(always)]
+fn simple(bytes: &[u8]) -> Option<(Element, usize)> {
+    let b = bytes[0];
+    let rest = &bytes[1..];
+    let mut len = 1;
+    let kind = match b {
+        b'(' => K::OpenParenToken,
+        b')' => K::CloseParenToken,
+        b'{' => K::OpenBraceToken,
+        b'}' => K::CloseBraceToken,
+        b',' => K::CommaToken,
+        b'@' => K::AtToken,
+        b':' => K::ColonToken,
+        b'+' => K::PlusToken,
+        b'*' => K::StarToken,
+        b'^' => K::CaretToken,
+        b'=' if !matches!(rest.first(), Some(b'=' | b'>')) => K::EqualsToken,
+        b'\n' | b'\r' => {
+            len += usize::from(b == b'\r' && rest.first() == Some(&b'\n'));
+            return Some((Element::Trivia(T::EndOfLineTrivia), len));
+        }
+        b' ' | b'\t' | 0x0b | 0x0c => {
+            while let Some(&next) = bytes.get(len) {
+                match CLASS[next as usize] {
+                    SPACE if len < 8 => len += 1,
+                    SPACE | UNICODE => return None,
+                    _ => break,
+                }
+            }
+            return Some((Element::Trivia(T::WhitespaceTrivia), len));
+        }
+        b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+            if matches!(b, b'd' | b'D') && matches!(rest, [b't' | b'T', b'"', ..]) {
+                return None;
+            }
+            while let Some(&next) = bytes.get(len)
+                && matches!(CLASS[next as usize], LETTER | DIGIT)
+            {
+                len += 1;
+            }
+            keyword_bytes(&bytes[..len])
+        }
+        b'0'..=b'9' => {
+            while bytes.get(len).is_some_and(u8::is_ascii_digit) {
+                if len == 8 {
+                    return None;
+                }
+                len += 1;
+            }
+            if matches!(bytes.get(len), Some(b'.' | b'e' | b'E')) {
+                return None;
+            }
+            K::IntegerLiteralToken
+        }
+        b'[' | b'\'' | b'"' => {
+            len += simple_delimited(rest, if b == b'[' { b']' } else { b })?;
+            match b {
+                b'[' => K::BracketedIdentifierToken,
+                b'\'' => K::QuotedIdentifierToken,
+                _ => K::StringLiteralToken,
+            }
+        }
+        _ => return None,
+    };
+    Some((Element::Token(kind), len))
+}
+
+#[inline]
+fn simple_delimited(bytes: &[u8], close: u8) -> Option<usize> {
+    // A zero mask puts n just after the word. Check the actual byte either
+    // way: newlines, non-ASCII and escaped closers need the full scanner.
+    let word = u64::from_le_bytes(*bytes.first_chunk()?);
+    let mut mask = matches_byte(word, close) | (word & HIGH);
+    if close != b'"' {
+        mask |= matches_byte(word, b'\r') | matches_byte(word, b'\n');
+    }
+    let n = mask.trailing_zeros() as usize / 8;
+    (bytes.get(n) == Some(&close) && bytes.get(n + 1) != Some(&close)).then_some(n + 1)
+}
+
+struct Candidate<'s> {
     text: &'s str,
     pos: usize,
     remaining: i32,
@@ -218,47 +521,25 @@ struct Candidate<'s, const LIMITED: bool> {
     error: Option<D>,
 }
 
-impl<'s, const LIMITED: bool> Candidate<'s, LIMITED> {
-    fn new(text: &'s str, start: usize, limit: i32) -> Self {
-        Self {
-            text,
-            pos: start,
-            remaining: limit.max(0),
-            line_break: false,
-            error: None,
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn terminal(&mut self, code: D) -> Element {
-        self.error = Some(code);
-        self.pos = self.text.len();
-        Element::Token(K::BadToken)
-    }
-
+impl<'s> Candidate<'s> {
     fn unicode(&self) -> char {
         self.text[self.pos..].chars().next().unwrap()
     }
 
     fn advance_unicode(&mut self, c: char) {
         self.pos += c.len_utf8();
-        if LIMITED {
-            self.remaining -= c.len_utf16() as i32;
-        }
+        self.remaining -= c.len_utf16() as i32;
     }
 
     fn advance_ascii(&mut self, count: usize) {
         self.pos += count;
-        if LIMITED {
-            self.remaining -= count as i32;
-        }
+        self.remaining -= count as i32;
     }
 
     fn rest(&self) -> &'s [u8] {
         // Stop every scanner on overflow, even for an unclosed nested comment.
         // The outer loop replaces the provisional result with terminal recovery.
-        if LIMITED && self.remaining < 0 {
+        if self.remaining < 0 {
             return &[];
         }
         &self.text.as_bytes()[self.pos..]
@@ -284,16 +565,10 @@ impl<'s, const LIMITED: bool> Candidate<'s, LIMITED> {
     fn skip_ascii(&mut self, stop: impl Fn(u64) -> u64, keep: impl Fn(u8) -> bool) {
         let bytes = self.rest();
         // Include the first excess unit so equality stays legal even at i32::MAX.
-        let end = if LIMITED {
-            bytes.len().min(self.remaining.max(0) as usize + 1)
-        } else {
-            bytes.len()
-        };
+        let end = bytes.len().min(self.remaining.max(0) as usize + 1);
         let count = prefix_len(&bytes[..end], |word| word | stop(word), keep);
         self.pos += count;
-        if LIMITED {
-            self.remaining = (i64::from(self.remaining) - count as i64) as i32;
-        }
+        self.remaining = (i64::from(self.remaining) - count as i64) as i32;
     }
 
     fn skip_until<const N: usize>(&mut self, stops: &[u8; N]) {
@@ -307,9 +582,8 @@ impl<'s, const LIMITED: bool> Candidate<'s, LIMITED> {
         );
     }
 
-    fn scan(&mut self) -> Element {
+    fn scan(&mut self, b: u8) -> Element {
         let start = self.pos;
-        let b = self.text.as_bytes()[start];
         let class = CLASS[b as usize];
         if class == UNICODE {
             let c = self.unicode();
@@ -317,31 +591,19 @@ impl<'s, const LIMITED: bool> Candidate<'s, LIMITED> {
             return match c {
                 '\u{feff}' if start == 0 => Element::Trivia(T::ByteOrderMarkTrivia),
                 c if unicode_horizontal(c) => self.whitespace(),
-                c if eol(c) => {
-                    self.line_break = true;
-                    Element::Trivia(T::EndOfLineTrivia)
-                }
+                c if eol(c) => Element::Trivia(T::EndOfLineTrivia),
                 _ => self.unrecognized(),
             };
         }
         self.advance_ascii(1);
         match class {
             SPACE => self.whitespace(),
-            EOL => {
-                if b == b'\r' {
-                    self.take(b'\n');
-                }
-                self.line_break = true;
-                Element::Trivia(T::EndOfLineTrivia)
-            }
             DIGIT => self.number(false),
             LETTER => {
-                if matches!(b, b'd' | b'D') && matches!(self.rest(), [b't' | b'T', b'"', ..]) {
-                    self.advance_ascii(2);
-                    return self.delimited(b'"', K::DateLiteralToken, D::UnterminatedDateLiteral);
-                }
-                self.consume_ascii(|b| matches!(CLASS[b as usize], LETTER | DIGIT));
-                Element::Token(keyword(&self.text[start..self.pos]))
+                // Only the dt" prefix falls through the ASCII identifier path.
+                debug_assert!(matches!(b, b'd' | b'D'));
+                self.advance_ascii(2);
+                self.delimited(b'"', K::DateLiteralToken, D::UnterminatedDateLiteral)
             }
             _ => self.punctuation(b),
         }
@@ -400,29 +662,13 @@ impl<'s, const LIMITED: bool> Candidate<'s, LIMITED> {
                     D::UnterminatedQuotedIdentifier,
                 );
             }
-            b'[' => {
-                return self.delimited(
-                    b']',
-                    K::BracketedIdentifierToken,
-                    D::UnterminatedBracketedIdentifier,
-                );
-            }
+            b'[' => return self.bracketed(),
             b'.' if self.rest().first().is_some_and(u8::is_ascii_digit) => {
                 return self.number(true);
             }
-            b'(' => K::OpenParenToken,
-            b')' => K::CloseParenToken,
-            b'{' => K::OpenBraceToken,
-            b'}' => K::CloseBraceToken,
-            b',' => K::CommaToken,
             b'.' => K::DotToken,
-            b'@' => K::AtToken,
-            b':' => K::ColonToken,
-            b'+' => K::PlusToken,
             b'-' => K::MinusToken,
-            b'*' => K::StarToken,
             b'/' => K::SlashToken,
-            b'^' => K::CaretToken,
             b'&' if self.take(b'&') => K::AndAndToken,
             b'&' => K::AmpersandToken,
             b'=' if self.take(b'=') => K::StrictEqualsToken,
@@ -436,6 +682,14 @@ impl<'s, const LIMITED: bool> Candidate<'s, LIMITED> {
             b'|' if self.take(b'|') => K::OrOrToken,
             _ => return self.unrecognized(),
         })
+    }
+
+    fn bracketed(&mut self) -> Element {
+        self.delimited(
+            b']',
+            K::BracketedIdentifierToken,
+            D::UnterminatedBracketedIdentifier,
+        )
     }
 
     fn number(&mut self, mut decimal: bool) -> Element {
@@ -523,7 +777,10 @@ impl<'s, const LIMITED: bool> Candidate<'s, LIMITED> {
 }
 
 pub(crate) fn keyword(text: &str) -> K {
-    let bytes = text.as_bytes();
+    keyword_bytes(text.as_bytes())
+}
+
+fn keyword_bytes(bytes: &[u8]) -> K {
     let word = match bytes.len() {
         2 => u16::from_le_bytes([bytes[0], bytes[1]]) as u64,
         3 => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]) as u64,
@@ -537,28 +794,35 @@ pub(crate) fn keyword(text: &str) -> K {
     };
     // Bare identifiers contain only ASCII letters, digits and '_'. Setting
     // bit 5 lowercases letters and turns zero padding into spaces.
-    match &(word | 0x2020_2020_2020_2020).to_le_bytes() {
-        b"define  " => K::DefineKeyword,
-        b"evaluate" => K::EvaluateKeyword,
-        b"order   " => K::OrderKeyword,
-        b"by      " => K::ByKeyword,
-        b"start   " => K::StartKeyword,
-        b"at      " => K::AtKeyword,
-        b"var     " => K::VarKeyword,
-        b"return  " => K::ReturnKeyword,
-        b"measure " => K::MeasureKeyword,
-        b"column  " => K::ColumnKeyword,
-        b"table   " => K::TableKeyword,
-        b"function" => K::FunctionKeyword,
-        b"with    " => K::WithKeyword,
-        b"visual  " => K::VisualKeyword,
-        b"shape   " => K::ShapeKeyword,
-        b"axis    " => K::AxisKeyword,
-        b"group   " => K::GroupKeyword,
-        b"total   " => K::TotalKeyword,
-        b"densify " => K::DensifyKeyword,
-        b"in      " => K::InKeyword,
-        b"not     " => K::NotKeyword,
-        _ => K::IdentifierToken,
+    // Compare whole words: byte-string patterns unpack all eight lanes.
+    macro_rules! keywords {
+        ($($text:literal => $name:ident),* $(,)?) => {{
+            let folded = word | 0x2020_2020_2020_2020;
+            $(if folded == u64::from_le_bytes(*$text) { return K::$name; })*
+            K::IdentifierToken
+        }};
+    }
+    keywords! {
+        b"define  " => DefineKeyword,
+        b"evaluate" => EvaluateKeyword,
+        b"order   " => OrderKeyword,
+        b"by      " => ByKeyword,
+        b"start   " => StartKeyword,
+        b"at      " => AtKeyword,
+        b"var     " => VarKeyword,
+        b"return  " => ReturnKeyword,
+        b"measure " => MeasureKeyword,
+        b"column  " => ColumnKeyword,
+        b"table   " => TableKeyword,
+        b"function" => FunctionKeyword,
+        b"with    " => WithKeyword,
+        b"visual  " => VisualKeyword,
+        b"shape   " => ShapeKeyword,
+        b"axis    " => AxisKeyword,
+        b"group   " => GroupKeyword,
+        b"total   " => TotalKeyword,
+        b"densify " => DensifyKeyword,
+        b"in      " => InKeyword,
+        b"not     " => NotKeyword,
     }
 }

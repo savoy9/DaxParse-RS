@@ -1,13 +1,13 @@
-//! One flat response per operation. Only enum labels and fixed diagnostic
-//! codes are interpolated directly; all source-derived strings use `quoted`.
-use super::Text;
+//! Synchronous replies, consumed by index.ts before the next WASM call.
+//! Header: total u32 words, UTF-8 payload address, payload byte length.
+//! Variable strings use cumulative UTF-16 ends in the decoded payload.
+//! Static labels use address + byte length and can be interned for the module.
+use super::{Buffer, Text};
 use dax_core::{
-    LineIndex, NodeId, NodeKind, ParseArena, ReferenceKind, Severity, TextSpan, Token, TokenKind,
-    TokenState,
+    LineIndex, NodeId, NodeKind, ParseArena, ReferenceKind, TextSpan, Token, TokenKind, TokenState,
 };
+use std::cell::RefCell;
 
-// Exhaustive matches keep sparse kind IDs out of the wire protocol and
-// require new variants to get a label without linking Debug formatting.
 macro_rules! names {
     ($name:ident, $ty:ident, $($variant:ident),+ $(,)?) => {
         fn $name(value: $ty) -> &'static str {
@@ -18,10 +18,6 @@ macro_rules! names {
     };
 }
 
-names!(severity, Severity, Hidden, Info, Warning, Error);
-names! {
-    reference_name, ReferenceKind, Table, Column, Measure, Function, Variable, Parameter,
-}
 names! {
     node_name, NodeKind,
     ParenthesizedExpression, PrefixUnaryExpression, BinaryExpression, MembershipExpression,
@@ -50,213 +46,180 @@ names! {
     AndAndToken, OrOrToken, LambdaArrowToken,
 }
 
-fn push_u32(out: &mut String, value: u32) {
-    // At most ten digits, with no scratch allocation or UTF-8 validation.
-    if value >= 10 {
-        push_u32(out, value / 10);
+#[derive(Default)]
+pub(super) struct Wire {
+    words: Vec<u32>,
+    strings: String,
+    units: u32,
+}
+
+// One-shot results must outlive the temporary arena and input string.
+pub(super) fn one_shot(write: impl FnOnce(&mut Wire) -> usize) -> usize {
+    thread_local! {
+        static OUTPUT: RefCell<Wire> = RefCell::default();
     }
-    out.push((b'0' + (value % 10) as u8) as char);
+    OUTPUT.with_borrow_mut(write)
 }
 
-fn boolean(out: &mut String, value: bool) {
-    out.push_str(if value { "true" } else { "false" });
-}
+impl Wire {
+    fn begin(&mut self) {
+        self.words.clear();
+        self.words.extend([0; 3]);
+        self.strings.clear();
+        self.units = 0;
+    }
 
-fn quoted(out: &mut String, value: &str) {
-    const HEX: &[u8] = b"0123456789abcdef";
-    out.push('"');
-    let mut start = 0;
-    for (i, byte) in value.bytes().enumerate() {
-        if byte >= 0x20 && byte != b'"' && byte != b'\\' {
-            continue;
+    fn finish(&mut self) -> usize {
+        self.words[0] = self.words.len() as u32;
+        self.words[1] = self.strings.as_ptr() as u32;
+        self.words[2] = self.strings.len() as u32;
+        self.words.as_ptr() as usize
+    }
+
+    #[cfg(test)]
+    pub(super) fn records(&self) -> &[u32] {
+        &self.words[3..]
+    }
+
+    fn append(&mut self, value: &str) -> u32 {
+        self.strings.push_str(value);
+        self.units += if value.is_ascii() {
+            value.len()
+        } else {
+            value.encode_utf16().count()
+        } as u32;
+        self.units
+    }
+
+    fn write_diagnostics(&mut self, arena: &ParseArena, index: &LineIndex<'_>) {
+        for d in arena.diagnostics() {
+            let (start, length) = Text::indexed(index).span(d.span);
+            let (line, column) = index.position(d.span.start).unwrap();
+            let code = d.code.as_str();
+            self.words.extend([
+                start,
+                length,
+                code.as_ptr() as u32,
+                code.len() as u32,
+                d.severity as u32,
+                line,
+                column,
+            ]);
         }
-        // Only ASCII bytes delimit runs, so these are UTF-8 boundaries.
-        out.push_str(&value[start..i]);
-        match byte {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            _ => {
-                out.push_str("\\u00");
-                out.push(HEX[(byte >> 4) as usize] as char);
-                out.push(HEX[(byte & 15) as usize] as char);
+    }
+
+    pub(super) fn parse_result(&mut self, arena: &ParseArena, source: &str) -> usize {
+        self.begin();
+        self.words.push(super::valid(arena) as u32);
+        if !arena.diagnostics.is_empty() {
+            self.write_diagnostics(arena, &LineIndex::new(source));
+        }
+        self.finish()
+    }
+
+    pub(super) fn diagnostics(&mut self, arena: &ParseArena, buffer: &mut Buffer) -> usize {
+        self.begin();
+        if !arena.diagnostics.is_empty() {
+            self.write_diagnostics(arena, buffer.index());
+        }
+        self.finish()
+    }
+
+    pub(super) fn references(&mut self, arena: &ParseArena, text: Text<'_>) -> usize {
+        self.begin();
+        for r in arena.references(text.source) {
+            let (start, length) = text.span(arena.trimmed_span(r.node));
+            let kind = match r.kind {
+                ReferenceKind::Table => 0,
+                ReferenceKind::Column => 1,
+                ReferenceKind::Measure => 2,
+                ReferenceKind::Function => 3,
+                ReferenceKind::Variable => 4,
+                ReferenceKind::Parameter => 5,
+            };
+            let name = self.append(&r.name);
+            // An empty qualifier is distinct from an absent qualifier.
+            let qualifier = r.qualifier.map_or(u32::MAX, |q| self.append(&q));
+            self.words.extend([start, length, kind, name, qualifier]);
+        }
+        self.finish()
+    }
+
+    pub(super) fn node(&mut self, arena: &ParseArena, text: Text<'_>, id: NodeId) -> usize {
+        self.begin();
+        let n = arena.nodes[id.index()];
+        let (start, length) = text.span(arena.trimmed_span(id));
+        let (full_start, full_length) = text.span(n.full_span);
+        let kind = node_name(n.kind);
+        self.words.extend([
+            start,
+            length,
+            kind.as_ptr() as u32,
+            kind.len() as u32,
+            full_start,
+            full_length,
+            n.contains_diagnostics as u32,
+            n.contains_recovery as u32,
+        ]);
+        self.finish()
+    }
+
+    pub(super) fn comment(&mut self, span: TextSpan, text: Text<'_>) -> usize {
+        self.begin();
+        let (start, length) = text.span(span);
+        self.words.extend([start, length]);
+        self.strings.push_str(span.text(text.source));
+        self.finish()
+    }
+
+    fn token(&mut self, t: &Token, text: Text<'_>) {
+        let (start, length) = text.span(t.span);
+        let kind = token_name(t.kind);
+        let end = self.append(&t.value_text(text.source));
+        self.words.extend([
+            start,
+            length,
+            kind.as_ptr() as u32,
+            kind.len() as u32,
+            t.kind as u32,
+            (t.state != TokenState::Unterminated) as u32,
+            (t.state == TokenState::TerminalRecovery) as u32,
+            end,
+        ]);
+    }
+
+    pub(super) fn lex(&mut self, arena: &ParseArena, source: &str) -> usize {
+        self.begin();
+        self.words.reserve(1 + 8 * arena.tokens.len());
+        self.words.push(arena.tokens.len() as u32);
+        let mut tokens = |text: Text<'_>| {
+            for t in &arena.tokens {
+                self.token(t, text);
             }
+        };
+        if arena.diagnostics.is_empty() {
+            Text::with_source(source, tokens);
+        } else {
+            let index = LineIndex::new(source);
+            tokens(Text::indexed(&index));
+            self.write_diagnostics(arena, &index);
         }
-        start = i + 1;
+        self.finish()
     }
-    out.push_str(&value[start..]);
-    out.push('"');
-}
 
-fn span(out: &mut String, s: TextSpan, text: Text<'_>) {
-    let (start, length) = text.span(s);
-    out.push_str(r#""start":"#);
-    push_u32(out, start);
-    out.push_str(r#","length":"#);
-    push_u32(out, length);
-}
-
-fn array<T>(
-    out: &mut String,
-    items: impl Iterator<Item = T>,
-    mut item: impl FnMut(&mut String, T),
-) {
-    out.push('[');
-    for (i, value) in items.enumerate() {
-        if i != 0 {
-            out.push(',');
-        }
-        out.push('{');
-        item(out, value);
-        out.push('}');
+    pub(super) fn facts(&mut self, t: &Token, text: Text<'_>) -> usize {
+        self.begin();
+        self.token(t, text);
+        let k = t.kind;
+        self.words.extend([
+            k.is_keyword() as u32,
+            k.is_identifier() as u32,
+            k.is_literal() as u32,
+            k.is_binary_operator() as u32,
+            k.is_prefix_unary_operator() as u32,
+            k.is_right_associative() as u32,
+            k.binary_precedence().into(),
+        ]);
+        self.finish()
     }
-    out.push(']');
-}
-
-pub fn parse_result(arena: &ParseArena, source: &str) -> String {
-    let mut out = String::with_capacity(96 * arena.diagnostics.len() + 32);
-    out.push_str(r#"{"valid":"#);
-    boolean(&mut out, super::valid(arena));
-    out.push_str(r#","diagnostics":"#);
-    if arena.diagnostics.is_empty() {
-        out.push_str("[]");
-    } else {
-        write_diagnostics(&mut out, arena, &LineIndex::new(source));
-    }
-    out.push('}');
-    out
-}
-
-pub fn diagnostics(arena: &ParseArena, index: &LineIndex<'_>) -> String {
-    let mut out = String::with_capacity(96 * arena.diagnostics.len() + 2);
-    write_diagnostics(&mut out, arena, index);
-    out
-}
-
-fn write_diagnostics(out: &mut String, arena: &ParseArena, index: &LineIndex<'_>) {
-    array(out, arena.diagnostics(), |out, d| {
-        let (line, column) = index.position(d.span.start).unwrap();
-        span(out, d.span, Text::indexed(index));
-        out.push_str(r#","code":""#);
-        out.push_str(d.code.as_str());
-        out.push_str(r#"","severity":""#);
-        out.push_str(severity(d.severity));
-        out.push_str(r#"","line":"#);
-        push_u32(out, line);
-        out.push_str(r#","column":"#);
-        push_u32(out, column);
-    })
-}
-
-pub fn references(arena: &ParseArena, text: Text<'_>) -> String {
-    let mut refs = Vec::new();
-    arena.references_into(arena.root().unwrap(), text.source, &mut refs);
-    let mut out = String::with_capacity(80 * refs.len() + 2);
-    array(&mut out, refs.into_iter(), |out, r| {
-        span(out, arena.trimmed_span(r.node), text);
-        out.push_str(r#","kind":""#);
-        out.push_str(reference_name(r.kind));
-        out.push_str(r#"","name":"#);
-        quoted(out, &r.name);
-        if let Some(qualifier) = r.qualifier {
-            out.push_str(",\"qualifier\":");
-            quoted(out, &qualifier);
-        }
-    });
-    out
-}
-
-pub fn node(arena: &ParseArena, text: Text<'_>, id: NodeId) -> String {
-    let n = arena.nodes[id.index()];
-    let (start, length) = text.span(n.full_span);
-    let mut out = String::with_capacity(192);
-    out.push('{');
-    span(&mut out, arena.trimmed_span(id), text);
-    out.push_str(r#","kind":""#);
-    out.push_str(node_name(n.kind));
-    out.push_str(r#"","fullStart":"#);
-    push_u32(&mut out, start);
-    out.push_str(r#","fullLength":"#);
-    push_u32(&mut out, length);
-    out.push_str(r#","containsDiagnostics":"#);
-    boolean(&mut out, n.contains_diagnostics);
-    out.push_str(r#","containsRecovery":"#);
-    boolean(&mut out, n.contains_recovery);
-    out.push('}');
-    out
-}
-
-pub fn comment(s: TextSpan, text: Text<'_>) -> String {
-    let mut out = String::with_capacity(56 + s.length as usize);
-    out.push('{');
-    span(&mut out, s, text);
-    out.push_str(",\"text\":");
-    quoted(&mut out, s.text(text.source));
-    out.push('}');
-    out
-}
-
-fn token(out: &mut String, t: &Token, text: Text<'_>) {
-    span(out, t.span, text);
-    out.push_str(r#","kind":""#);
-    out.push_str(token_name(t.kind));
-    out.push_str(r#"","kindId":"#);
-    push_u32(out, t.kind as u32);
-    out.push_str(r#","isTerminated":"#);
-    boolean(out, t.state != TokenState::Unterminated);
-    out.push_str(r#","isTerminalRecovery":"#);
-    boolean(out, t.state == TokenState::TerminalRecovery);
-    out.push_str(r#","valueText":"#);
-    quoted(out, &t.value_text(text.source));
-}
-
-pub fn lex(arena: &ParseArena, source: &str) -> String {
-    // Dense inputs average ~126 bytes/token. Avoid repeated doubling and
-    // a second full response copy in non-shrinking WASM linear memory.
-    let mut out = String::with_capacity(128 * arena.tokens.len() + source.len());
-    out.push_str(r#"{"tokens":"#);
-    let mut tokens = |text: Text<'_>| {
-        array(&mut out, arena.tokens.iter(), |out, t| token(out, t, text));
-        out.push_str(r#","diagnostics":"#);
-    };
-    if arena.diagnostics.is_empty() {
-        Text::with_source(source, tokens);
-        out.push_str("[]");
-    } else {
-        let index = LineIndex::new(source);
-        tokens(Text::indexed(&index));
-        write_diagnostics(&mut out, arena, &index);
-    }
-    out.push('}');
-    out
-}
-
-pub fn facts(t: &Token, text: Text<'_>) -> String {
-    let mut out = String::with_capacity(320 + t.span.length as usize);
-    out.push('{');
-    token(&mut out, t, text);
-    let k = t.kind;
-    out.push_str(r#","isKeyword":"#);
-    boolean(&mut out, k.is_keyword());
-    out.push_str(r#","isIdentifier":"#);
-    boolean(&mut out, k.is_identifier());
-    out.push_str(r#","isLiteral":"#);
-    boolean(&mut out, k.is_literal());
-    out.push_str(r#","isBinaryOperator":"#);
-    boolean(&mut out, k.is_binary_operator());
-    out.push_str(r#","isPrefixUnaryOperator":"#);
-    boolean(&mut out, k.is_prefix_unary_operator());
-    out.push_str(r#","isRightAssociative":"#);
-    boolean(&mut out, k.is_right_associative());
-    out.push_str(r#","binaryPrecedence":"#);
-    push_u32(&mut out, k.binary_precedence().into());
-    out.push('}');
-    out
-}
-
-#[test]
-fn wire_preserves_decimal_width_and_json_escape_spelling() {
-    let mut out = String::new();
-    push_u32(&mut out, u32::MAX);
-    quoted(&mut out, "aé\"\0\u{f}\\\n\u{1f}😀");
-    assert_eq!(out, r#"4294967295"aé\"\u0000\u000f\\\u000a\u001f😀""#);
 }

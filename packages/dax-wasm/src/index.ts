@@ -1,12 +1,12 @@
 /// <reference lib="esnext.disposable" preserve="true" />
 import initialize, * as wasm from '../pkg/dax_wasm.js';
 
-let ready = false;
+let memory: WebAssembly.Memory;
 
 /** Load the bundled module once, or provide the WASM bytes directly. */
 export async function init(bytes?: Uint8Array | ArrayBuffer): Promise<void> {
-    await initialize({ module_or_path: bytes ?? new URL('../pkg/dax_wasm_bg.wasm', import.meta.url) });
-    ready = true;
+    const module = await initialize({ module_or_path: bytes ?? new URL('../pkg/dax_wasm_bg.wasm', import.meta.url) });
+    memory = module.memory;
 }
 
 const kinds = [
@@ -62,10 +62,68 @@ export interface SyntaxFacts extends Token {
     binaryPrecedence: number;
 }
 
+// wire.rs: read synchronously after the call (which may grow memory).
+// Neither the scratch view nor a pointer into it may escape to a caller.
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+const labels = new Map<number, string>();
+const refKinds: Reference['kind'][] = ['Table', 'Column', 'Measure', 'Function', 'Variable', 'Parameter'];
+const severities: Diagnostic['severity'][] = ['Hidden', 'Info', 'Warning', 'Error'];
+const header = 3, tokenWords = 8;
+
+function reply(ptr: number): Uint32Array {
+    return new Uint32Array(memory.buffer, ptr);
+}
+
+function payload(w: Uint32Array): string {
+    return w[2] ? decoder.decode(new Uint8Array(w.buffer, w[1], w[2])) : '';
+}
+
+// Only immutable ASCII labels point into the module's static data.
+function label(ptr: number, length: number): string {
+    let value = labels.get(ptr);
+    if (value?.length !== length) {
+        value = decoder.decode(new Uint8Array(memory.buffer, ptr, length));
+        labels.set(ptr, value);
+    }
+    return value;
+}
+
+function diagnostics(w: Uint32Array, i: number): Diagnostic[] {
+    const result: Diagnostic[] = [];
+    for (; i < w[0]; i += 7) {
+        result.push({
+            start: w[i], length: w[i + 1], code: label(w[i + 2], w[i + 3]),
+            severity: severities[w[i + 4]], line: w[i + 5], column: w[i + 6],
+        });
+    }
+    return result;
+}
+
+function token(w: Uint32Array, i: number, valueText: string): Token {
+    return {
+        start: w[i], length: w[i + 1], kind: label(w[i + 2], w[i + 3]), kindId: w[i + 4],
+        isTerminated: !!w[i + 5], isTerminalRecovery: !!w[i + 6], valueText,
+    };
+}
+
+function facts(w: Uint32Array): SyntaxFacts {
+    const i = header + tokenWords;
+    return {
+        ...token(w, header, payload(w)),
+        isKeyword: !!w[i], isIdentifier: !!w[i + 1], isLiteral: !!w[i + 2],
+        isBinaryOperator: !!w[i + 3], isPrefixUnaryOperator: !!w[i + 4],
+        isRightAssociative: !!w[i + 5], binaryPrecedence: w[i + 6],
+    };
+}
+
+const wellFormed = typeof String.prototype.isWellFormed === 'function'
+    ? (value: string) => value.isWellFormed()
+    : (value: string) => !/[\uD800-\uDFFF]/u.test(value);
+
 function text(value: string): string {
-    if (!ready) throw new Error('Call await init() before using DAX');
+    if (!memory) throw new Error('Call await init() before using DAX');
     // TextEncoder silently replaces lone surrogates, breaking lossless editing.
-    if (typeof value !== 'string' || /[\uD800-\uDFFF]/u.test(value)) {
+    if (typeof value !== 'string' || !wellFormed(value)) {
         throw new TypeError('Expected a well-formed UTF-16 string');
     }
     return value;
@@ -121,9 +179,11 @@ function parseArgs(source: string, {
 export class DaxDocument {
     #handle?: wasm.DaxDocument;
     #singleEdit?: Uint32Array;
+    #source?: string;
 
     constructor(source: string, options?: ParseOptions) {
         this.#handle = new wasm.DaxDocument(...parseArgs(source, options));
+        this.#source = source;
     }
 
     get #doc(): wasm.DaxDocument {
@@ -133,26 +193,60 @@ export class DaxDocument {
     free(): void {
         this.#handle?.free();
         this.#handle = undefined;
+        this.#source = undefined;
     }
-    update(source: string): void { this.#doc.update(text(source)); }
+    update(source: string): void {
+        this.#doc.update(text(source));
+        this.#source = source;
+    }
     applyEdits(edits: readonly TextEdit[]): void {
         const [ranges, replacements] = pack(edits, this.#singleEdit);
         if (ranges.length === 3) this.#singleEdit = ranges;
         checked(() => this.#doc.apply_edits(ranges, replacements));
+        // Use only validated, packed values. Let Rust resolve batch ordering.
+        const source = this.#source;
+        this.#source = undefined;
+        if (ranges.length === 3 && source !== undefined) {
+            this.#source = source.slice(0, ranges[0]) + replacements + source.slice(ranges[0] + ranges[1]);
+        }
     }
-    render(): string { return this.#doc.render(); }
+    render(): string { return this.#source ??= this.#doc.render(); }
     valid(): boolean { return this.#doc.valid(); }
-    diagnostics(): Diagnostic[] { return JSON.parse(this.#doc.diagnostics()); }
-    references(): Reference[] { return JSON.parse(this.#doc.references()); }
+    diagnostics(): Diagnostic[] { return diagnostics(reply(this.#doc.diagnostics()), header); }
+    references(): Reference[] {
+        const w = reply(this.#doc.references());
+        const strings = payload(w);
+        const result = new Array<Reference>((w[0] - header) / 5);
+        let cursor = 0;
+        for (let i = header, j = 0; i < w[0]; i += 5, j++) {
+            const start = w[i], length = w[i + 1], kind = refKinds[w[i + 2]];
+            const nameEnd = w[i + 3], qualifierEnd = w[i + 4];
+            const name = strings.slice(cursor, nameEnd);
+            if (qualifierEnd === 0xffffffff) {
+                result[j] = { start, length, kind, name };
+                cursor = nameEnd;
+            } else {
+                result[j] = { start, length, kind, name, qualifier: strings.slice(nameEnd, qualifierEnd) };
+                cursor = qualifierEnd;
+            }
+        }
+        return result;
+    }
     nodeAtUtf16(offset: number): SyntaxNode {
-        return JSON.parse(checked(() => this.#doc.node_at_utf16(unit(offset))));
+        const w = reply(checked(() => this.#doc.node_at_utf16(unit(offset))));
+        return {
+            start: w[3], length: w[4], kind: label(w[5], w[6]), fullStart: w[7],
+            fullLength: w[8], containsDiagnostics: !!w[9], containsRecovery: !!w[10],
+        };
     }
     syntaxFacts(offset: number): SyntaxFacts {
-        return JSON.parse(checked(() => this.#doc.syntax_facts(unit(offset))));
+        return facts(reply(checked(() => this.#doc.syntax_facts(unit(offset)))));
     }
     precedingDirective(offset: number, marker = '@'): Directive | undefined {
         const result = checked(() => this.#doc.preceding_directive(unit(offset), text(marker)));
-        return result === undefined ? undefined : JSON.parse(result);
+        if (!result) return undefined;
+        const w = reply(result);
+        return { start: w[3], length: w[4], text: payload(w) };
     }
 }
 
@@ -160,7 +254,8 @@ export interface DaxDocument extends Disposable {}
 if (Symbol.dispose) DaxDocument.prototype[Symbol.dispose] = DaxDocument.prototype.free;
 
 export function parse(source: string, options?: ParseOptions): ParseResult {
-    return JSON.parse(wasm.parse(...parseArgs(source, options)));
+    const w = reply(wasm.parse(...parseArgs(source, options)));
+    return { valid: !!w[3], diagnostics: diagnostics(w, 4) };
 }
 export function validate(source: string, options?: ParseOptions): boolean {
     return wasm.validate(...parseArgs(source, options));
@@ -169,10 +264,21 @@ export function references(source: string, options?: ParseOptions): Reference[] 
     const doc = new DaxDocument(source, options);
     try { return doc.references(); } finally { doc.free(); }
 }
-export function lex(source: string): LexResult { return JSON.parse(wasm.lex(text(source))); }
+export function lex(source: string): LexResult {
+    const w = reply(wasm.lex(text(source)));
+    const strings = payload(w);
+    const tokens = new Array<Token>(w[3]);
+    let cursor = 0, i = 4;
+    for (let j = 0; j < tokens.length; j++, i += tokenWords) {
+        const end = w[i + 7];
+        tokens[j] = token(w, i, strings.slice(cursor, end));
+        cursor = end;
+    }
+    return { tokens, diagnostics: diagnostics(w, i) };
+}
 /** Facts for the first token, or EOF for trivia-only input. */
 export function syntaxFacts(source: string): SyntaxFacts {
-    return JSON.parse(wasm.syntax_facts(text(source)));
+    return facts(reply(wasm.syntax_facts(text(source))));
 }
 export function stripComments(source: string): string { return checked(() => wasm.strip_comments(text(source))); }
 function identifier(value: string): string {
