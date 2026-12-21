@@ -42,11 +42,11 @@ Rates use median batch time and decimal input MB; p95 uses nearest rank.
 
 ## Core
 
-For a downstream Cargo project, once the `v0.1.0` tag is published, use:
+For a downstream Cargo project, once the `v0.1.1` tag is published, use:
 
 ```toml
 [dependencies]
-dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.1.0" }
+dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.1.1" }
 ```
 
 Commit the consumer's `Cargo.lock` to pin the resolved commit and build with
