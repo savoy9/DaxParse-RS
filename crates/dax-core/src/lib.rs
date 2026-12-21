@@ -20,7 +20,7 @@ pub use documentation::*;
 pub use facts::*;
 pub use kinds::*;
 pub use lexer::{LexOptions, lex, lex_into};
-pub use parser::{ParseOptions, parse, parse_into, validate_into};
+pub use parser::{ParseOptions, apply_edits_and_parse_into, parse, parse_into, validate_into};
 pub use positions::*;
 pub use references::*;
 pub use rewrite::*;

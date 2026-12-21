@@ -29,6 +29,36 @@ test('explicit resource management and free share the same document lifetime', (
     doc.free();
 });
 
+test('packed values keep BOMs, empty qualifiers and snapshots across reads and memory growth', () => {
+    const source = "[\uFEFFa]]😀] + ''[b] + [c] + 'O''Brien'[a]]b]";
+    const doc = new DaxDocument(source);
+    const other = new DaxDocument('1 + ');
+    const expected = [
+        { start: 0, length: 8, kind: 'Measure', name: '\uFEFFa]😀' },
+        { start: 11, length: 5, kind: 'Column', name: 'b', qualifier: '' },
+        { start: 19, length: 3, kind: 'Measure', name: 'c' },
+        { start: 25, length: 16, kind: 'Column', name: 'a]b', qualifier: "O'Brien" },
+    ];
+    const refs = doc.references();
+    const tokens = lex(source).tokens;
+    const diagnostics = other.diagnostics();
+    try {
+        assert.equal(doc.syntaxFacts(0).valueText, '\uFEFFa]😀');
+        other.update('SUM(' + '[😀],'.repeat(10000) + '[end])');
+        assert.equal(other.references().at(-1).name, 'end');
+        assert.deepEqual(other.diagnostics(), []);
+        assert.deepEqual(doc.references(), expected);
+        doc.update('');
+        assert.deepEqual(doc.references(), []);
+    } finally {
+        doc.free();
+        other.free();
+    }
+    assert.deepEqual(refs, expected);
+    assert.deepEqual(tokens.map(t => t.valueText), ['\uFEFFa]😀', '+', '', 'b', '+', 'c', '+', "O'Brien", 'a]b', '']);
+    assert.deepEqual(diagnostics, parse('1 + ').diagnostics);
+});
+
 test('comment removal fails closed when lexical limits hide remaining comments', () => {
     const src = '// intro\n1//' + 'x'.repeat(1_048_576) + '\n// tail';
     assert.throws(() => stripComments(src), /DAXL1007/);

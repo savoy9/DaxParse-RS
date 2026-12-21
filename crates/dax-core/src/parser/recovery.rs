@@ -172,6 +172,7 @@ impl<const CST: bool> Parser<'_, CST> {
             self.skip(Some(D::UnexpectedTokensSkipped));
         }
     }
+    #[inline(always)]
     pub(super) fn reject_keyword(&mut self) -> bool {
         let k = self.kind();
         if !k.in_set(REJECTED_KEYWORDS) || self.query_boundary() {

@@ -1,12 +1,13 @@
 //! Coarse-grained WebAssembly bindings for the DAX syntax engine.
 use dax_core::{
     EditError, LineIndex, ParseArena, ParseOptions, Severity, SourceKind, TextEdit, TextSpan,
-    TokenId, Utf16Mapper, apply_edits_into, parse_into, validate_into,
+    TokenId, Utf16Mapper, apply_edits_and_parse_into, apply_edits_into, parse_into,
 };
 use std::mem;
 use wasm_bindgen::prelude::*;
 
 mod wire;
+use wire::Wire;
 
 // The source has exactly one owner, even when editor coordinates are cached.
 enum Buffer {
@@ -99,6 +100,7 @@ pub struct DaxDocument {
     arena: ParseArena,
     options: ParseOptions,
     scratch: String,
+    wire: Wire,
 }
 
 fn options(kind: u32, allow_leading_equals: bool, max_depth: i32) -> Result<ParseOptions, String> {
@@ -134,6 +136,8 @@ fn valid(arena: &ParseArena) -> bool {
     !arena.diagnostics().any(|d| d.severity == Severity::Error)
 }
 
+// Share the document parser: a diagnostics-only specialization would also
+// link a second copy of the grammar and diagnostic sorting into the module.
 #[wasm_bindgen]
 pub fn validate(
     source: &str,
@@ -142,7 +146,7 @@ pub fn validate(
     max_depth: i32,
 ) -> Result<bool, String> {
     let mut arena = ParseArena::default();
-    validate_into(
+    parse_into(
         source,
         options(kind, allow_leading_equals, max_depth)?,
         &mut arena,
@@ -156,14 +160,14 @@ pub fn parse(
     kind: u32,
     allow_leading_equals: bool,
     max_depth: i32,
-) -> Result<String, String> {
+) -> Result<usize, String> {
     let mut arena = ParseArena::default();
-    validate_into(
+    parse_into(
         source,
         options(kind, allow_leading_equals, max_depth)?,
         &mut arena,
     );
-    Ok(wire::parse_result(&arena, source))
+    Ok(wire::one_shot(|out| out.parse_result(&arena, source)))
 }
 
 #[wasm_bindgen]
@@ -181,11 +185,16 @@ impl DaxDocument {
             buffer: Buffer::Plain(source),
             options,
             scratch: String::new(),
+            wire: Wire::default(),
         })
     }
 
     pub fn update(&mut self, source: String) {
         parse_into(&source, self.options, &mut self.arena);
+        self.replace_source(source);
+    }
+
+    fn replace_source(&mut self, source: String) {
         let old = mem::replace(&mut self.buffer, Buffer::Plain(source));
         let previous = match old {
             Buffer::Plain(s) | Buffer::Ascii(s) => s,
@@ -197,9 +206,15 @@ impl DaxDocument {
     }
 
     pub fn apply_edits(&mut self, ranges: &[u32], replacements: &str) -> Result<(), String> {
-        patch(self.buffer.text(), ranges, replacements, &mut self.scratch)?;
+        patch(
+            self.buffer.text(),
+            ranges,
+            replacements,
+            &mut self.scratch,
+            Some((&mut self.arena, self.options)),
+        )?;
         let updated = mem::take(&mut self.scratch);
-        self.update(updated);
+        self.replace_source(updated);
         Ok(())
     }
 
@@ -211,35 +226,28 @@ impl DaxDocument {
         valid(&self.arena)
     }
 
-    pub fn diagnostics(&mut self) -> String {
-        if self.arena.diagnostics.is_empty() {
-            return "[]".into();
-        }
-        wire::diagnostics(&self.arena, self.buffer.index())
+    pub fn diagnostics(&mut self) -> usize {
+        self.wire.diagnostics(&self.arena, &mut self.buffer)
     }
 
-    pub fn references(&mut self) -> String {
-        wire::references(&self.arena, self.buffer.text())
+    pub fn references(&mut self) -> usize {
+        self.wire.references(&self.arena, self.buffer.text())
     }
 
-    pub fn node_at_utf16(&mut self, offset: u32) -> Result<String, String> {
+    pub fn node_at_utf16(&mut self, offset: u32) -> Result<usize, String> {
         let text = self.buffer.text();
         let token = token_at(&self.arena, text, offset)?;
         let node = self.arena.token_parent(token).unwrap();
-        Ok(wire::node(&self.arena, text, node))
+        Ok(self.wire.node(&self.arena, text, node))
     }
 
-    pub fn syntax_facts(&mut self, offset: u32) -> Result<String, String> {
+    pub fn syntax_facts(&mut self, offset: u32) -> Result<usize, String> {
         let text = self.buffer.text();
         let token = token_at(&self.arena, text, offset)?;
-        Ok(wire::facts(&self.arena.tokens[token.index()], text))
+        Ok(self.wire.facts(&self.arena.tokens[token.index()], text))
     }
 
-    pub fn preceding_directive(
-        &mut self,
-        offset: u32,
-        marker: &str,
-    ) -> Result<Option<String>, String> {
+    pub fn preceding_directive(&mut self, offset: u32, marker: &str) -> Result<usize, String> {
         let text = self.buffer.text();
         let token = token_at(&self.arena, text, offset)?;
         let node = self.arena.token_parent(token).unwrap();
@@ -248,7 +256,7 @@ impl DaxDocument {
             .preceding_comments(node, text.source)
             .filter(|c| c.span.text(text.source).contains(marker))
             .last()
-            .map(|c| wire::comment(c.span, text)))
+            .map_or(0, |c| self.wire.comment(c.span, text)))
     }
 }
 
@@ -266,6 +274,7 @@ fn patch(
     ranges: &[u32],
     replacements: &str,
     out: &mut String,
+    document: Option<(&mut ParseArena, ParseOptions)>,
 ) -> Result<(), String> {
     let replacement_map = (!replacements.is_ascii()).then(|| Utf16Mapper::new(replacements));
     let replacement_text = Text {
@@ -305,7 +314,13 @@ fn patch(
     if !remainder.is_empty() || prev != replacements.len() {
         return Err("invalid packed edits".into());
     }
-    apply_edits_into(text.source, edits, out).map_err(|e| match e {
+    match document {
+        Some((tree, options)) => {
+            apply_edits_and_parse_into(text.source, edits, options, tree, out).map(|_| ())
+        }
+        None => apply_edits_into(text.source, edits, out),
+    }
+    .map_err(|e| match e {
         EditError::Overlap => "overlapping edits".into(),
         _ => "invalid edit or output too large".into(),
     })
@@ -314,20 +329,24 @@ fn patch(
 #[wasm_bindgen]
 pub fn apply_edits(source: &str, ranges: &[u32], replacements: &str) -> Result<String, String> {
     let mut out = String::new();
-    Text::with_source(source, |text| patch(text, ranges, replacements, &mut out))?;
+    Text::with_source(source, |text| {
+        patch(text, ranges, replacements, &mut out, None)
+    })?;
     Ok(out)
 }
 
 #[wasm_bindgen]
-pub fn lex(source: &str) -> String {
+pub fn lex(source: &str) -> usize {
     let arena = dax_core::lex(source, Default::default());
-    wire::lex(&arena, source)
+    wire::one_shot(|out| out.lex(&arena, source))
 }
 
 #[wasm_bindgen]
-pub fn syntax_facts(source: &str) -> String {
+pub fn syntax_facts(source: &str) -> usize {
     let arena = dax_core::lex(source, Default::default());
-    Text::with_source(source, |text| wire::facts(&arena.tokens[0], text))
+    Text::with_source(source, |text| {
+        wire::one_shot(|out| out.facts(&arena.tokens[0], text))
+    })
 }
 
 #[wasm_bindgen]
@@ -359,19 +378,18 @@ pub fn quote_string_literal(value: &str) -> String {
 fn editor_wire_tracks_ascii_indexed_and_unicode_revisions() {
     let mut doc = DaxDocument::new("1 + ".into(), 0, false, 256).unwrap();
     assert!(doc.apply_edits(&[5, 0, 0], "").is_err());
-    assert_eq!(
-        doc.diagnostics(),
-        r#"[{"start":3,"length":0,"code":"DAXP1001","severity":"Error","line":1,"column":4}]"#
-    );
+    doc.diagnostics();
+    assert_eq!(&doc.wire.records()[..2], &[3, 0]);
     doc.apply_edits(&[4, 0, 7], "'😃'[a]").unwrap();
-    assert_eq!(
-        doc.references(),
-        r#"[{"start":4,"length":7,"kind":"Column","name":"a","qualifier":"😃"}]"#
-    );
+    doc.references();
+    assert_eq!(doc.wire.records(), &[4, 7, 1, 1, 3]);
     assert!(doc.apply_edits(&[6, 0, 0], "").is_err());
     doc.apply_edits(&[4, 7, 3], "[b]").unwrap();
-    assert_eq!(
-        doc.references(),
-        r#"[{"start":4,"length":3,"kind":"Measure","name":"b"}]"#
-    );
+    doc.references();
+    assert_eq!(doc.wire.records(), &[4, 3, 2, 1, u32::MAX]);
+    doc.diagnostics();
+    assert!(doc.wire.records().is_empty());
+    doc.update("\n\"😀\" + ".into());
+    doc.diagnostics();
+    assert_eq!(&doc.wire.records()[5..], &[2, 7]);
 }

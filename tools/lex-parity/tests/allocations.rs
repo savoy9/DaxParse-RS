@@ -109,6 +109,34 @@ fn sorted_edits_and_ascii_offsets_reuse_storage() {
 }
 
 #[test]
+fn warmed_incremental_fallback_reuses_diagnostic_storage() {
+    use dax_core::{TextEdit, TextSpan, apply_edits_and_parse_into};
+    let source = "SUM([Amount])";
+    let edits = [TextEdit {
+        span: TextSpan {
+            start: 6,
+            length: 6,
+        },
+        replacement: "x",
+    }];
+    let mut tree = ParseArena::default();
+    let mut out = String::new();
+    let mut run = || {
+        parse_into(source, ParseOptions::default(), &mut tree);
+        apply_edits_and_parse_into(source, &edits, ParseOptions::default(), &mut tree, &mut out)
+            .unwrap();
+        assert_eq!(out, "SUM([Ax)");
+        assert!(!tree.diagnostics.is_empty());
+    };
+    run();
+    let before = counter::snapshot().calls;
+    for _ in 0..100 {
+        run();
+    }
+    assert_eq!(counter::snapshot().calls, before);
+}
+
+#[test]
 fn warmed_lexer_and_parser_reuse_storage_even_during_recovery() {
     let mut arena = ParseArena::default();
     let rows = [

@@ -3,19 +3,21 @@
 //! as the next accepted token's first leading trivia.
 use crate::{
     DiagCode as D, Diagnostic, DiagnosticOwner as Owner, LexOptions, Node, NodeId, NodeKind as N,
-    ParseArena, SourceKind, TaggedChild, TextSpan, Token, TokenId, TokenKind as K, TokenState,
-    Trivia, TriviaKind as T, lex_into,
+    ParseArena, SourceKind, TaggedChild, TextEdit, TextSpan, Token, TokenId, TokenKind as K,
+    TokenState, Trivia, TriviaKind as T, lex_into,
 };
 use alloc::vec::Vec;
 use core::mem;
 use expressions::Frame;
 
+#[cfg(test)]
+mod edit_tests;
 mod expressions;
 mod recovery;
 mod roots;
 mod udf;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseOptions {
     pub source_kind: SourceKind,
     pub allow_leading_equals: bool,
@@ -41,32 +43,138 @@ pub fn parse(source: &str, options: ParseOptions) -> ParseArena {
 /// Lex directly into the tree, retaining parser and recovery buffers for reuse.
 /// Uses the reference parser's fixed, default lexical limits.
 pub fn parse_into(source: &str, options: ParseOptions, tree: &mut ParseArena) -> NodeId {
+    lex_into(source, LexOptions::default(), tree);
     run::<true>(source, options, tree)
+}
+
+/// Apply original-source edits and replace `tree` with the parse of `out`.
+/// As with [`crate::TextEdit::node`], `tree` must be the unmodified parse of
+/// `source`. Errors leave both `out` and `tree` unchanged. All old IDs expire
+/// on success, even when part of the lexical stream is reused.
+pub fn apply_edits_and_parse_into(
+    source: &str,
+    edits: &[TextEdit<'_>],
+    options: ParseOptions,
+    tree: &mut ParseArena,
+    out: &mut alloc::string::String,
+) -> Result<NodeId, crate::EditError> {
+    crate::rewrite::apply_edits_bounded(source, edits, out, u32::MAX as usize)?;
+    if !can_reuse(source, edits, out, tree) {
+        return Ok(parse_into(out, options, tree));
+    }
+    if let [edit] = edits
+        && tree.workspace.as_ref().unwrap().options == options
+        && crate::lexer::rename_bracketed(out, *edit, tree)
+    {
+        return Ok(tree.root().unwrap());
+    }
+    if relex(edits, out, tree) {
+        tree.nodes.clear();
+        tree.children.clear();
+        tree.token_parents.clear();
+        Ok(run::<true>(out, options, tree))
+    } else {
+        Ok(parse_into(out, options, tree))
+    }
+}
+
+fn can_reuse(source: &str, edits: &[TextEdit<'_>], out: &str, tree: &ParseArena) -> bool {
+    // Bound even intermediate revisions by bytes: neither lexical limit can
+    // fire (each element consumes at least a byte, UTF-16 never costs more).
+    let limit = crate::MAX_LEXICAL_ELEMENTS.min(crate::MAX_CANDIDATE_LENGTH) as usize / 2;
+    !source.is_empty()
+        && !out.is_empty()
+        && source.len().max(out.len()) <= limit
+        && (1..=4).contains(&edits.len())
+        && tree.tokens.len() > 1
+        && tree.diagnostics.is_empty()
+        && tree.skipped.is_empty()
+        && tree
+            .nodes
+            .last()
+            .is_some_and(|n| !n.contains_recovery && n.full_span.length as usize == source.len())
+        && edits
+            .windows(2)
+            .all(|pair| pair[0].span.end() <= pair[1].span.start)
+        && edits.iter().map(|e| e.span.length as usize).sum::<usize>() <= source.len() / 2
+        && edits.iter().map(|e| e.replacement.len()).sum::<usize>() <= out.len() / 2
+}
+
+fn relex(edits: &[TextEdit<'_>], out: &str, tree: &mut ParseArena) -> bool {
+    // Nearby edits (notably wrapping a single name) may share the same
+    // synchronization token. Scan them together rather than falling back.
+    let combined;
+    let edits = if let [first, .., last] = edits
+        && last.span.end() - first.span.start <= 64
+    {
+        let span = TextSpan::bounds(first.span.start, last.span.end());
+        let suffix = tree.tokens.last().unwrap().span.start - span.end();
+        combined = [TextEdit {
+            span,
+            replacement: &out[span.start as usize..out.len() - suffix as usize],
+        }];
+        &combined[..]
+    } else {
+        edits
+    };
+
+    // Recovery only needs its input buffers once parsing starts.
+    let input = &mut tree.workspace.as_mut().unwrap().input;
+    let mut window = ParseArena {
+        tokens: mem::take(&mut input.tokens),
+        trivia: mem::take(&mut input.trivia),
+        ..Default::default()
+    };
+    let mut offset = 0;
+    let reused = edits.iter().enumerate().all(|(i, edit)| {
+        window.clear();
+        let mut span = edit.span;
+        span.start = span.start.checked_add_signed(offset).unwrap();
+        let delta = edit.replacement.len() as i32 - span.length as i32;
+        offset += delta;
+        let next = edits.get(i + 1).map_or(u32::MAX, |e| {
+            e.span.start.checked_add_signed(offset).unwrap()
+        });
+        let start = span.start.saturating_sub(1) as usize;
+        let end = (span.start as usize + edit.replacement.len() + 1).min(out.len());
+        !out.as_bytes()[start..end]
+            .windows(2)
+            .any(|b| b == b"*/" || b == b"/*")
+            && crate::lexer::relex_window(out, span, delta, next, tree, &mut window)
+    });
+    window.clear();
+    let input = &mut tree.workspace.as_mut().unwrap().input;
+    input.tokens = window.tokens;
+    input.trivia = window.trivia;
+    reused
 }
 
 /// Replace the arena with just the ordered diagnostics, retaining scratch buffers.
 /// Unlike [`parse_into`], this builds no tree and records no diagnostic owners.
 pub fn validate_into(source: &str, options: ParseOptions, arena: &mut ParseArena) {
+    crate::lexer::lex_for_parse(source, LexOptions::default(), arena, false);
     run::<false>(source, options, arena);
 }
 
 fn run<const CST: bool>(source: &str, options: ParseOptions, tree: &mut ParseArena) -> NodeId {
-    lex_into(source, LexOptions::default(), tree);
     if CST {
         tree.reserve_parse();
         tree.token_parents.resize(tree.tokens.len(), None);
     }
     let mut work = tree.workspace.take().unwrap_or_default();
+    work.options = options;
     let eof = tree.tokens.len() - 1;
     let terminal = eof > 0 && tree.tokens[eof - 1].state == TokenState::TerminalRecovery;
     let mut p = Parser::<CST> {
         source,
         options,
+        clean: tree.diagnostics.is_empty(),
         tree,
         work: &mut work,
         eof,
         logical_eof: eof - usize::from(terminal),
         index: 0,
+        current: K::EndOfFileToken,
         recovery_start: None,
         lex_diag: 0,
         position: 0,
@@ -80,10 +188,10 @@ fn run<const CST: bool>(source: &str, options: ParseOptions, tree: &mut ParseAre
         resync: Resync::Root,
         suppress: false,
     };
+    p.current = p.peek(0);
     let root = p.root();
-    assert_eq!(
-        (p.depth, p.parens, p.braces, p.lists),
-        (0, 0, 0, 0),
+    assert!(
+        (p.depth, p.parens, p.braces, p.lists) == (0, 0, 0, 0),
         "unbalanced parser production"
     );
     debug_assert_eq!(p.lex_diag, p.tree.diagnostics.len());
@@ -95,7 +203,6 @@ fn run<const CST: bool>(source: &str, options: ParseOptions, tree: &mut ParseAre
         p.work.input.trivia.clear();
     } else {
         p.tree.tokens.clear();
-        p.tree.trivia.clear();
     }
     if !p.work.events.is_empty() {
         p.collect_diagnostics(root);
@@ -112,6 +219,7 @@ struct RecoveryInput {
 
 #[derive(Default, Debug)]
 pub(crate) struct Workspace {
+    options: ParseOptions,
     input: RecoveryInput,
     parts: Vec<TaggedChild>,
     frames: Vec<Frame>,
@@ -151,6 +259,9 @@ struct Parser<'a, const CST: bool> {
     eof: usize,
     logical_eof: usize,
     index: usize,
+    current: K,
+    // Once false, any unfinished production may contain a diagnostic or recovery.
+    clean: bool,
     recovery_start: Option<usize>,
     lex_diag: usize,
     position: u32,
@@ -185,16 +296,42 @@ impl N {
 impl ParseArena {
     // Inlining lets fixed-size slices reduce to direct child stores and links.
     #[inline(always)]
-    fn append_node(&mut self, kind: N, full_span: TextSpan, children: &[TaggedChild]) -> NodeId {
+    fn append_node(
+        &mut self,
+        kind: N,
+        full_span: TextSpan,
+        children: &[TaggedChild],
+        clean: bool,
+    ) -> NodeId {
         let id = NodeId::new(self.nodes.len() as u32).expect("node ID overflow");
         let mut node = Node {
             kind,
             parent: None,
             first_child: self.children.len() as u32,
             full_span,
-            contains_recovery: kind.is_recovery(),
+            contains_recovery: false,
             contains_diagnostics: false,
         };
+        if clean {
+            debug_assert!(!kind.is_recovery());
+            for &child in children {
+                if let Some(n) = child.node() {
+                    self.nodes[n.index()].parent = Some(id);
+                } else {
+                    self.token_parents[child.token().unwrap().index()] = Some(id);
+                }
+            }
+        } else {
+            self.link_with_flags(id, &mut node, children);
+        }
+        self.children.extend_from_slice(children);
+        self.nodes.push(node);
+        id
+    }
+
+    #[cold]
+    fn link_with_flags(&mut self, id: NodeId, node: &mut Node, children: &[TaggedChild]) {
+        node.contains_recovery = node.kind.is_recovery();
         for &child in children {
             if let Some(n) = child.node() {
                 let item = &mut self.nodes[n.index()];
@@ -212,9 +349,6 @@ impl ParseArena {
                     has_skipped || item.kind == K::BadToken || item.state == TokenState::Missing;
             }
         }
-        self.children.extend_from_slice(children);
-        self.nodes.push(node);
-        id
     }
 }
 
@@ -239,7 +373,13 @@ impl<const CST: bool> Parser<'_, CST> {
     }
     #[inline(always)]
     fn kind(&self) -> K {
-        self.peek(0)
+        debug_assert_eq!(self.current, self.peek(0));
+        self.current
+    }
+    #[inline]
+    fn advance(&mut self) {
+        self.index = (self.index + 1).min(self.eof);
+        self.current = self.peek(0);
     }
     fn span(&self) -> TextSpan {
         self.input_token(self.index).span
@@ -280,20 +420,24 @@ impl<const CST: bool> Parser<'_, CST> {
         }
         let parts = mark.parts as usize;
         let span = TextSpan::bounds(mark.position, self.position);
-        let id = self.tree.append_node(kind, span, &self.work.parts[parts..]);
+        self.clean &= !kind.is_recovery();
+        let id = self
+            .tree
+            .append_node(kind, span, &self.work.parts[parts..], self.clean);
         self.work.parts.truncate(parts);
         self.work.parts.push(id.into());
         id
     }
 
     fn finish_fixed<const COUNT: usize>(&mut self, mark: Mark, kind: N) -> NodeId {
-        if !CST {
+        // The shared reduction keeps fixed-arity append loops out of the WASM bundle.
+        if !CST || cfg!(target_arch = "wasm32") {
             return self.finish(mark, kind);
         }
         let parts = mark.parts as usize;
         let span = TextSpan::bounds(mark.position, self.position);
         let children: &[TaggedChild; COUNT] = self.work.parts[parts..].try_into().unwrap();
-        let id = self.tree.append_node(kind, span, children);
+        let id = self.tree.append_node(kind, span, children, self.clean);
         self.work.parts[parts] = id.into();
         self.work.parts.truncate(parts + 1);
         id
@@ -308,7 +452,9 @@ impl<const CST: bool> Parser<'_, CST> {
         let start = self.position;
         let token = self.accept();
         let span = TextSpan::bounds(start, self.position);
-        let id = self.tree.append_node(kind, span, &[token.into()]);
+        let id = self
+            .tree
+            .append_node(kind, span, &[token.into()], self.clean);
         self.work.parts.push(id.into());
         id
     }
@@ -332,6 +478,7 @@ impl<const CST: bool> Parser<'_, CST> {
                 .insert(self.work.events.len() - descendants, (owner, d, 0));
             return;
         }
+        self.clean = false;
         match owner {
             Owner::Node(n) => self.tree.nodes[n.index()].contains_diagnostics = true,
             Owner::Token(t) => {
@@ -360,7 +507,7 @@ impl<const CST: bool> Parser<'_, CST> {
         let span = TextSpan::bounds(self.position, end);
         let structure = self
             .tree
-            .append_node(N::SkippedTokens, span, &self.work.skipped);
+            .append_node(N::SkippedTokens, span, &self.work.skipped, false);
         self.work.skipped.clear();
         let owns = !self.work.runs.is_empty();
         let contains = owns || self.tree.nodes[structure.index()].contains_diagnostics;
@@ -387,6 +534,7 @@ impl<const CST: bool> Parser<'_, CST> {
         if self.recovery_start.is_some() {
             return;
         }
+        self.clean = false;
         self.recovery_start = Some(self.index);
         let trivia = self.tree.tokens[self.index].leading_start as usize;
         let input = &mut self.work.input;
@@ -431,7 +579,7 @@ impl<const CST: bool> Parser<'_, CST> {
         token.trailing_start = base + (token.trailing_start - first);
         let out = self.push_token(token, skipped);
         self.record_lex_diagnostics(out, first, end, base);
-        self.index = (self.index + 1).min(self.eof);
+        self.advance();
         out
     }
 
@@ -468,14 +616,14 @@ impl<const CST: bool> Parser<'_, CST> {
             });
         }
         if self.index != self.eof {
-            self.index += 1;
+            self.advance();
             self.trailing_diagnostic(true);
         }
     }
 
     fn accept_diagnostics(&mut self) -> TokenId {
         let token = self.tree.tokens[self.index];
-        self.index = (self.index + 1).min(self.eof);
+        self.advance();
         if !token.contains_diagnostics && self.work.runs.is_empty() && self.work.pending.is_empty()
         {
             return TokenId::new(0).unwrap();
@@ -513,14 +661,46 @@ impl<const CST: bool> Parser<'_, CST> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn accept(&mut self) -> TokenId {
         self.suppress = false;
         if !CST {
             self.last_end = Some(self.span().end());
             return self.accept_diagnostics();
         }
-        let token = if self.recovery_start.is_none() {
+        if self.clean {
+            let id = TokenId::new(self.index as u32).unwrap();
+            // The next token bounds this one's trivia. A clean stream has a
+            // physical EOF and no terminal recovery token to mask.
+            let end = if let Some(next) = self.tree.tokens.get(self.index + 1) {
+                self.index += 1;
+                self.current = next.kind;
+                next.leading_start as usize
+            } else {
+                self.tree.trivia.len()
+            };
+            self.accept_span(id, end);
+            return id;
+        }
+        self.accept_with_flags()
+    }
+
+    #[inline(always)]
+    fn accept_span(&mut self, token: TokenId, end: usize) {
+        let item = &self.tree.tokens[token.index()];
+        self.last_end = Some(item.span.end());
+        self.position = if item.trailing_start as usize == end {
+            item.span.end()
+        } else {
+            self.tree.trivia[end - 1].span.end()
+        };
+    }
+
+    #[cold]
+    fn accept_with_flags(&mut self) -> TokenId {
+        let id = if self.recovery_start.is_some() {
+            self.copy_token(true)
+        } else {
             let id = TokenId::new(self.index as u32).unwrap();
             let item = &self.tree.tokens[self.index];
             if item.contains_diagnostics {
@@ -528,21 +708,13 @@ impl<const CST: bool> Parser<'_, CST> {
                 let end = self.tree.trivia_end(self.index) as u32;
                 self.record_lex_diagnostics(id, first, end, first);
             }
-            self.index = (self.index + 1).min(self.eof);
+            self.advance();
             id
-        } else {
-            self.copy_token(true)
         };
-        let item = &self.tree.tokens[token.index()];
-        let end = self.tree.trivia_end(token.index());
-        self.last_end = Some(item.span.end());
-        self.position = if item.trailing_start as usize == end {
-            item.span.end()
-        } else {
-            self.tree.trivia[end - 1].span.end()
-        };
-        token
+        self.accept_span(id, self.tree.trivia_end(id.index()));
+        id
     }
+
     fn eat(&mut self) -> TokenId {
         let token = self.accept();
         if CST {
@@ -691,6 +863,28 @@ mod tests {
         let input = &tree.workspace.as_ref().unwrap().input;
         assert_eq!(input.tokens.capacity(), 0);
         assert_eq!(input.trivia.capacity(), 0);
+    }
+
+    #[test]
+    fn clean_stream_switches_to_flag_propagation_without_a_token_split() {
+        let mut tree = ParseArena::default();
+        for (source, source_kind, diagnostics, recovery) in [
+            ("= 1 + 2", SourceKind::Expression, true, false),
+            ("1 +", SourceKind::Expression, true, true),
+            ("foo EVALUATE 1", SourceKind::Query, true, true),
+            ("EVALUATE 1", SourceKind::Query, false, false),
+        ] {
+            let options = ParseOptions {
+                source_kind,
+                ..Default::default()
+            };
+            let root = parse_into(source, options, &mut tree);
+            let node = &tree.nodes[root.index()];
+            assert_eq!(node.contains_diagnostics, diagnostics, "{source}");
+            assert_eq!(node.contains_recovery, recovery, "{source}");
+            assert_eq!(tree.to_full_string(root, source), source);
+            assert_eq!(tree.workspace.as_ref().unwrap().input.tokens.capacity(), 0);
+        }
     }
 
     #[test]

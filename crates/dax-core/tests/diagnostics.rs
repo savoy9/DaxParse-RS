@@ -1,6 +1,26 @@
 use dax_core::{
-    ParseArena, ParseOptions, SourceKind, Utf16Mapper, parse, parse_into, validate_into,
+    DiagCode, MAX_LEXICAL_ELEMENTS, ParseArena, ParseOptions, SourceKind, Utf16Mapper, parse,
+    parse_into, validate_into,
 };
+
+#[test]
+fn validation_counts_trivia_without_allocating_it() {
+    let mut arena = ParseArena::default();
+    let options = ParseOptions::default();
+    for source in ["  /* open", "1\n  /* open", "# /* open"] {
+        validate_into(source, options, &mut arena);
+        assert_eq!(arena.diagnostics, parse(source, options).diagnostics);
+        assert_eq!(arena.trivia.capacity(), 0);
+    }
+
+    let mut source = " \n".repeat(MAX_LEXICAL_ELEMENTS as usize / 2);
+    source.push_str("/* open");
+    validate_into(&source, options, &mut arena);
+    assert_eq!(arena.trivia.capacity(), 0);
+    let last = arena.diagnostics.last().unwrap();
+    assert_eq!(last.code, DiagCode::ElementCountExceeded);
+    assert_eq!(last.span.text(&source), "/* open");
+}
 
 #[test]
 fn diagnostic_recovery_matches_oracle_order_and_utf16_spans() {

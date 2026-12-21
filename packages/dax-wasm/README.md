@@ -32,8 +32,12 @@ Comment removal does not add whitespace and throws on terminal lexer limits
 (`DAXL1007`/`DAXL1008`) rather than returning a partially stripped buffer.
 Identifier quoting rejects line breaks; string literals allow them.
 
-`update(source)` and `applyEdits(edits)` reparse in the same arena; use
+`update(source)` and `applyEdits(edits)` reuse the same arena. `applyEdits`
+can reuse unchanged tokens and, for a single bracketed-name rename, the
+tree structure. Both have the same result as a fresh parse; use
 `valid()` or `diagnostics()` on the new revision. Syntax errors are data.
+`render()` caches the current string after successful updates and single
+edits. After a batch it reads the result from Rust on the next render.
 All spans are zero-based UTF-16 `{ start, length }` in the original revision;
 diagnostic lines and UTF-16 columns start at 1. Overlaps, invalid offsets
 and split surrogate pairs throw `RangeError` without changing the document.
@@ -42,7 +46,10 @@ rather than being silently replaced. `nodeAtUtf16(offset)` returns the
 token's parent, with trimmed and full spans; `syntaxFacts(offset)` describes
 the token. EOF is addressable. `precedingDirective(offset, marker = "@")`
 returns the last attached comment containing the marker, or `undefined`.
-Results are detached snapshots. `free()` is idempotent; dispose of each
+Structured reads decode packed records directly from WASM memory. The
+wrapper consumes the temporary view synchronously; results are detached
+snapshots and remain valid after edits, other reads or disposal.
+`free()` is idempotent; dispose of each
 document when its buffer closes. TypeScript 5.2+ callers can also use
 `using doc = new DaxDocument(...)` on runtimes with `Symbol.dispose`.
 
@@ -59,8 +66,13 @@ npm test
 npm run bench
 ```
 
-The build generates web glue in `pkg/`, runs Binaryen `wasm-opt -Oz` when
-available, and compiles the typed wrapper and declarations into `dist/`.
+The `wasm-release` profile optimizes `dax-core` for speed (level 2) and
+the rest for size (`z`). The build generates web glue in `pkg/`, runs
+Binaryen `wasm-opt -O3 --converge` with similar-function merging and limited
+single-caller inlining when available, and compiles the typed
+wrapper and declarations into `dist/`. No SIMD runtime support is required.
+The one-shot `parse` and `validate` APIs share the document parser to keep
+one grammar in the bundle; both temporarily construct a syntax tree.
 `npm pack` builds the local package. No runtime npm dependencies are required.
 
 Tests and benchmarks include a standalone query. Set `SPACEPARTS_DIR` to
