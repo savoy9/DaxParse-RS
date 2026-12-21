@@ -29,7 +29,7 @@ pub(super) struct List {
 
 use Frame::*;
 
-impl<const CST: bool> Parser<'_, CST> {
+impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     fn push(&mut self, frame: Frame) {
         self.work.frames.push(frame);
     }
@@ -158,6 +158,9 @@ impl<const CST: bool> Parser<'_, CST> {
             return;
         }
         let saved = mem::replace(&mut self.resync, Resync::VarBlock);
+        if REFS {
+            self.refs.as_mut().unwrap().enter();
+        }
         self.declarations(mark, saved, budget);
     }
 
@@ -241,7 +244,11 @@ impl<const CST: bool> Parser<'_, CST> {
                             && self.adjacent()) =>
                 {
                     self.eat();
+                    let name = self.index;
                     self.atom(N::IdentifierName);
+                    if REFS {
+                        self.emit_name(name, N::IdentifierName, crate::ReferenceKind::Parameter);
+                    }
                     self.finish_fixed::<2>(mark, N::PrefixUnaryExpression);
                 }
                 CloseParenToken | CloseBraceToken | CommaToken | ReturnKeyword | EndOfFileToken
@@ -405,6 +412,7 @@ impl<const CST: bool> Parser<'_, CST> {
     }
     fn name_or_call(&mut self, budget: u8) {
         let mark = self.mark();
+        let first = self.index;
         let start = self.span().start;
         let (id, kind) = self.name();
         let span = TextSpan::bounds(start, self.last_end.unwrap());
@@ -415,8 +423,14 @@ impl<const CST: bool> Parser<'_, CST> {
                 }
                 self.atom(N::BracketedName);
                 self.finish_fixed::<2>(mark, N::QualifiedName);
+                if REFS && kind != N::DottedName {
+                    self.emit_name(first, N::QualifiedName, crate::ReferenceKind::Column);
+                }
             }
             OpenParenToken => {
+                if REFS {
+                    self.emit_name(first, kind, crate::ReferenceKind::Function);
+                }
                 if matches!(kind, N::QuotedName | N::BracketedName) {
                     self.diagnose(Owner::Node(id), D::NotCallable, span);
                 }
@@ -431,12 +445,29 @@ impl<const CST: bool> Parser<'_, CST> {
             _ if kind == N::DottedName => {
                 self.diagnose(Owner::Node(id), D::DottedNameNotCallable, span)
             }
+            _ if REFS => {
+                let category = if kind == N::BracketedName {
+                    crate::ReferenceKind::Measure
+                } else {
+                    crate::ReferenceKind::Table
+                };
+                self.emit_name(first, kind, category);
+            }
             _ => {}
         }
     }
 
     pub(super) fn declaration_name(&mut self, parameter: bool) {
         let kind = self.kind();
+        if REFS {
+            let present = if matches!(kind, IdentifierToken | TotalKeyword) {
+                self.peek(1) != DotToken
+            } else {
+                kind.is_keyword()
+            };
+            let name = present.then(|| self.span());
+            self.refs.as_mut().unwrap().names.push(name);
+        }
         if matches!(kind, IdentifierToken | TotalKeyword) {
             if self.peek(1) != DotToken {
                 self.eat();

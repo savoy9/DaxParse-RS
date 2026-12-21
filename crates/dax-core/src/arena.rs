@@ -109,26 +109,37 @@ impl Token {
     /// Decode on demand from the original source. Only doubled closing
     /// delimiters require a new string, including in an unterminated token.
     pub fn value_text<'src>(&self, source: &'src str) -> Cow<'src, str> {
+        let mut decoded = String::new();
+        match self.borrow_or_append(source, &mut decoded) {
+            Some(span) => Cow::Borrowed(span.text(source)),
+            None => Cow::Owned(decoded),
+        }
+    }
+
+    pub(crate) fn borrow_or_append(&self, source: &str, decoded: &mut String) -> Option<TextSpan> {
         let raw = self.span.text(source);
         if self.state == TokenState::Missing {
-            return Cow::Borrowed("");
+            return Some(TextSpan::default());
         }
         let (prefix, doubled) = match self.kind {
             TokenKind::StringLiteralToken => (1, "\"\""),
             TokenKind::DateLiteralToken => (3, "\"\""),
             TokenKind::BracketedIdentifierToken => (1, "]]"),
             TokenKind::QuotedIdentifierToken => (1, "''"),
-            _ => return Cow::Borrowed(raw),
+            _ => return Some(self.span),
         };
         let end = raw.len() - usize::from(self.state == TokenState::Terminated);
         let body = &raw[prefix..end];
+        let span = TextSpan {
+            start: self.span.start + prefix as u32,
+            length: body.len() as u32,
+        };
         // Keep core's vectorized substring search for long unescaped values.
         if body.len() >= 32 && !body.contains(doubled) {
-            return Cow::Borrowed(body);
+            return Some(span);
         }
         let close = doubled.as_bytes()[0];
         let bytes = body.as_bytes();
-        let mut decoded = String::new();
         let mut start = 0;
         let mut cursor = 0;
         while cursor < bytes.len() {
@@ -147,10 +158,10 @@ impl Token {
             }
         }
         if start == 0 {
-            return Cow::Borrowed(body);
+            return Some(span);
         }
         decoded.push_str(&body[start..]);
-        Cow::Owned(decoded)
+        None
     }
 }
 

@@ -98,7 +98,7 @@ fn candidate_budget_resets_and_includes_prefixes_escapes_and_line_endings() {
 
 #[test]
 fn word_scans_respect_utf16_limits_and_adjacent_tokens() {
-    for n in 7..=16 {
+    for n in (7..=16).chain(22..=25) {
         let run = "x".repeat(n);
         for candidate in [
             format!("_{run}Az09_"),
@@ -108,6 +108,9 @@ fn word_scans_respect_utf16_limits_and_adjacent_tokens() {
             format!("//{run}\u{1f600}"),
             format!("/*{run}/*\n*/{run}*/"),
             format!("dt\"{run}\"\"\u{1f600}\""),
+            format!("\"{run}\r\n{run}\""),
+            format!("[{run}]"),
+            format!("'{run}'"),
             format!("'{run}''\u{1f600}'"),
             format!("[{run}]]\u{1f600}]"),
         ] {
@@ -139,6 +142,50 @@ fn word_scans_respect_utf16_limits_and_adjacent_tokens() {
 }
 
 #[test]
+fn identifier_stops_at_the_first_non_identifier_byte_in_each_lane() {
+    for n in 0..24 {
+        let prefix = format!("_{}", &"AZaz09__".repeat(3)[..n]);
+        for c in (0..=127).map(char::from).chain(['\u{c1}', '\u{1f600}']) {
+            let source = format!("{prefix}{c}zZ90_azA+0");
+            let arena = lex(&source, Default::default());
+            let expected = if c.is_ascii_alphanumeric() || c == '_' {
+                source.len() - 2
+            } else {
+                prefix.len()
+            };
+            assert_eq!(arena.tokens[0].span.end() as usize, expected, "{source:?}");
+        }
+    }
+}
+
+#[test]
+fn later_words_respect_closers_escapes_and_multiline_rules() {
+    for n in 8..32 {
+        let prefix = "x".repeat(n);
+        for (open, close) in [("[", ']'), ("'", '\''), ("\"", '"'), ("Dt\"", '"')] {
+            for body in ["".to_owned(), format!("{close}{close}a\u{1f600}")] {
+                let token = format!("{open}{prefix}{body}{close}");
+                let source = format!("{token}+12345678");
+                let arena = lex(&source, Default::default());
+                assert!(arena.diagnostics.is_empty(), "{source:?}");
+                assert_eq!(arena.tokens[0].span.text(&source), token);
+            }
+            for newline in ["\r", "\n", "\r\n", "\u{2028}"] {
+                let source = format!("{open}{prefix}{newline}abc{close}");
+                let arena = lex(&source, Default::default());
+                if close == '"' {
+                    assert!(arena.diagnostics.is_empty(), "{source:?}");
+                    assert_eq!(arena.tokens[0].span.text(&source), source);
+                } else {
+                    assert_eq!(arena.tokens[0].state, TokenState::Unterminated);
+                    assert_eq!(arena.tokens[0].span.end() as usize, open.len() + n);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn packed_keywords_match_whole_identifiers_across_word_lengths() {
     let source = "iN VaR AxIs sHaPe ReTuRn mEaSuRe EvAlUaTe iN1 _VAR var_ aXis0 EVALUATEd fUnCtIoN";
     let arena = lex(source, LexOptions::default());
@@ -161,6 +208,49 @@ fn packed_keywords_match_whole_identifiers_across_word_lengths() {
             K::EndOfFileToken,
         ]
     );
+}
+
+#[test]
+fn keyword_collisions_remain_identifiers_and_total_stays_contextual() {
+    let source = "If MIN MAX eVal var_ not_ TOTALS TRUE";
+    let arena = lex(source, LexOptions::default());
+    for token in &arena.tokens[..arena.tokens.len() - 1] {
+        assert_eq!(token.kind, K::IdentifierToken);
+        assert!(dax_core::is_valid_bare_identifier(token.span.text(source)));
+    }
+    assert!(dax_core::is_valid_bare_identifier("ToTaL"));
+    assert_eq!(
+        lex("ToTaL", LexOptions::default()).tokens[0].kind,
+        K::TotalKeyword
+    );
+}
+
+#[test]
+fn fixed_punctuation_preserves_operator_lookahead_at_the_candidate_limit() {
+    for op in ["==", "=>", "&&", "||", "<>", "<=", ">="] {
+        let source = format!("(){{}},@:+*^{op}=");
+        let exact = lex(
+            &source,
+            LexOptions {
+                max_candidate_len: 2,
+                ..Default::default()
+            },
+        );
+        assert!(exact.diagnostics.is_empty());
+        for token in &exact.tokens {
+            assert_eq!(token.kind.fixed_text(), Some(token.span.text(&source)));
+        }
+        assert_eq!(exact.tokens[10].span.text(&source), op);
+        let over = lex(
+            &source,
+            LexOptions {
+                max_candidate_len: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(over.diagnostics[0].code, DiagCode::CandidateLengthExceeded);
+        assert_eq!(over.diagnostics[0].span.text(&source), &source[10..]);
+    }
 }
 
 #[test]

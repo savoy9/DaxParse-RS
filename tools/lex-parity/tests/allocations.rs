@@ -7,6 +7,34 @@ use std::hint::black_box;
 mod counter;
 
 #[test]
+fn reductions_reuse_names_and_deep_scopes() {
+    let mut source = "DEFINE ".to_string();
+    for i in 0..70 {
+        source.push_str(&format!("VAR v{i} = 'O''Brien'[a]]b] "));
+    }
+    source.push_str("EVALUATE Demo . F(v69, @x, #, v0) /* open");
+    let options = ParseOptions {
+        source_kind: SourceKind::Query,
+        ..Default::default()
+    };
+    let expected = dax_core::parse(&source, options);
+    let mut scratch = dax_core::ReducedReferences::default();
+    let mut diagnostics = ParseArena::default();
+    let mut run = || {
+        for reference in scratch.extract(&source, options, &mut diagnostics) {
+            black_box(reference);
+        }
+        assert_eq!(diagnostics.diagnostics, expected.diagnostics);
+        assert!(!diagnostics.diagnostics.is_empty());
+        assert_eq!(diagnostics.nodes.capacity(), 0);
+    };
+    run();
+    let before = counter::snapshot().calls;
+    run();
+    assert_eq!(counter::snapshot().calls, before);
+}
+
+#[test]
 fn navigation_and_buffered_roundtrip_do_not_allocate_for_wide_inputs() {
     for tail in ["1", "# 1"] {
         let source = format!("F({}{tail})", "1, ".repeat(128));
@@ -106,6 +134,36 @@ fn sorted_edits_and_ascii_offsets_reuse_storage() {
     }
     assert_eq!(counter::snapshot().calls, before);
     assert_eq!(output, "SUM([X])");
+}
+
+#[test]
+fn warmed_syntax_substitutions_reuse_fragment_storage() {
+    use dax_core::{TextEdit, TextSpan, apply_edits_and_parse_into};
+    let source = "F(1, [x], [last]) + SUM('T'[A])";
+    let mut tree = ParseArena::default();
+    let mut out = String::new();
+    let edit = |start, length, replacement| TextEdit {
+        span: TextSpan { start, length },
+        replacement,
+    };
+    let mut run = || {
+        for edits in [
+            &[edit(2, 1, "123.45")][..],
+            &[edit(5, 3, "IF([a], 2, 3)")],
+            &[edit(5, 0, "ABS("), edit(8, 0, ")")],
+        ] {
+            parse_into(source, ParseOptions::default(), &mut tree);
+            apply_edits_and_parse_into(source, edits, ParseOptions::default(), &mut tree, &mut out)
+                .unwrap();
+            assert!(tree.diagnostics.is_empty());
+        }
+    };
+    run();
+    let before = counter::snapshot().calls;
+    for _ in 0..100 {
+        run();
+    }
+    assert_eq!(counter::snapshot().calls, before);
 }
 
 #[test]

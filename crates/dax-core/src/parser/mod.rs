@@ -14,8 +14,12 @@ use expressions::Frame;
 mod edit_tests;
 mod expressions;
 mod recovery;
+mod reduced;
+#[cfg(not(target_family = "wasm"))]
+mod reuse;
 mod roots;
 mod udf;
+pub use reduced::ReducedReferences;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseOptions {
@@ -44,13 +48,13 @@ pub fn parse(source: &str, options: ParseOptions) -> ParseArena {
 /// Uses the reference parser's fixed, default lexical limits.
 pub fn parse_into(source: &str, options: ParseOptions, tree: &mut ParseArena) -> NodeId {
     lex_into(source, LexOptions::default(), tree);
-    run::<true>(source, options, tree)
+    run::<true, false>(source, options, tree, None)
 }
 
 /// Apply original-source edits and replace `tree` with the parse of `out`.
 /// As with [`crate::TextEdit::node`], `tree` must be the unmodified parse of
 /// `source`. Errors leave both `out` and `tree` unchanged. All old IDs expire
-/// on success, even when part of the lexical stream is reused.
+/// on success, even when tokens or syntax subtrees are reused.
 pub fn apply_edits_and_parse_into(
     source: &str,
     edits: &[TextEdit<'_>],
@@ -62,17 +66,28 @@ pub fn apply_edits_and_parse_into(
     if !can_reuse(source, edits, out, tree) {
         return Ok(parse_into(out, options, tree));
     }
+    let same_options = tree.workspace.as_ref().unwrap().options == options;
     if let [edit] = edits
-        && tree.workspace.as_ref().unwrap().options == options
+        && same_options
         && crate::lexer::rename_bracketed(out, *edit, tree)
     {
         return Ok(tree.root().unwrap());
     }
+    #[cfg(not(target_family = "wasm"))]
+    let site = same_options
+        .then(|| reuse::Site::find(tree, edits))
+        .flatten();
     if relex(edits, out, tree) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(site) = site
+            && site.apply(tree, out, options)
+        {
+            return Ok(tree.root().unwrap());
+        }
         tree.nodes.clear();
         tree.children.clear();
         tree.token_parents.clear();
-        Ok(run::<true>(out, options, tree))
+        Ok(run::<true, false>(out, options, tree, None))
     } else {
         Ok(parse_into(out, options, tree))
     }
@@ -153,10 +168,15 @@ fn relex(edits: &[TextEdit<'_>], out: &str, tree: &mut ParseArena) -> bool {
 /// Unlike [`parse_into`], this builds no tree and records no diagnostic owners.
 pub fn validate_into(source: &str, options: ParseOptions, arena: &mut ParseArena) {
     crate::lexer::lex_for_parse(source, LexOptions::default(), arena, false);
-    run::<false>(source, options, arena);
+    run::<false, false>(source, options, arena, None);
 }
 
-fn run<const CST: bool>(source: &str, options: ParseOptions, tree: &mut ParseArena) -> NodeId {
+fn run<const CST: bool, const REFS: bool>(
+    source: &str,
+    options: ParseOptions,
+    tree: &mut ParseArena,
+    refs: Option<&mut ReducedReferences>,
+) -> NodeId {
     if CST {
         tree.reserve_parse();
         tree.token_parents.resize(tree.tokens.len(), None);
@@ -165,7 +185,7 @@ fn run<const CST: bool>(source: &str, options: ParseOptions, tree: &mut ParseAre
     work.options = options;
     let eof = tree.tokens.len() - 1;
     let terminal = eof > 0 && tree.tokens[eof - 1].state == TokenState::TerminalRecovery;
-    let mut p = Parser::<CST> {
+    let mut p = Parser::<CST, REFS> {
         source,
         options,
         clean: tree.diagnostics.is_empty(),
@@ -173,6 +193,7 @@ fn run<const CST: bool>(source: &str, options: ParseOptions, tree: &mut ParseAre
         work: &mut work,
         eof,
         logical_eof: eof - usize::from(terminal),
+        refs,
         index: 0,
         current: K::EndOfFileToken,
         recovery_start: None,
@@ -220,6 +241,8 @@ struct RecoveryInput {
 #[derive(Default, Debug)]
 pub(crate) struct Workspace {
     options: ParseOptions,
+    #[cfg(not(target_family = "wasm"))]
+    fragment: Option<alloc::boxed::Box<ParseArena>>,
     input: RecoveryInput,
     parts: Vec<TaggedChild>,
     frames: Vec<Frame>,
@@ -251,13 +274,14 @@ enum Visual {
     Order,
 }
 
-struct Parser<'a, const CST: bool> {
+struct Parser<'a, const CST: bool, const REFS: bool> {
     source: &'a str,
     options: ParseOptions,
     tree: &'a mut ParseArena,
     work: &'a mut Workspace,
     eof: usize,
     logical_eof: usize,
+    refs: Option<&'a mut ReducedReferences>,
     index: usize,
     current: K,
     // Once false, any unfinished production may contain a diagnostic or recovery.
@@ -352,7 +376,7 @@ impl ParseArena {
     }
 }
 
-impl<const CST: bool> Parser<'_, CST> {
+impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     // Positions saved by productions and lexer diagnostic owners stay absolute,
     // even when the remaining input moves out of the tree.
     fn input_token(&self, index: usize) -> &Token {
@@ -414,6 +438,9 @@ impl<const CST: bool> Parser<'_, CST> {
 
     fn finish(&mut self, mark: Mark, kind: N) -> NodeId {
         if !CST {
+            if REFS {
+                self.refs.as_mut().unwrap().reduce(self.source, kind);
+            }
             // Validation handles count descendant events. An owner diagnosed
             // at reduction time sorts before that suffix in preorder.
             return NodeId::new(self.work.events.len() as u32 - mark.parts).unwrap();
@@ -604,6 +631,9 @@ impl<const CST: bool> Parser<'_, CST> {
     #[inline(never)]
     fn skip_diagnostics(&mut self, error: Option<D>, span: TextSpan) {
         let token = self.tree.tokens[self.index];
+        if REFS {
+            self.refs.as_mut().unwrap().skipping = true;
+        }
         if token.owns_diagnostics {
             self.work.pending.push(self.tree.diagnostics[self.lex_diag]);
             self.lex_diag += 1;
@@ -622,6 +652,12 @@ impl<const CST: bool> Parser<'_, CST> {
     }
 
     fn accept_diagnostics(&mut self) -> TokenId {
+        if REFS {
+            let refs = self.refs.as_mut().unwrap();
+            if mem::take(&mut refs.skipping) {
+                refs.reduce(self.source, N::SkippedTokens);
+            }
+        }
         let token = self.tree.tokens[self.index];
         self.advance();
         if !token.contains_diagnostics && self.work.runs.is_empty() && self.work.pending.is_empty()

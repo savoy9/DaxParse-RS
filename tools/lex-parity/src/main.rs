@@ -6,6 +6,31 @@ use std::{env, fs};
 
 mod parser;
 
+fn compare_reductions(id: &str, source: &str, options: dax_core::ParseOptions, tree: &ParseArena) {
+    let mut diagnostics = ParseArena::default();
+    let mut scratch = dax_core::ReducedReferences::default();
+    let mut actual = scratch.extract(source, options, &mut diagnostics);
+    assert_eq!(
+        diagnostics.diagnostics, tree.diagnostics,
+        "{id}: reductions"
+    );
+    let units = Utf16Mapper::new(source);
+    for expected in tree.references(source) {
+        let (r, span) = actual
+            .next()
+            .unwrap_or_else(|| panic!("{id}: missing {expected:?}"));
+        assert_eq!(r, expected, "{id}: reference");
+        let trimmed = tree.trimmed_span(expected.node);
+        assert_eq!(span, trimmed, "{id}: raw spelling");
+        assert_eq!(
+            units.span_to_utf16(span).unwrap(),
+            units.span_to_utf16(trimmed).unwrap(),
+            "{id}: reference span"
+        );
+    }
+    assert_eq!(actual.next(), None, "{id}: extra reference");
+}
+
 #[derive(Clone, Copy)]
 struct Stream<'a>(&'a [u8]);
 
@@ -125,6 +150,7 @@ fn main() {
             dax_core::parse_into(source, Default::default(), &mut arena);
             dax_core::validate_into(source, Default::default(), &mut lexical);
             assert_eq!(lexical.diagnostics, arena.diagnostics, "{id}: validation");
+            compare_reductions(id, source, Default::default(), &arena);
         }
         if id.starts_with("fuzz-") {
             fuzz += 1;

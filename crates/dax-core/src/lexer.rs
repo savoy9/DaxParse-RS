@@ -50,9 +50,13 @@ pub(crate) fn lex_for_parse(
     let limit = options.max_candidate_len.min(options.max_elements).max(0);
     // Share one checked scanner for whole and incremental parses on wasm32.
     if !cfg!(target_arch = "wasm32") && source.len() <= limit as usize {
-        scan_elements::<false>(source, options, arena, store_trivia, None);
+        if store_trivia {
+            scan_elements::<false, true>(source, options, arena, true, None);
+        } else {
+            scan_elements::<false, false>(source, options, arena, false, None);
+        }
     } else {
-        scan_elements::<true>(source, options, arena, store_trivia, None);
+        scan_elements::<true, false>(source, options, arena, store_trivia, None);
     }
     // Only an unterminated block comment can diagnose trivia, and it always
     // reaches physical EOF. Final trivia never splits, even after a newline.
@@ -113,14 +117,7 @@ pub(crate) fn rename_bracketed(
         token.span.length = edit.replacement.len() as u32;
         let trivia = token.trailing_start as usize;
         shift_suffix(tree, i + 1, trivia, delta, 0);
-        for node in &mut tree.nodes {
-            let span = &mut node.full_span;
-            if span.start >= edit.span.end() {
-                span.start = span.start.wrapping_add_signed(delta);
-            } else if span.end() >= edit.span.end() {
-                span.length = span.length.wrapping_add_signed(delta);
-            }
-        }
+        shift_nodes(&mut tree.nodes, edit.span.end(), delta);
     }
     true
 }
@@ -161,7 +158,7 @@ pub(crate) fn relex_window(
     // Scan against the *whole* new source: an escaped delimiter, merged
     // number, etc. can run past stop. Only a token ending exactly there
     // proves synchronization; EOF instead owns the final unsplit trivia run.
-    if !scan_elements::<{ cfg!(target_arch = "wasm32") }>(
+    if !scan_elements::<{ cfg!(target_arch = "wasm32") }, false>(
         source,
         LexOptions::default(),
         window,
@@ -201,7 +198,23 @@ pub(crate) fn relex_window(
     true
 }
 
-fn replace<T: Copy>(items: &mut alloc::vec::Vec<T>, start: usize, end: usize, new: &[T]) {
+pub(crate) fn shift_nodes(nodes: &mut [crate::Node], end: u32, delta: i32) {
+    for node in nodes {
+        let span = &mut node.full_span;
+        if span.start >= end {
+            span.start = span.start.wrapping_add_signed(delta);
+        } else if span.end() >= end {
+            span.length = span.length.wrapping_add_signed(delta);
+        }
+    }
+}
+
+pub(crate) fn replace<T: Copy>(
+    items: &mut alloc::vec::Vec<T>,
+    start: usize,
+    end: usize,
+    new: &[T],
+) {
     let len = items.len();
     let next = start + new.len();
     if next > end {
@@ -229,18 +242,24 @@ fn shift_suffix(tree: &mut ParseArena, token: usize, trivia: usize, delta: i32, 
     }
 }
 
-fn scan_elements<const LIMITED: bool>(
+// Specialize only the common native whole-tree scan. Validation and
+// incremental windows share the other instantiation.
+fn scan_elements<const LIMITED: bool, const FULL: bool>(
     source: &str,
     options: LexOptions,
     arena: &mut ParseArena,
     store_trivia: bool,
     window: Option<core::ops::Range<usize>>,
 ) -> bool {
-    let speculative = window.is_some();
+    let speculative = !FULL && window.is_some();
     let core::ops::Range {
         start: mut pos,
         end: stop,
-    } = window.unwrap_or(0..source.len());
+    } = if FULL {
+        0..source.len()
+    } else {
+        window.unwrap_or(0..source.len())
+    };
     // All initial trivia leads the first token, even across line breaks.
     let mut split = (pos == 0).then_some(0);
     let mut elements_left = options.max_elements.max(0);
@@ -298,7 +317,7 @@ fn scan_elements<const LIMITED: bool>(
         let owner = match kind {
             Element::Trivia(kind) => {
                 let id = arena.trivia.len() as u32;
-                if store_trivia {
+                if FULL || store_trivia {
                     arena.trivia.push(Trivia {
                         span,
                         kind,
@@ -362,24 +381,47 @@ fn push_token(
     id
 }
 
-const OTHER: u8 = 0;
-const SPACE: u8 = 1;
-const EOL: u8 = 2;
-const LETTER: u8 = 3;
-const DIGIT: u8 = 4;
-const UNICODE: u8 = 5;
+#[derive(Clone, Copy, PartialEq)]
+enum Class {
+    Fixed(K),
+    Equals,
+    Space,
+    Eol,
+    Letter,
+    Digit,
+    Bracket,
+    Quote,
+    DoubleQuote,
+    Unicode,
+    Other,
+}
 
-const CLASS: [u8; 256] = {
-    let mut table = [OTHER; 256];
+const CLASS: [Class; 256] = {
+    use Class::*;
+    let mut table = [Other; 256];
     let mut i = 0;
     while i < table.len() {
         table[i] = match i as u8 {
-            b' ' | b'\t' | 0x0b | 0x0c => SPACE,
-            b'\r' | b'\n' => EOL,
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' => LETTER,
-            b'0'..=b'9' => DIGIT,
-            0x80..=0xff => UNICODE,
-            _ => OTHER,
+            b'(' => Fixed(K::OpenParenToken),
+            b')' => Fixed(K::CloseParenToken),
+            b'{' => Fixed(K::OpenBraceToken),
+            b'}' => Fixed(K::CloseBraceToken),
+            b',' => Fixed(K::CommaToken),
+            b'@' => Fixed(K::AtToken),
+            b':' => Fixed(K::ColonToken),
+            b'+' => Fixed(K::PlusToken),
+            b'*' => Fixed(K::StarToken),
+            b'^' => Fixed(K::CaretToken),
+            b'=' => Equals,
+            b'[' => Bracket,
+            b'\'' => Quote,
+            b'"' => DoubleQuote,
+            b' ' | b'\t' | 0x0b | 0x0c => Space,
+            b'\r' | b'\n' => Eol,
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => Letter,
+            b'0'..=b'9' => Digit,
+            0x80..=0xff => Unicode,
+            _ => Other,
         };
         i += 1;
     }
@@ -426,6 +468,17 @@ pub(crate) fn find_byte(bytes: &[u8], byte: u8) -> usize {
     prefix_len(bytes, |word| matches_byte(word, byte), |b| b != byte)
 }
 
+fn identifier_stop(word: u64) -> u64 {
+    // Mask off bit 7 so the additions never carry between lanes. The high
+    // bit of each sum tests whether that byte is at or above the threshold.
+    let ascii = word & !HIGH;
+    let folded = ascii | repeat(0x20);
+    let letters = (folded + repeat(128 - b'a')) & !(folded + repeat(127 - b'z'));
+    let digits = (ascii + repeat(128 - b'0')) & !(ascii + repeat(127 - b'9'));
+    let not_underscore = (ascii ^ repeat(b'_')) + repeat(127);
+    word | (!(letters | digits) & not_underscore)
+}
+
 enum Element {
     Token(K),
     Trivia(T),
@@ -438,44 +491,41 @@ fn simple(bytes: &[u8]) -> Option<(Element, usize)> {
     let b = bytes[0];
     let rest = &bytes[1..];
     let mut len = 1;
-    let kind = match b {
-        b'(' => K::OpenParenToken,
-        b')' => K::CloseParenToken,
-        b'{' => K::OpenBraceToken,
-        b'}' => K::CloseBraceToken,
-        b',' => K::CommaToken,
-        b'@' => K::AtToken,
-        b':' => K::ColonToken,
-        b'+' => K::PlusToken,
-        b'*' => K::StarToken,
-        b'^' => K::CaretToken,
-        b'=' if !matches!(rest.first(), Some(b'=' | b'>')) => K::EqualsToken,
-        b'\n' | b'\r' => {
+    let kind = match CLASS[b as usize] {
+        Class::Fixed(kind) => kind,
+        Class::Equals if !matches!(rest.first(), Some(b'=' | b'>')) => K::EqualsToken,
+        Class::Eol => {
             len += usize::from(b == b'\r' && rest.first() == Some(&b'\n'));
             return Some((Element::Trivia(T::EndOfLineTrivia), len));
         }
-        b' ' | b'\t' | 0x0b | 0x0c => {
+        Class::Space => {
             while let Some(&next) = bytes.get(len) {
                 match CLASS[next as usize] {
-                    SPACE if len < 8 => len += 1,
-                    SPACE | UNICODE => return None,
+                    Class::Space if len < 8 => len += 1,
+                    Class::Space | Class::Unicode => return None,
                     _ => break,
                 }
             }
             return Some((Element::Trivia(T::WhitespaceTrivia), len));
         }
-        b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+        Class::Letter => {
             if matches!(b, b'd' | b'D') && matches!(rest, [b't' | b'T', b'"', ..]) {
                 return None;
             }
+            // Keep short names and common calls like SUM on the scalar path.
+            let is_part = |b: u8| matches!(CLASS[b as usize], Class::Letter | Class::Digit);
             while let Some(&next) = bytes.get(len)
-                && matches!(CLASS[next as usize], LETTER | DIGIT)
+                && is_part(next)
             {
                 len += 1;
+                if len == 4 {
+                    len += prefix_len(&bytes[len..], identifier_stop, is_part);
+                    break;
+                }
             }
             keyword_bytes(&bytes[..len])
         }
-        b'0'..=b'9' => {
+        Class::Digit => {
             while bytes.get(len).is_some_and(u8::is_ascii_digit) {
                 if len == 8 {
                     return None;
@@ -487,13 +537,17 @@ fn simple(bytes: &[u8]) -> Option<(Element, usize)> {
             }
             K::IntegerLiteralToken
         }
-        b'[' | b'\'' | b'"' => {
-            len += simple_delimited(rest, if b == b'[' { b']' } else { b })?;
-            match b {
-                b'[' => K::BracketedIdentifierToken,
-                b'\'' => K::QuotedIdentifierToken,
-                _ => K::StringLiteralToken,
-            }
+        Class::Bracket => {
+            len += simple_delimited(rest, b']')?;
+            K::BracketedIdentifierToken
+        }
+        Class::Quote => {
+            len += simple_delimited(rest, b'\'')?;
+            K::QuotedIdentifierToken
+        }
+        Class::DoubleQuote => {
+            len += simple_delimited(rest, b'"')?;
+            K::StringLiteralToken
         }
         _ => return None,
     };
@@ -502,14 +556,18 @@ fn simple(bytes: &[u8]) -> Option<(Element, usize)> {
 
 #[inline]
 fn simple_delimited(bytes: &[u8], close: u8) -> Option<usize> {
-    // A zero mask puts n just after the word. Check the actual byte either
-    // way: newlines, non-ASCII and escaped closers need the full scanner.
-    let word = u64::from_le_bytes(*bytes.first_chunk()?);
-    let mut mask = matches_byte(word, close) | (word & HIGH);
-    if close != b'"' {
-        mask |= matches_byte(word, b'\r') | matches_byte(word, b'\n');
-    }
-    let n = mask.trailing_zeros() as usize / 8;
+    let n = prefix_len(
+        bytes,
+        |word| {
+            let mut mask = matches_byte(word, close) | word;
+            if close != b'"' {
+                mask |= matches_byte(word, b'\r') | matches_byte(word, b'\n');
+            }
+            mask
+        },
+        |b| b.is_ascii() && b != close && (close == b'"' || !matches!(b, b'\r' | b'\n')),
+    );
+    // Newlines in names, non-ASCII and escaped closers need the full scanner.
     (bytes.get(n) == Some(&close) && bytes.get(n + 1) != Some(&close)).then_some(n + 1)
 }
 
@@ -585,7 +643,7 @@ impl<'s> Candidate<'s> {
     fn scan(&mut self, b: u8) -> Element {
         let start = self.pos;
         let class = CLASS[b as usize];
-        if class == UNICODE {
+        if class == Class::Unicode {
             let c = self.unicode();
             self.advance_unicode(c);
             return match c {
@@ -597,9 +655,9 @@ impl<'s> Candidate<'s> {
         }
         self.advance_ascii(1);
         match class {
-            SPACE => self.whitespace(),
-            DIGIT => self.number(false),
-            LETTER => {
+            Class::Space => self.whitespace(),
+            Class::Digit => self.number(false),
+            Class::Letter => {
                 // Only the dt" prefix falls through the ASCII identifier path.
                 debug_assert!(matches!(b, b'd' | b'D'));
                 self.advance_ascii(2);
@@ -612,7 +670,7 @@ impl<'s> Candidate<'s> {
     fn whitespace(&mut self) -> Element {
         while let Some(&b) = self.rest().first() {
             match CLASS[b as usize] {
-                SPACE => self.skip_ascii(
+                Class::Space => self.skip_ascii(
                     |word| {
                         // Exact equality per byte: unlike matches_byte, no cross-lane
                         // borrow is allowed when complementing the result.
@@ -620,9 +678,9 @@ impl<'s> Candidate<'s> {
                         let eq = |b| !((low ^ repeat(b)) + repeat(0x7f));
                         !(eq(b' ') | eq(b'\t') | eq(0x0b) | eq(0x0c))
                     },
-                    |b| CLASS[b as usize] == SPACE,
+                    |b| CLASS[b as usize] == Class::Space,
                 ),
-                UNICODE => {
+                Class::Unicode => {
                     let c = self.unicode();
                     if !unicode_horizontal(c) {
                         break;
@@ -768,7 +826,7 @@ impl<'s> Candidate<'s> {
                     return Element::Trivia(T::DelimitedCommentTrivia);
                 }
             } else {
-                self.line_break |= CLASS[b as usize] == EOL;
+                self.line_break |= CLASS[b as usize] == Class::Eol;
             }
         }
         self.error = Some(D::UnterminatedDelimitedComment);
@@ -794,35 +852,55 @@ fn keyword_bytes(bytes: &[u8]) -> K {
     };
     // Bare identifiers contain only ASCII letters, digits and '_'. Setting
     // bit 5 lowercases letters and turns zero padding into spaces.
-    // Compare whole words: byte-string patterns unpack all eight lanes.
-    macro_rules! keywords {
-        ($($text:literal => $name:ident),* $(,)?) => {{
-            let folded = word | 0x2020_2020_2020_2020;
-            $(if folded == u64::from_le_bytes(*$text) { return K::$name; })*
-            K::IdentifierToken
-        }};
-    }
-    keywords! {
-        b"define  " => DefineKeyword,
-        b"evaluate" => EvaluateKeyword,
-        b"order   " => OrderKeyword,
-        b"by      " => ByKeyword,
-        b"start   " => StartKeyword,
-        b"at      " => AtKeyword,
-        b"var     " => VarKeyword,
-        b"return  " => ReturnKeyword,
-        b"measure " => MeasureKeyword,
-        b"column  " => ColumnKeyword,
-        b"table   " => TableKeyword,
-        b"function" => FunctionKeyword,
-        b"with    " => WithKeyword,
-        b"visual  " => VisualKeyword,
-        b"shape   " => ShapeKeyword,
-        b"axis    " => AxisKeyword,
-        b"group   " => GroupKeyword,
-        b"total   " => TotalKeyword,
-        b"densify " => DensifyKeyword,
-        b"in      " => InKeyword,
-        b"not     " => NotKeyword,
+    let folded = word | 0x2020_2020_2020_2020;
+    let slot = keyword_slot(folded);
+    if KEYWORDS.0[slot] == folded {
+        KEYWORDS.1[slot]
+    } else {
+        K::IdentifierToken
     }
 }
+
+// Perfect only for the keyword set. Other identifiers must match the whole word.
+const fn keyword_slot(word: u64) -> usize {
+    (word.wrapping_mul(0x5959_5959_5959_5946) >> 59) as usize
+}
+
+const KEYWORDS: ([u64; 32], [K; 32]) = {
+    let entries = [
+        (b"define  ", K::DefineKeyword),
+        (b"evaluate", K::EvaluateKeyword),
+        (b"order   ", K::OrderKeyword),
+        (b"by      ", K::ByKeyword),
+        (b"start   ", K::StartKeyword),
+        (b"at      ", K::AtKeyword),
+        (b"var     ", K::VarKeyword),
+        (b"return  ", K::ReturnKeyword),
+        (b"measure ", K::MeasureKeyword),
+        (b"column  ", K::ColumnKeyword),
+        (b"table   ", K::TableKeyword),
+        (b"function", K::FunctionKeyword),
+        (b"with    ", K::WithKeyword),
+        (b"visual  ", K::VisualKeyword),
+        (b"shape   ", K::ShapeKeyword),
+        (b"axis    ", K::AxisKeyword),
+        (b"group   ", K::GroupKeyword),
+        (b"total   ", K::TotalKeyword),
+        (b"densify ", K::DensifyKeyword),
+        (b"in      ", K::InKeyword),
+        (b"not     ", K::NotKeyword),
+    ];
+    let mut words = [0; 32];
+    let mut kinds = [K::IdentifierToken; 32];
+    let mut i = 0;
+    while i < entries.len() {
+        let (bytes, kind) = entries[i];
+        let word = u64::from_le_bytes(*bytes);
+        let slot = keyword_slot(word);
+        assert!(words[slot] == 0, "keyword hash collision");
+        words[slot] = word;
+        kinds[slot] = kind;
+        i += 1;
+    }
+    (words, kinds)
+};

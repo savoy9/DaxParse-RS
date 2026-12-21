@@ -22,6 +22,167 @@ fn edit(start: usize, end: usize, replacement: &str) -> TextEdit<'_> {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn reused_subtrees_match_postorder_links_and_outer_trivia() {
+    for (source, old, replacement) in [
+        ("F(12345, [cost]) + 7", "234", "90001"),
+        ("F(12345, [cost]) + 7", "12345", "1.23e-9"),
+        ("F([a], \"A😀\", [c])", "😀", "é"),
+        (
+            "F(1,\n   [x] + 2  , , 7) + SUM([Y])",
+            "[x] + 2",
+            "IF([日],,4)",
+        ),
+        ("F(G(1), -(x ^ 3), 9) + [abc]", "-(x ^ 3)", "[m]"),
+        ("F(1, {2, (3,4)}, 5) + [abc]", "{2, (3,4)}", "x + 1"),
+        ("F(12, [abc], 8)\n + 13", "[abc]", "VAR x=2 RETURN x"),
+        ("  (1+2) + 3 // tail\n  ", "(1+2) + 3", ""),
+        ("F(1, \r\n   (x+2)  ,3)", "(x+2)", ""),
+        (
+            "EVALUATE\n   VAR x=2 RETURN F(,x,,) \nORDER BY [M]",
+            "VAR x=2 RETURN F(,x,,)",
+            "",
+        ),
+        (
+            "DEFINE VAR x = {1,2}\nEVALUATE Result \nORDER BY [m]",
+            "Result",
+            "",
+        ),
+    ] {
+        let options = ParseOptions {
+            source_kind: if source.starts_with("EVALUATE") || source.starts_with("DEFINE") {
+                SourceKind::Query
+            } else {
+                SourceKind::Expression
+            },
+            ..Default::default()
+        };
+        let at = source.find(old).unwrap();
+        let edits = if replacement.is_empty() {
+            vec![
+                edit(at, at, "Fn("),
+                edit(at + old.len(), at + old.len(), ")"),
+            ]
+        } else {
+            vec![edit(at, at + old.len(), replacement)]
+        };
+        let mut actual = parse(source, options);
+        assert!(actual.diagnostics.is_empty());
+        let out = crate::apply_edits(source, &edits).unwrap();
+        let site = reuse::Site::find(&actual, &edits);
+        assert!(can_reuse(source, &edits, &out, &actual), "{source}");
+        assert!(relex(&edits, &out, &mut actual), "{source}");
+        assert!(site.unwrap().apply(&mut actual, &out, options), "{source}");
+        assert_identical(&actual, &parse(&out, options), &out);
+    }
+}
+
+#[test]
+fn structural_revisions_and_failed_proofs_match_fresh_parse() {
+    for (seed, needle, source_kind) in [
+        (
+            "F(1, [x],, [last], 4) + SUM('T'[A])",
+            "[x]",
+            SourceKind::Expression,
+        ),
+        (
+            "EVALUATE\n   ROW(\"x\",[x])\r\nORDER BY [x]",
+            "[x]",
+            SourceKind::Query,
+        ),
+        (
+            "(a: SCALAR VAL) => G(a, [x], -a)",
+            "[x]",
+            SourceKind::UdfBody,
+        ),
+    ] {
+        let options = ParseOptions {
+            source_kind,
+            ..Default::default()
+        };
+        for value in [
+            "7",
+            "1.2e-3",
+            "dt\"2001-01-01\"",
+            "1, 2",
+            "",
+            "(",
+            " 1 ",
+            "SUM('😀'[A])",
+            "([x] + 2) ^ 3",
+            "-[x]",
+            "G(,2,)",
+            "{(1,2)}",
+            "x // comment\n",
+            "VAR a=1 RETURN a",
+            "([x] + 2",
+            "x) + G(y",
+            "/*\n*/ 2",
+            "=1",
+        ] {
+            let at = seed.find(needle).unwrap();
+            let mut tree = parse(seed, options);
+            let mut out = String::new();
+            let mut text = String::from(seed);
+            for (old, new) in [(needle, value), (value, "Fn(2)"), ("Fn(2)", "[x]")] {
+                let edits = [edit(at, at + old.len(), new)];
+                apply_edits_and_parse_into(&text, &edits, options, &mut tree, &mut out).unwrap();
+                assert_identical(&tree, &parse(&out, options), &out);
+                mem::swap(&mut out, &mut text);
+            }
+        }
+    }
+    for (source, start, end, prefix, max_depth) in [
+        ("EVALUATE[LongName]", 8, 18, "Fn(", 256),
+        ("EVALUATE G(1) ORDER BY [X]", 9, 13, "Fn(", 1),
+        ("EVALUATE G(1) ORDER BY [X]", 9, 13, "VAR(", 256),
+        ("EVALUATE G(1) ORDER BY [X]", 9, 13, "Fn(2,", 256),
+    ] {
+        let options = ParseOptions {
+            source_kind: SourceKind::Query,
+            max_depth,
+            ..Default::default()
+        };
+        let edits = [edit(start, start, prefix), edit(end, end, ")")];
+        let mut tree = parse(source, options);
+        let mut out = String::new();
+        apply_edits_and_parse_into(source, &edits, options, &mut tree, &mut out).unwrap();
+        assert_identical(&tree, &parse(&out, options), &out);
+    }
+}
+
+#[test]
+fn reference_reductions_and_edits_can_share_an_arena_between_revisions() {
+    let mut source = String::from("VAR x=1 RETURN F([a], x, 'T'[b])");
+    let mut out = String::new();
+    let options = ParseOptions::default();
+    let mut tree = parse(&source, options);
+    let mut refs = ReducedReferences::default();
+    for (old, new) in [
+        ("[a]", "G(x, [a])"),
+        ("G(x, [a])", "G(x, #)"),
+        ("#", "'O''Brien'[a]]b]"),
+        ("1", "123"),
+    ] {
+        let start = source.find(old).unwrap();
+        let edits = [edit(start, start + old.len(), new)];
+        apply_edits_and_parse_into(&source, &edits, options, &mut tree, &mut out).unwrap();
+        let fresh = parse(&out, options);
+        assert_identical(&tree, &fresh, &out);
+        let expected = fresh.references(&out).map(|r| {
+            let span = fresh.trimmed_span(r.node);
+            (r, span)
+        });
+        assert!(refs.extract(&out, options, &mut tree).eq(expected));
+        assert!(tree.root().is_none());
+        assert_eq!(tree.diagnostics, fresh.diagnostics);
+        parse_into(&out, options, &mut tree);
+        assert_identical(&tree, &fresh, &out);
+        mem::swap(&mut source, &mut out);
+    }
+}
+
 #[test]
 fn wraps_reuse_tokens_and_recompute_trivia_ownership() {
     let options = ParseOptions {

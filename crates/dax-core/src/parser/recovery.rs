@@ -14,7 +14,7 @@ const SHAPE: u64 = token_set(&[AxisKeyword, GroupKeyword, TotalKeyword, DensifyK
 const REJECTED_KEYWORDS: u64 =
     KEYWORDS & !token_set(&[VarKeyword, ReturnKeyword, NotKeyword, TotalKeyword]);
 
-impl<const CST: bool> Parser<'_, CST> {
+impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     pub(super) fn annotation(&self) -> bool {
         self.kind() == IdentifierToken
             && self.peek(1) == EqualsToken

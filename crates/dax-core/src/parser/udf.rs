@@ -2,8 +2,11 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
-impl<const CST: bool> Parser<'_, CST> {
+impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     pub(super) fn lambda(&mut self) {
+        if REFS {
+            self.refs.as_mut().unwrap().enter();
+        }
         let mark = self.mark();
         let opened = self.open(false);
         self.expect(OpenParenToken, D::ParameterListOpenParenExpected);

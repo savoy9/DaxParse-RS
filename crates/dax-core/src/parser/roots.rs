@@ -2,7 +2,7 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
-impl<const CST: bool> Parser<'_, CST> {
+impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     pub(super) fn root(&mut self) -> NodeId {
         let family = self.options.source_kind.root();
         if family == N::QueryCompilationUnit {

@@ -163,6 +163,7 @@ pub(super) fn compare(
     let root = parse_into(source, options, tree);
     validate_into(source, options, lexical);
     assert_eq!(lexical.diagnostics, tree.diagnostics, "{id}: validation");
+    super::compare_reductions(id, source, options, tree);
     assert_eq!(
         tree.nodes[root.index()].kind,
         options.source_kind.root(),

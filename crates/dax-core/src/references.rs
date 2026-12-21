@@ -72,29 +72,29 @@ impl<'a> Pending<'a> {
 }
 
 #[derive(Default)]
-struct Scope<'a> {
-    inline: [Option<(&'a str, NodeId)>; 16],
-    len: usize,
+pub(crate) struct Scope<Key> {
+    inline: [Option<(Key, NodeId)>; 16],
+    pub(crate) len: usize,
     // Index only overflow entries so large DEFINE lists don't turn quadratic.
-    spill: Vec<Binding<'a>>,
+    spill: Vec<Binding<Key>>,
     heads: Vec<usize>,
 }
 
-struct Binding<'a> {
-    name: &'a str,
+struct Binding<Key> {
+    name: Key,
     id: NodeId,
     hash: usize,
     previous: usize,
 }
 
-impl<'a> Scope<'a> {
+impl<Key: Copy> Scope<Key> {
     fn hash(name: &str) -> usize {
         name.bytes().fold(0usize, |h, b| {
             h.wrapping_mul(16777619) ^ b.to_ascii_lowercase() as usize
         })
     }
 
-    fn bind(&mut self, name: &'a str, id: NodeId) {
+    pub(crate) fn bind(&mut self, name: Key, text: &str, id: NodeId) {
         if self.len < self.inline.len() {
             self.inline[self.len] = Some((name, id));
         } else {
@@ -106,7 +106,7 @@ impl<'a> Scope<'a> {
                     entry.previous = core::mem::replace(&mut self.heads[entry.hash & mask], i + 1);
                 }
             }
-            let hash = Self::hash(name);
+            let hash = Self::hash(text);
             let bucket = hash & (self.heads.len() - 1);
             let previous = core::mem::replace(&mut self.heads[bucket], self.spill.len() + 1);
             self.spill.push(Binding {
@@ -119,7 +119,7 @@ impl<'a> Scope<'a> {
         self.len += 1;
     }
 
-    fn truncate(&mut self, len: usize) {
+    pub(crate) fn truncate(&mut self, len: usize) {
         while self.spill.len() > len.saturating_sub(self.inline.len()) {
             let entry = self.spill.pop().unwrap();
             let bucket = entry.hash & (self.heads.len() - 1);
@@ -128,13 +128,13 @@ impl<'a> Scope<'a> {
         self.len = len;
     }
 
-    fn lookup(&self, name: &str) -> Option<NodeId> {
+    pub(crate) fn lookup<'a>(&self, name: &str, text: impl Fn(Key) -> &'a str) -> Option<NodeId> {
         if !self.spill.is_empty() {
             let hash = Self::hash(name);
             let mut link = self.heads[hash & (self.heads.len() - 1)];
             while link != 0 {
                 let entry = &self.spill[link - 1];
-                if entry.hash == hash && entry.name.eq_ignore_ascii_case(name) {
+                if entry.hash == hash && text(entry.name).eq_ignore_ascii_case(name) {
                     return Some(entry.id);
                 }
                 link = entry.previous;
@@ -145,7 +145,7 @@ impl<'a> Scope<'a> {
             .rev()
             .find_map(|entry| {
                 let (key, id) = (*entry)?;
-                key.eq_ignore_ascii_case(name).then_some(id)
+                text(key).eq_ignore_ascii_case(name).then_some(id)
             })
     }
 }
@@ -270,7 +270,8 @@ impl ParseArena {
                             let name = self.declaration(id).unwrap().name.token().unwrap();
                             let t = self.tokens[name.index()];
                             if t.state != TokenState::Missing {
-                                scope.bind(t.span.text(source), id);
+                                let name = t.span.text(source);
+                                scope.bind(name, name, id);
                             }
                         }
                         Visit::Leave(len) => scope.truncate(len),
@@ -322,7 +323,7 @@ impl ParseArena {
         &self,
         node: NodeId,
         source: &'a str,
-        scope: &Scope<'_>,
+        scope: &Scope<&str>,
     ) -> Option<Reference<'a>> {
         use ReferenceKind::*;
         let value = |n| {
@@ -363,7 +364,7 @@ impl ParseArena {
                 N::QualifiedName => Column,
                 N::BracketedName => Measure,
                 N::IdentifierName if scope.len != 0 => {
-                    declaration = scope.lookup(&name);
+                    declaration = scope.lookup(&name, |s| s);
                     if declaration.is_some() {
                         Variable
                     } else {

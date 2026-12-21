@@ -102,6 +102,16 @@ same arena and produces the same ordered diagnostics as `parse_into` without
 building a CST. Previous IDs are invalidated; only `tree.diagnostics()` is
 populated, not diagnostic owners, nodes, tokens or trivia.
 
+**Source-only reference extraction** uses the same grammar.
+Create `let mut refs = ReducedReferences::default()` and call
+`refs.extract(source, options, &mut arena)` to reuse the reference buffer
+and a complete non-trivia token buffer without building a CST.
+Keep `refs` alive while iterating `(Reference, TextSpan)`
+pairs. The span is trimmed and preserves the original spelling. Names borrow
+the source or reusable decoded text. Node and declaration IDs match a full
+parse of the identical source and options, but the diagnostics arena cannot
+resolve them. Use `parse_into` directly when navigation is required.
+
 For allocation-free direct views, use `tree.expression(root)` on an expression
 compilation unit, `tree.callee(call)` and `tree.arguments(call)` for present
 expressions. `tree.argument_slots(call)` retains omitted positions as `None`;
@@ -144,8 +154,12 @@ split characters and overlaps fail without modifying the output.
 `apply_edits_and_parse_into(source, edits, options, &mut tree, &mut out)`
 also updates the tree. Supply the unmodified parse of `source`; on success
 the new IDs and spans refer to `out`. Clean, localized edits can reuse
-unchanged tokens, and a single bracketed-name rename with unchanged options
-can retain tree structure. Other edits fall back to a full parse. Invalid
+unchanged tokens. With unchanged options, a single bracketed-name rename
+can retain tree structure. On native targets only, literal edits can also
+retain structure, a whole argument replacement can reparse just
+that expression, and two insertions wrapping an argument, expression root
+or EVALUATE expression in a call can retain its subtree. Uncertain boundaries
+or nesting fall back to rebuilding syntax or parsing from scratch. Invalid
 edits leave both buffers unchanged.
 
 `apply_edits_in_span(source, span, edits, BoundaryOwnership::Start)` renders
