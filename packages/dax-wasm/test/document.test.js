@@ -97,6 +97,23 @@ test('diagnostics follow UTF-16 columns and the current document revision', () =
     assert.throws(() => doc.render(), /freed/);
 });
 
+test('a variation is inspectable without adding a measure reference', () => {
+    const src = "TOTALYTD([Sales], 'Date'[Date].[Date])";
+    const doc = new DaxDocument(src);
+    try {
+        assert.deepEqual(doc.diagnostics(), []);
+        const dot = src.indexOf('.');
+        assert.equal(doc.nodeAtUtf16(dot).kind, 'VariationExpression');
+        assert.equal(doc.syntaxFacts(dot + 1).valueText, 'Date');
+        assert.deepEqual(doc.references(), [
+            { start: 0, length: 8, kind: 'Function', name: 'TOTALYTD' },
+            { start: 9, length: 7, kind: 'Measure', name: 'Sales' },
+            { start: 18, length: 12, kind: 'Column', name: 'Date', qualifier: 'Date' },
+        ]);
+        assert.deepEqual(references(src), doc.references());
+    } finally { doc.free(); }
+});
+
 test('inspection uses original spans, decoded names and attached comments', () => {
     const src = "// @filter\r\nSUM('😃'[Cost])";
     const doc = new DaxDocument(src);

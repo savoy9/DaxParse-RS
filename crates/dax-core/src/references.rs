@@ -281,6 +281,11 @@ impl ParseArena {
                 let kind = self.nodes[node.index()].kind;
                 let mut skip = 0;
                 match kind {
+                    N::VariationExpression => {
+                        // Only the base column is a reference, not the variation name.
+                        next = self.variation(node).map(|(base, _)| base);
+                        continue;
+                    }
                     N::VariableExpression | N::LambdaExpression => {
                         pending.push(Visit::Leave(scope.len))
                     }

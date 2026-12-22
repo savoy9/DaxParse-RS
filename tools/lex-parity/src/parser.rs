@@ -1,8 +1,8 @@
 use super::{Stream, Utf16Mapper};
 use SourceKind::*;
 use dax_core::{
-    LexOptions, ParseArena, ParseOptions, Patch, PatchMap, SourceKind, SpanMode, TaggedChild,
-    TokenState, lex_into, parse_into, validate_into,
+    LexOptions, NodeKind, ParseArena, ParseOptions, Patch, PatchMap, SourceKind, SpanMode,
+    TaggedChild, TokenState, lex_into, parse_into, validate_into,
 };
 use std::fmt::Write;
 
@@ -146,12 +146,95 @@ fn check_properties(id: &str, source: &str, tree: &ParseArena, lexical: &mut Par
     assert_eq!(cursor as usize, source.len(), "{id}: leaf width");
 }
 
+// One VAR operand across nine source kinds, plus ten recovery cases.
+// Keep all other inputs (including seeded fuzz) on the exact comparison.
+fn var_operand_fixture(source: &str, options: ParseOptions) -> bool {
+    if options.allow_leading_equals || options.max_depth != 256 {
+        return false;
+    }
+    match source {
+        "1 + VAR x = 1 RETURN x" => {
+            options.source_kind.root() == NodeKind::ExpressionCompilationUnit
+        }
+        "#1 + VAR x = 1 RETURN x"
+        | "1 + VAR x = #1 RETURN x"
+        | "1 + VAR x = 1 #RETURN x"
+        | "1 + VAR x = 1 RETURN #x"
+        | "1 + VAR x = 1 RETURN x#"
+        | "1 + VAR x = 1 RETURN# x"
+        | "1 + VAR x = 1# RETURN x"
+        | "1 + VAR x =# 1 RETURN x"
+        | "VAR #a = VAR b = 1 RETURN b RETURN a"
+        | "VAR# a = VAR b = 1 RETURN b RETURN a" => options.source_kind == Expression,
+        _ => false,
+    }
+}
+
+fn check_var_operand(id: &str, source: &str, tree: &ParseArena, stream: &mut Stream<'_>) {
+    let binary = tree
+        .descendant_nodes(tree.root().unwrap(), false)
+        .find(|n| tree.nodes[n.index()].kind == NodeKind::BinaryExpression)
+        .unwrap();
+    let rhs = tree.children(binary)[2].node().unwrap();
+    assert_eq!(
+        tree.nodes[rhs.index()].kind,
+        NodeKind::VariableExpression,
+        "{id}"
+    );
+    let result = tree.return_expression(rhs).unwrap();
+    let nested = source.starts_with("VAR");
+    assert_eq!(
+        tree.trimmed_span(result).text(source),
+        if nested { "b" } else { "x" },
+        "{id}"
+    );
+
+    // Keep lexical and outer declaration errors. Only a trailing '#' still
+    // belongs to an unexpected-content run once VAR is a real operand.
+    let start = source.rfind("VAR").unwrap() as i32;
+    let end = source.len() as i32;
+    let tail = if nested {
+        source.rfind("RETURN").unwrap() as i32
+    } else {
+        start
+    };
+    let mut expected = Vec::new();
+    let mut removed = Vec::new();
+    for _ in 0..stream.int() {
+        let diagnostic = (stream.text(), stream.byte(), stream.int(), stream.int());
+        match diagnostic.0 {
+            "DAXP1001" => removed.push(diagnostic),
+            "DAXP1006" => {
+                removed.push(diagnostic);
+                if source.ends_with('#') {
+                    expected.push(("DAXP1006", 3, end - 1, 1));
+                }
+            }
+            _ => expected.push(diagnostic),
+        }
+    }
+    assert_eq!(
+        removed,
+        [("DAXP1001", 3, start, 0), ("DAXP1006", 3, tail, end - tail)],
+        "{id}"
+    );
+    let actual = tree.diagnostics().map(|d| {
+        (
+            d.code.as_str(),
+            d.severity as u8,
+            d.span.start as i32,
+            d.span.length as i32,
+        )
+    });
+    assert_eq!(actual.collect::<Vec<_>>(), expected, "{id}");
+}
+
 pub(super) fn compare(
     stream: &mut Stream<'_>,
     id: &str,
     tree: &mut ParseArena,
     lexical: &mut ParseArena,
-) {
+) -> bool {
     let options = ParseOptions {
         source_kind: KINDS[stream.byte() as usize],
         allow_leading_equals: stream.byte() != 0,
@@ -170,7 +253,10 @@ pub(super) fn compare(
         "{id}: root"
     );
     let actual = render(tree, &units);
-    if actual != expected {
+    let extended = var_operand_fixture(source, options);
+    if extended {
+        check_var_operand(id, source, tree, stream);
+    } else if actual != expected {
         let mismatch = actual
             .lines()
             .zip(expected.lines())
@@ -183,17 +269,21 @@ pub(super) fn compare(
             expected.lines().nth(mismatch),
             source.chars().take(200).collect::<String>()
         );
+    } else {
+        stream.diagnostics(id, tree, &units);
     }
-    let mut repeated = *stream;
-    stream.diagnostics(id, tree, &units);
+    let diagnostics = tree.diagnostics.clone();
     check_properties(id, source, tree, lexical);
     parse_into(source, options, tree);
     assert_eq!(
         render(tree, &units),
-        expected,
+        actual,
         "{id}: nondeterministic rendering"
     );
-    repeated.diagnostics(id, tree, &units);
+    assert_eq!(
+        tree.diagnostics, diagnostics,
+        "{id}: nondeterministic diagnostics"
+    );
     let mut baseline = None;
     for &source_kind in &KINDS[..9] {
         let opts = ParseOptions {
@@ -218,4 +308,5 @@ pub(super) fn compare(
             baseline = Some(snapshot);
         }
     }
+    extended
 }

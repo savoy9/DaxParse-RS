@@ -21,7 +21,7 @@ macro_rules! names {
 names! {
     node_name, NodeKind,
     ParenthesizedExpression, PrefixUnaryExpression, BinaryExpression, MembershipExpression,
-    CallExpression, LiteralExpression, IdentifierName, QuotedName, BracketedName, QualifiedName,
+    CallExpression, LiteralExpression, VariationExpression, IdentifierName, QuotedName, BracketedName, QualifiedName,
     DottedName, ArgumentList, Argument, OmittedArgument, VariableExpression, VariableDeclaration,
     ReturnClause, TableConstructorExpression, RowConstructorExpression, LambdaExpression,
     ParameterList, Parameter, ParameterTypeClause, TypeHint, SubtypeHint, PassingModeHint,

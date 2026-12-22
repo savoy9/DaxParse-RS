@@ -38,13 +38,22 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         self.climb(EXPR, NATIVE_BUDGET);
     }
 
+    fn starts_variables(&self, max: u8) -> bool {
+        // Preserve recovery at a stray VAR after an operator unless it starts a declaration.
+        self.kind() == VarKeyword
+            && (max == EXPR
+                || (matches!(self.peek(1), IdentifierToken | TotalKeyword)
+                    && self.peek(2) == EqualsToken))
+    }
+
     fn climb(&mut self, max: u8, budget: u8) {
         if budget == 0 {
             self.spill(max);
             return;
         }
         let mark = self.mark();
-        if max == EXPR && self.kind() == VarKeyword {
+        // RETURN starts a full expression even in a tightly bound operand.
+        if self.starts_variables(max) {
             self.variables(mark, budget);
             return;
         }
@@ -119,7 +128,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         while let Some(frame) = self.work.frames.pop() {
             let mark = self.mark();
             match frame {
-                Binary(EXPR) if self.kind() == VarKeyword => self.variables(mark, 0),
+                Binary(max) if self.starts_variables(max) => self.variables(mark, 0),
                 Binary(max) => {
                     self.push(Tail(mark, max));
                     self.operand(mark, max, 0);
@@ -425,6 +434,14 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 self.finish_fixed::<2>(mark, N::QualifiedName);
                 if REFS && kind != N::DottedName {
                     self.emit_name(first, N::QualifiedName, crate::ReferenceKind::Column);
+                }
+                if self.kind() == DotToken
+                    && matches!(kind, N::IdentifierName | N::QuotedName)
+                    && self.peek(1) == BracketedIdentifierToken
+                {
+                    self.eat();
+                    self.atom(N::BracketedName);
+                    self.finish_fixed::<3>(mark, N::VariationExpression);
                 }
             }
             OpenParenToken => {

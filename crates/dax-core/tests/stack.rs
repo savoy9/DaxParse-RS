@@ -42,6 +42,7 @@ fn nested_productions_spill_and_resume_on_256_kib() {
                 ("- ", "", NodeKind::PrefixUnaryExpression),
                 ("NOT ", "", NodeKind::PrefixUnaryExpression),
                 ("VAR x = 1 RETURN ", "", NodeKind::VariableExpression),
+                ("1 + VAR x = 1 RETURN ", "", NodeKind::VariableExpression),
                 ("VAR x = ", " RETURN x", NodeKind::VariableExpression),
                 (
                     "1 || 2 && 3 = 4 & 5 + 6 * (",
