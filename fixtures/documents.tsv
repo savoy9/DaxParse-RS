@@ -1,0 +1,30 @@
+Expression	1 + 2	true
+Measure	= [Amount]	false
+CalculatedColumn	T[X]	true
+CalculatedTable	{1,2}	true
+CalculationItem	1	true
+FormatStringExpression	"0.00"	true
+RowLevelSecurity	1 = 1	true
+DetailRows	T	true
+DataCoverage	TRUE()	true
+UdfBody	(x: Mystery) => x	true
+Query	EVALUATE {1}	true
+VisualCalculation	= RUNNINGSUM([Sales])	true
+FormulaDefinition	MEASURE T[X] = 1	true
+Expression	/*😀*/F(1,	false
+Expression	1 garbage	false
+Expression	/*😀*/[A]]b]	true
+Expression	F()	true
+Expression	F(1,,3)	true
+Expression	F(1,	false
+Expression	F(1+,2)	false
+Expression	DIVIDE([Net], [Units])	true
+Expression	T[X].[Date]	true
+Expression	-1 + 2 * 3 IN {5}	true
+Expression	VAR x = 1 RETURN F(x)	true
+Expression	3 * VAR x = 4 RETURN x + 1	true
+Query	DEFINE VAR x = 1 EVALUATE F(2 * VAR x = x RETURN x + 1, x)	true
+Query	DEFINE FUNCTION My.F = (x: INT64 = 1) => x + @p EVALUATE My.F(2)	true
+Query	EVALUATE {(1,2), (3,4)} ORDER BY [x] DESC START AT 1 EVALUATE {{5}}	true
+Query	DEFINE VAR x = 0 MEASURE T[M] = 1 FORMAT_STRING = "0" COLUMN T[C] = 2 TABLE T = {3} MPARAMETER p = 4 ENTITY e = 5 FUNCTION F = (a: INT64 = 6, b) => a EVALUATE VAR y = x RETURN y	true
+Query	EVALUATE {1} WITH VISUAL SHAPE AXIS 0 GROUP [a] TOTAL [b] ORDER BY [a] DESC BLANKS FIRST DENSIFY [d] ORDER BY [a] START AT 1	true

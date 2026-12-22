@@ -1,5 +1,6 @@
-use crate::{NodeId, ParseArena, TaggedChild, TextSpan, TokenId};
-use alloc::{borrow::Cow, string::String, vec, vec::Vec};
+use crate::{NodeId, ParseArena, TaggedChild, TextSpan, TokenId, arena::slice};
+use alloc::{borrow::Cow, collections::BinaryHeap, string::String, vec, vec::Vec};
+use core::mem;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextEdit<'a> {
@@ -249,19 +250,19 @@ pub(crate) fn apply_edits_bounded(
     out: &mut String,
     max_bytes: usize,
 ) -> Result<(), EditError> {
-    match edits {
-        [] => splice(source, core::iter::empty(), out, max_bytes),
-        &[edit] => splice(source, core::iter::once(edit), out, max_bytes),
-        &[a, b] => {
-            let pair = if edit_key(&a) <= edit_key(&b) {
-                [a, b]
-            } else {
-                [b, a]
-            };
-            splice(source, pair.into_iter(), out, max_bytes)
-        }
-        _ => splice(source, ordered(edits).iter().copied(), out, max_bytes),
-    }
+    let pair;
+    let sorted;
+    // Two edits are put in order without allocating.
+    let edits = if let &[a, b] = edits
+        && edit_key(&a) > edit_key(&b)
+    {
+        pair = [b, a];
+        &pair[..]
+    } else {
+        sorted = ordered(edits);
+        &sorted[..]
+    };
+    splice(source, edits.iter().copied(), out, max_bytes)
 }
 
 /// Ownership of zero-width edits at the two edges of a subspan.
@@ -324,6 +325,17 @@ pub fn apply_edits_in_span_into(
     splice(span.text(source), local, out, usize::MAX)
 }
 
+/// Position, category and input index, which makes every key distinct.
+pub(crate) type SortKey = (u32, u32, u32);
+
+/// Edits and diagnostics share one sort. They nearly always arrive in order;
+/// a heap handles the rest with far less code than `slice::sort_unstable`.
+pub(crate) fn sort_keys(keys: &mut Vec<SortKey>) {
+    if !keys.is_sorted() {
+        *keys = BinaryHeap::from(mem::take(keys)).into_sorted_vec();
+    }
+}
+
 fn edit_key(e: &TextEdit<'_>) -> (u32, bool) {
     (e.span.start, e.span.length != 0)
 }
@@ -332,12 +344,19 @@ fn ordered<'a, 'src>(edits: &'a [TextEdit<'src>]) -> Cow<'a, [TextEdit<'src>]> {
     if edits.is_sorted_by_key(edit_key) {
         return Cow::Borrowed(edits);
     }
-    let mut sorted = edits.to_vec();
-    sorted.sort_by_key(edit_key);
-    Cow::Owned(sorted)
+    let mut order: Vec<SortKey> = edits
+        .iter()
+        .enumerate()
+        .map(|(i, edit)| {
+            let (start, replaces) = edit_key(edit);
+            (start, replaces.into(), i as u32)
+        })
+        .collect();
+    sort_keys(&mut order);
+    order.iter().map(|&(_, _, i)| edits[i as usize]).collect()
 }
 
-fn checked_end(source: &str, span: TextSpan) -> Result<u32, EditError> {
+pub(crate) fn checked_end(source: &str, span: TextSpan) -> Result<u32, EditError> {
     let end = span
         .start
         .checked_add(span.length)
@@ -377,10 +396,10 @@ fn splice<'a>(
     out.clear();
     cursor = 0;
     for TextEdit { span, replacement } in edits {
-        out.push_str(&source[cursor as usize..span.start as usize]);
+        out.push_str(slice(source, cursor as usize..span.start as usize));
         out.push_str(replacement);
         cursor = span.end();
     }
-    out.push_str(&source[cursor as usize..]);
+    out.push_str(slice(source, cursor as usize..));
     Ok(())
 }

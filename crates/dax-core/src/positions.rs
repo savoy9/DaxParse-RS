@@ -1,5 +1,6 @@
 use crate::{
     TextSpan,
+    arena::slice,
     lexer::{HIGH, eol, matches_byte},
 };
 use alloc::{borrow::Cow, string::String, vec, vec::Vec};
@@ -61,7 +62,7 @@ impl<'a> Utf16Mapper<'a> {
                 }
                 matches!(b, b'\r' | b'\n')
             } else {
-                let c = source[i..].chars().next().unwrap();
+                let c = slice(source, i..).chars().next().unwrap();
                 i += c.len_utf8();
                 delta += (c.len_utf8() - c.len_utf16()) as u32;
                 ends.push((i as u32, i as u32 - delta));

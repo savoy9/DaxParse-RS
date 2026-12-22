@@ -1,6 +1,6 @@
 use crate::{
     DiagCode as D, Diagnostic, DiagnosticOwner, ParseArena, TextSpan, Token, TokenId,
-    TokenKind as K, TokenState, Trivia, TriviaKind as T,
+    TokenKind as K, TokenState, Trivia, TriviaKind as T, arena::slice,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -581,7 +581,7 @@ struct Candidate<'s> {
 
 impl<'s> Candidate<'s> {
     fn unicode(&self) -> char {
-        self.text[self.pos..].chars().next().unwrap()
+        slice(self.text, self.pos..).chars().next().unwrap()
     }
 
     fn advance_unicode(&mut self, c: char) {

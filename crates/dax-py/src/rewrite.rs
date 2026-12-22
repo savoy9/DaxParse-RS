@@ -35,6 +35,32 @@ pub(super) fn quote_string_literal(value: String) -> String {
 /// Apply (start, length, replacement) edits in original UTF-16 coordinates.
 #[pyfunction]
 pub(super) fn apply_edits(source: String, edits: Vec<(i64, i64, String)>) -> PyResult<String> {
+    render(source, edits, None)
+}
+
+#[pyfunction]
+pub(super) fn apply_edits_in_span(
+    source: String,
+    span: (u32, u32),
+    edits: Vec<(i64, i64, String)>,
+    ownership: &str,
+) -> PyResult<String> {
+    use dax_core::BoundaryOwnership::*;
+    let policy = match ownership {
+        "Neither" => Neither,
+        "Start" => Start,
+        "End" => End,
+        "Both" => Both,
+        _ => return Err(PyValueError::new_err("InvalidOptions")),
+    };
+    render(source, edits, Some((span, policy)))
+}
+
+fn render(
+    source: String,
+    edits: Vec<(i64, i64, String)>,
+    selection: Option<((u32, u32), dax_core::BoundaryOwnership)>,
+) -> PyResult<String> {
     super::check_source(&source)?;
     let mapper = Utf16Mapper::new(&source);
     let invalid = || PyValueError::new_err("invalid UTF-16 edit range");
@@ -53,6 +79,29 @@ pub(super) fn apply_edits(source: String, edits: Vec<(i64, i64, String)>) -> PyR
                 length: end - start,
             },
             replacement,
+        });
+    }
+    if let Some(((offset, length), policy)) = selection {
+        let start = mapper.utf16_to_byte(offset).ok_or_else(invalid)?;
+        let end = offset
+            .checked_add(length)
+            .and_then(|u| mapper.utf16_to_byte(u))
+            .ok_or_else(invalid)?;
+        return dax_core::apply_edits_in_span(
+            &source,
+            TextSpan {
+                start,
+                length: end - start,
+            },
+            &patches,
+            policy,
+        )
+        .map_err(|e| {
+            PyValueError::new_err(if e == dax_core::EditError::Overlap {
+                "Conflict"
+            } else {
+                "InvalidRange"
+            })
         });
     }
     dax_core::apply_edits(&source, &patches)

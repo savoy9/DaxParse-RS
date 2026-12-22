@@ -5,6 +5,7 @@
     "lib": ["ES2022", "ES2024.String", "DOM", "ESNext.Disposable"],
     "strict": true,
     "declaration": true,
+    "stripInternal": true,
     "noEmitOnError": true,
     "outDir": "dist",
     "rootDir": "src"

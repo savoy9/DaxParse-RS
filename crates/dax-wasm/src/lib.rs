@@ -3,10 +3,13 @@ use dax_core::{
     EditError, LineIndex, ParseArena, ParseOptions, Severity, SourceKind, TextEdit, TextSpan,
     TokenId, Utf16Mapper, apply_edits_and_parse_into, apply_edits_into, parse_into,
 };
-use std::mem;
+use std::{cell::OnceCell, mem};
 use wasm_bindgen::prelude::*;
 
+#[path = "../../binding_views.rs"]
+mod views;
 mod wire;
+use views::{node, node_key, token, token_key};
 use wire::Wire;
 
 // The source has exactly one owner, even when editor coordinates are cached.
@@ -101,6 +104,19 @@ pub struct DaxDocument {
     options: ParseOptions,
     scratch: String,
     wire: Wire,
+}
+
+#[wasm_bindgen]
+pub struct Cursor(views::Cursor);
+
+#[wasm_bindgen]
+impl Cursor {
+    pub fn reference_kind(&self) -> u32 {
+        self.0.reference
+    }
+    pub fn declaration(&self) -> u32 {
+        self.0.declaration
+    }
 }
 
 fn options(kind: u32, allow_leading_equals: bool, max_depth: i32) -> Result<ParseOptions, String> {
@@ -239,6 +255,7 @@ impl DaxDocument {
             replacements,
             &mut self.scratch,
             Some((&mut self.arena, self.options)),
+            None,
         )?;
         let updated = mem::take(&mut self.scratch);
         self.replace_source(updated);
@@ -247,6 +264,78 @@ impl DaxDocument {
 
     pub fn render(&self) -> String {
         self.buffer.source().to_owned()
+    }
+
+    pub fn root(&self) -> u32 {
+        node_key(self.arena.root().unwrap())
+    }
+    pub fn point(&mut self, offset: u32) -> Result<u32, String> {
+        token_at(&self.arena, self.buffer.text(), offset).map(token_key)
+    }
+    pub fn cursor(&self, id: u32, mode: u32, kind: u32, name: Option<String>) -> Cursor {
+        Cursor(views::Cursor::new(&self.arena, node(id), mode, kind, name))
+    }
+    pub fn advance(&self, cursor: &mut Cursor) -> u32 {
+        cursor.0.advance(&self.arena, self.buffer.source())
+    }
+    pub fn child(&self, id: u32, index: i32) -> u32 {
+        views::child(&self.arena, node(id), index)
+    }
+    pub fn splice(
+        &mut self,
+        id: u32,
+        start: u32,
+        count: u32,
+        ends: &[u32],
+        texts: &str,
+    ) -> Result<usize, String> {
+        let mut parts = Vec::with_capacity(ends.len());
+        Text::with_source(texts, |text| {
+            let mut prev = 0;
+            for &end in ends {
+                let next = text.byte_at(end)? as usize;
+                parts.push(texts.get(prev..next).ok_or("invalid element range")?);
+                prev = next;
+            }
+            Ok::<_, String>(())
+        })?;
+        let (span, replacement, guard) = dax_core::syntax::bindings::splice_list(
+            &self.arena,
+            self.buffer.source(),
+            self.options,
+            node(id),
+            start as usize,
+            count as usize,
+            &parts,
+        )
+        .map_err(|e| match e {
+            dax_core::DocumentError::InvalidRange => "InvalidRange",
+            dax_core::DocumentError::LimitExceeded => "LimitExceeded",
+            _ => "UnsupportedSplice",
+        })?;
+        Ok(self
+            .wire
+            .proposal(self.buffer.text(), span, &replacement, guard))
+    }
+    pub fn node_info(&mut self, id: u32) -> usize {
+        self.wire
+            .live_node(&self.arena, self.buffer.text(), node(id))
+    }
+    pub fn node_span(&mut self, id: u32) -> usize {
+        self.wire
+            .span(self.buffer.text(), self.arena.trimmed_span(node(id)))
+    }
+    pub fn token_info(&mut self, id: u32) -> usize {
+        self.wire
+            .live_token(&self.arena, self.buffer.text(), token(id))
+    }
+    pub fn trivia_info(&mut self, i: u32) -> usize {
+        self.wire.trivia(&self.arena, self.buffer.text(), i)
+    }
+    pub fn decoded_name(&self, id: u32) -> Option<String> {
+        self.arena
+            .decoded_name(node(id), self.buffer.source())
+            .map(|n| n.into_owned())
     }
 
     pub fn valid(&self) -> bool {
@@ -278,12 +367,59 @@ impl DaxDocument {
         let text = self.buffer.text();
         let token = token_at(&self.arena, text, offset)?;
         let node = self.arena.token_parent(token).unwrap();
+        let search = OnceCell::new();
         Ok(self
             .arena
             .preceding_comments(node, text.source)
-            .filter(|c| c.span.text(text.source).contains(marker))
+            .filter(|c| {
+                c.span.length as usize >= marker.len()
+                    && search
+                        .get_or_init(|| Marker::new(marker.as_bytes()))
+                        .is_in(c.span.text(text.source))
+            })
             .last()
             .map_or(0, |c| self.wire.comment(c.span, text)))
+    }
+}
+
+/// Knuth-Morris-Pratt search: linear like `str::contains`, whose searcher and
+/// error formatting would add 11 KB to the module.
+struct Marker<'a> {
+    bytes: &'a [u8],
+    // For each matched length, how much still matches after a mismatch.
+    // Empty when a mismatch can only start over.
+    fallback: Vec<usize>,
+}
+
+impl<'a> Marker<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        let len = if bytes.len() > 1 { bytes.len() } else { 0 };
+        let mut marker = Self {
+            bytes,
+            fallback: vec![0; len],
+        };
+        let mut matched = 0;
+        for i in 2..len {
+            matched = marker.step(matched, bytes[i - 1]);
+            marker.fallback[i] = matched;
+        }
+        marker
+    }
+
+    fn step(&self, mut matched: usize, byte: u8) -> usize {
+        while matched > 0 && self.bytes[matched] != byte {
+            matched = self.fallback[matched];
+        }
+        matched + usize::from(self.bytes[matched] == byte)
+    }
+
+    fn is_in(&self, text: &str) -> bool {
+        let mut matched = 0;
+        self.bytes.is_empty()
+            || text.bytes().any(|byte| {
+                matched = self.step(matched, byte);
+                matched == self.bytes.len()
+            })
     }
 }
 
@@ -302,6 +438,7 @@ fn patch(
     replacements: &str,
     out: &mut String,
     document: Option<(&mut ParseArena, ParseOptions)>,
+    selection: Option<(TextSpan, dax_core::BoundaryOwnership)>,
 ) -> Result<(), String> {
     let replacement_map = (!replacements.is_ascii()).then(|| Utf16Mapper::new(replacements));
     let replacement_text = Text {
@@ -341,14 +478,25 @@ fn patch(
     if !remainder.is_empty() || prev != replacements.len() {
         return Err("invalid packed edits".into());
     }
-    match document {
-        Some((tree, options)) => {
-            apply_edits_and_parse_into(text.source, edits, options, tree, out).map(|_| ())
+    match (document, selection) {
+        (Some((tree, options)), _) => {
+            let mut n = 0;
+            for i in 0..edits.len() {
+                if edits[i].span.length != 0 || !edits[i].replacement.is_empty() {
+                    edits[n] = edits[i];
+                    n += 1;
+                }
+            }
+            apply_edits_and_parse_into(text.source, &edits[..n], options, tree, out).map(|_| ())
         }
-        None => apply_edits_into(text.source, edits, out),
+        (None, Some((span, policy))) => {
+            dax_core::apply_edits_in_span_into(text.source, span, edits, policy, out)
+        }
+        (None, None) => apply_edits_into(text.source, edits, out),
     }
     .map_err(|e| match e {
         EditError::Overlap => "overlapping edits".into(),
+        EditError::OutputTooLarge => "LimitExceeded".into(),
         _ => "invalid edit or output too large".into(),
     })
 }
@@ -357,7 +505,42 @@ fn patch(
 pub fn apply_edits(source: &str, ranges: &[u32], replacements: &str) -> Result<String, String> {
     let mut out = String::new();
     Text::with_source(source, |text| {
-        patch(text, ranges, replacements, &mut out, None)
+        patch(text, ranges, replacements, &mut out, None, None)
+    })?;
+    Ok(out)
+}
+
+#[wasm_bindgen]
+pub fn apply_edits_in_span(
+    source: &str,
+    start: u32,
+    length: u32,
+    ranges: &[u32],
+    replacements: &str,
+    ownership: u32,
+) -> Result<String, String> {
+    use dax_core::BoundaryOwnership::*;
+    let policy = *[Neither, Start, End, Both]
+        .get(ownership as usize)
+        .ok_or("InvalidOptions")?;
+    let mut out = String::new();
+    Text::with_source(source, |text| {
+        let end = text.byte_at(start.checked_add(length).ok_or("edit range overflow")?)?;
+        let start = text.byte_at(start)?;
+        patch(
+            text,
+            ranges,
+            replacements,
+            &mut out,
+            None,
+            Some((
+                TextSpan {
+                    start,
+                    length: end - start,
+                },
+                policy,
+            )),
+        )
     })?;
     Ok(out)
 }
@@ -419,4 +602,28 @@ fn editor_wire_tracks_ascii_indexed_and_unicode_revisions() {
     doc.update("\n\"😀\" + ".into());
     doc.diagnostics();
     assert_eq!(&doc.wire.records()[5..], &[2, 7]);
+}
+
+#[test]
+fn marker_search_matches_substring_search() {
+    // Every text and marker over two letters covers all fallback shapes.
+    let words = |max: u32| {
+        (0..=max).flat_map(|len| {
+            (0..1u32 << len).map(move |bits| {
+                (0..len)
+                    .map(|i| if bits >> i & 1 == 0 { 'a' } else { 'é' })
+                    .collect::<String>()
+            })
+        })
+    };
+    for marker in words(5) {
+        let search = Marker::new(marker.as_bytes());
+        for text in words(9) {
+            assert_eq!(
+                search.is_in(&text),
+                text.contains(&marker),
+                "{marker} {text}"
+            );
+        }
+    }
 }

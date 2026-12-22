@@ -35,6 +35,7 @@ jobs:
         run: |
           tag=''
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          python3 tools/generate_syntax.py --check
           version=$(python3 tools/release/verify.py --tag "$tag")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ -n "$APPROVAL" ]]; then

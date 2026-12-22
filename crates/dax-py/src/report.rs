@@ -142,11 +142,305 @@ pub(super) fn diagnostic_locations(
 }
 
 #[derive(IntoPyObject)]
-struct Issue {
+pub(super) struct Issue {
     code: &'static str,
     severity: &'static str,
     start: u32,
     length: u32,
+}
+
+#[pyclass(module = "dax_parse._native")]
+pub(super) struct Document(
+    dax_core::Document,
+    std::sync::OnceLock<Option<LineIndex<'static>>>,
+);
+
+use super::views::{self, node, node_key, token, token_key};
+
+#[pyclass]
+struct Cursor(views::Cursor);
+type SpanPair = (u32, u32);
+type Proposal = (u32, u32, String, Option<SpanPair>);
+
+pyo3::import_exception!(dax_parse, DocumentError);
+
+impl Document {
+    fn check_revision(&self, revision: u64) -> PyResult<()> {
+        if self.0.revision() != revision {
+            return Err(DocumentError::new_err("StaleRevision"));
+        }
+        Ok(())
+    }
+
+    fn mapper(&self) -> Option<&Utf16Mapper<'_>> {
+        self.1
+            .get_or_init(|| {
+                (!self.source().is_ascii()).then(|| LineIndex::from_string(self.source().into()))
+            })
+            .as_ref()
+            .map(LineIndex::mapper)
+    }
+    fn span(&self, span: TextSpan) -> (u32, u32) {
+        self.mapper().map_or((span.start, span.length), |m| {
+            m.span_to_utf16(span).unwrap()
+        })
+    }
+    fn byte(&self, pos: u32) -> PyResult<u32> {
+        match self.mapper() {
+            Some(m) => m.utf16_to_byte(pos),
+            None => (pos as usize <= self.source().len()).then_some(pos),
+        }
+        .ok_or_else(|| PyValueError::new_err("invalid UTF-16 offset"))
+    }
+    fn byte_span(&self, offset: u32, length: u32) -> PyResult<TextSpan> {
+        let start = self.byte(offset)?;
+        let end = self.byte(
+            offset
+                .checked_add(length)
+                .ok_or_else(|| PyValueError::new_err("InvalidRange"))?,
+        )?;
+        Ok(TextSpan {
+            start,
+            length: end - start,
+        })
+    }
+    fn checked_node(&self, revision: u64, id: u32) -> PyResult<dax_core::NodeId> {
+        self.check_revision(revision)?;
+        if id == 0 || id as usize > self.0.arena().nodes.len() {
+            return Err(PyValueError::new_err("invalid node"));
+        }
+        Ok(node(id))
+    }
+}
+
+#[pymethods]
+impl Document {
+    #[new]
+    fn new(source: String, kind: &str, equals: bool, depth: i32) -> PyResult<Self> {
+        let opts = ParseOptions {
+            allow_leading_equals: equals,
+            max_depth: depth,
+            ..options(kind)?
+        };
+        dax_core::Document::parse(source, opts)
+            .map(|d| Self(d, Default::default()))
+            .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))
+    }
+
+    #[getter]
+    fn source(&self) -> &str {
+        self.0.source()
+    }
+    #[getter]
+    fn source_kind(&self) -> String {
+        format!("{:?}", self.0.options().source_kind)
+    }
+    #[getter]
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+    #[getter]
+    fn is_valid(&self) -> bool {
+        self.0.is_valid()
+    }
+    #[getter]
+    fn diagnostics(&self) -> Vec<Issue> {
+        self.0
+            .diagnostics()
+            .iter()
+            .map(|d| {
+                let (start, length) = self.span(d.span);
+                Issue {
+                    code: d.code.as_str(),
+                    severity: severity_name(d.severity),
+                    start,
+                    length,
+                }
+            })
+            .collect()
+    }
+
+    fn snapshot(&self) -> Self {
+        Self(self.0.snapshot(), Default::default())
+    }
+    fn update(&mut self, source: String) -> PyResult<()> {
+        self.0
+            .update(source)
+            .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))?;
+        self.1.take();
+        Ok(())
+    }
+
+    fn root(&self) -> (u64, u32) {
+        (self.revision(), node_key(self.0.arena().root().unwrap()))
+    }
+    fn token_at(&self, pos: u32) -> PyResult<(u64, u32)> {
+        let a = self.0.arena();
+        let id = a
+            .find_token(a.root().unwrap(), self.byte(pos)?, true)
+            .unwrap();
+        Ok((self.revision(), token_key(id)))
+    }
+    fn cursor(
+        &self,
+        revision: u64,
+        id: u32,
+        mode: u32,
+        kind: u32,
+        name: Option<String>,
+    ) -> PyResult<Cursor> {
+        Ok(Cursor(views::Cursor::new(
+            self.0.arena(),
+            self.checked_node(revision, id)?,
+            mode,
+            kind,
+            name,
+        )))
+    }
+    fn advance(&self, revision: u64, mut cursor: PyRefMut<'_, Cursor>) -> PyResult<u32> {
+        self.check_revision(revision)?;
+        Ok(cursor.0.advance(self.0.arena(), self.source()))
+    }
+    fn reference(&self, cursor: &Cursor) -> (u32, u32) {
+        (cursor.0.reference, cursor.0.declaration)
+    }
+    fn child(&self, revision: u64, id: u32, index: i32) -> PyResult<u32> {
+        Ok(views::child(
+            self.0.arena(),
+            self.checked_node(revision, id)?,
+            index,
+        ))
+    }
+    fn splice(
+        &self,
+        revision: u64,
+        id: u32,
+        start: usize,
+        count: usize,
+        texts: Vec<String>,
+    ) -> PyResult<(SpanPair, String, SpanPair)> {
+        let parts: Vec<_> = texts.iter().map(String::as_str).collect();
+        let (range, replacement, guard) = dax_core::syntax::bindings::splice_list(
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            self.checked_node(revision, id)?,
+            start,
+            count,
+            &parts,
+        )
+        .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+        Ok((self.span(range), replacement, self.span(guard)))
+    }
+    fn apply(&mut self, revision: u64, edits: Vec<Proposal>) -> PyResult<()> {
+        self.check_revision(revision)?;
+        let mut batch = Vec::with_capacity(edits.len());
+        for (offset, length, replacement, guard) in edits {
+            let span = self.byte_span(offset, length)?;
+            batch.push(match guard {
+                Some((left, width)) => dax_core::syntax::bindings::guarded_edit(
+                    span,
+                    replacement,
+                    self.byte_span(left, width)?,
+                ),
+                None => dax_core::Edit::raw(span, replacement),
+            });
+        }
+        self.0
+            .apply_edits(&batch)
+            .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+        self.1.take();
+        Ok(())
+    }
+    fn references(&self) -> Vec<Reference<'_>> {
+        let arena = self.0.arena();
+        arena
+            .references(self.source())
+            .map(|r| {
+                let (start, length) = self.span(arena.trimmed_span(r.node));
+                Reference {
+                    kind: reference_kind(r.kind),
+                    name: r.name,
+                    qualifier: r.qualifier,
+                    start,
+                    length,
+                }
+            })
+            .collect()
+    }
+    fn node_span(&self, revision: u64, id: u32) -> PyResult<SpanPair> {
+        Ok(self.span(
+            self.0
+                .arena()
+                .trimmed_span(self.checked_node(revision, id)?),
+        ))
+    }
+    fn node_info(&self, revision: u64, id: u32) -> PyResult<Vec<u32>> {
+        let id = self.checked_node(revision, id)?;
+        let a = self.0.arena();
+        let n = a.nodes[id.index()];
+        let (fs, fl) = self.span(n.full_span);
+        Ok(vec![
+            n.kind as u32,
+            dax_core::syntax::bindings::argument_state(a, id).map_or(0, |s| s as u32),
+            fs,
+            fl,
+            n.parent.map_or(0, node_key),
+            n.contains_diagnostics as u32,
+            n.contains_recovery as u32,
+            a.trivia_owner(id).map_or(0, token_key),
+            a.children(id).len() as u32,
+        ])
+    }
+    fn token_info(&self, revision: u64, id: u32) -> PyResult<(String, Vec<u32>, String)> {
+        self.check_revision(revision)?;
+        let a = self.0.arena();
+        if id == 0 || id as usize > a.tokens.len() {
+            return Err(PyValueError::new_err("invalid token"));
+        }
+        let id = token(id);
+        let t = a.tokens[id.index()];
+        let (s, l) = self.span(t.span);
+        Ok((
+            format!("{:?}", t.kind),
+            vec![
+                s,
+                l,
+                a.token_parent(id).map_or(0, node_key),
+                (t.state == dax_core::TokenState::Missing) as u32,
+                t.leading_start,
+                t.trailing_start,
+                t.trailing_start + a.trivia(id).1.len() as u32,
+            ],
+            t.value_text(self.source()).into_owned(),
+        ))
+    }
+    fn trivia_info(&self, revision: u64, i: u32) -> PyResult<(String, u32, u32, u32)> {
+        self.check_revision(revision)?;
+        let a = self.0.arena();
+        let t = a
+            .trivia
+            .get(i as usize)
+            .ok_or_else(|| PyValueError::new_err("invalid trivia"))?;
+        let (s, l) = self.span(t.span);
+        Ok((
+            format!("{:?}", t.kind),
+            s,
+            l,
+            a.structure(i).map_or(0, node_key),
+        ))
+    }
+    fn spelling(&self, revision: u64, start: u32, length: u32) -> PyResult<&str> {
+        self.check_revision(revision)?;
+        Ok(self.byte_span(start, length)?.text(self.source()))
+    }
+    fn decoded_name(&self, revision: u64, id: u32) -> PyResult<Option<String>> {
+        Ok(self
+            .0
+            .arena()
+            .decoded_name(self.checked_node(revision, id)?, self.source())
+            .map(Cow::into_owned))
+    }
 }
 
 #[derive(IntoPyObject)]
@@ -276,12 +570,23 @@ pub(super) fn validate_rows<'a>(
 }
 
 #[derive(IntoPyObject)]
-struct Reference<'a> {
+pub(super) struct Reference<'a> {
     kind: &'static str,
     name: Cow<'a, str>,
     qualifier: Option<Cow<'a, str>>,
     start: u32,
     length: u32,
+}
+
+fn reference_kind(kind: ReferenceKind) -> &'static str {
+    match kind {
+        ReferenceKind::Table => "Table",
+        ReferenceKind::Column => "Column",
+        ReferenceKind::Measure => "Measure",
+        ReferenceKind::Function => "Function",
+        ReferenceKind::Variable => "Variable",
+        ReferenceKind::Parameter => "Parameter",
+    }
 }
 
 fn references<'a, 'src: 'a>(
@@ -295,14 +600,7 @@ fn references<'a, 'src: 'a>(
     let utf16 = utf16_spans(source);
     let arena = &*arena;
     scratch.drain(..).map(move |r| {
-        let kind = match r.kind {
-            ReferenceKind::Table => "Table",
-            ReferenceKind::Column => "Column",
-            ReferenceKind::Measure => "Measure",
-            ReferenceKind::Function => "Function",
-            ReferenceKind::Variable => "Variable",
-            ReferenceKind::Parameter => "Parameter",
-        };
+        let kind = reference_kind(r.kind);
         let (start, length) = utf16(arena.trimmed_span(r.node));
         Reference {
             kind,

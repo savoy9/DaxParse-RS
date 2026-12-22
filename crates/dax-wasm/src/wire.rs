@@ -2,10 +2,10 @@
 //! Header: total u32 words, UTF-8 payload address, payload byte length.
 //! Variable strings use cumulative UTF-16 ends in the decoded payload.
 //! Static labels use address + byte length and can be interned for the module.
-use super::{Buffer, Text};
+use super::{Buffer, Text, node_key, token_key};
 use dax_core::{
-    DiagCode, LineIndex, NodeId, NodeKind, ParseArena, ReferenceKind, TextSpan, Token, TokenKind,
-    TokenState,
+    DiagCode, LineIndex, NodeId, NodeKind, ParseArena, ReferenceKind, TextSpan, Token, TokenId,
+    TokenKind, TokenState, TriviaKind,
 };
 use std::cell::RefCell;
 
@@ -45,6 +45,12 @@ names! {
     MinusToken, StarToken, SlashToken, CaretToken, AmpersandToken, EqualsToken, StrictEqualsToken,
     NotEqualsToken, LessThanToken, LessThanOrEqualsToken, GreaterThanToken, GreaterThanOrEqualsToken,
     AndAndToken, OrOrToken, LambdaArrowToken,
+}
+
+names! {
+    trivia_name, TriviaKind, None, WhitespaceTrivia, EndOfLineTrivia, ByteOrderMarkTrivia,
+    SlashSlashCommentTrivia, DashDashCommentTrivia, DocumentationCommentTrivia, DelimitedCommentTrivia,
+    SkippedTokensTrivia,
 }
 
 #[derive(Default)]
@@ -186,6 +192,76 @@ impl Wire {
         let (start, length) = text.span(span);
         self.words.extend([start, length]);
         self.strings.push_str(span.text(text.source));
+        self.finish()
+    }
+
+    pub(super) fn proposal(
+        &mut self,
+        text: Text<'_>,
+        span: TextSpan,
+        replacement: &str,
+        guard: TextSpan,
+    ) -> usize {
+        self.begin();
+        let (start, length) = text.span(span);
+        let (left, width) = text.span(guard);
+        self.words.extend([start, length, left, width]);
+        self.strings.push_str(replacement);
+        self.finish()
+    }
+
+    pub(super) fn live_node(&mut self, arena: &ParseArena, text: Text<'_>, id: NodeId) -> usize {
+        self.begin();
+        let n = arena.nodes[id.index()];
+        let kind = node_name(n.kind);
+        let (start, length) = text.span(n.full_span);
+        self.words.extend([
+            kind.as_ptr() as u32,
+            kind.len() as u32,
+            start,
+            length,
+            n.contains_diagnostics as u32,
+            n.contains_recovery as u32,
+            n.parent.map_or(0, node_key),
+            arena.trivia_owner(id).map_or(0, token_key),
+            arena.children(id).len() as u32,
+            dax_core::syntax::bindings::argument_state(arena, id).map_or(0, |s| s as u32),
+        ]);
+        self.finish()
+    }
+
+    pub(super) fn span(&mut self, text: Text<'_>, span: TextSpan) -> usize {
+        self.begin();
+        let (start, length) = text.span(span);
+        self.words.extend([start, length]);
+        self.finish()
+    }
+
+    pub(super) fn live_token(&mut self, arena: &ParseArena, text: Text<'_>, id: TokenId) -> usize {
+        let t = &arena.tokens[id.index()];
+        self.facts(t, text);
+        self.words.extend([
+            arena.token_parent(id).map_or(0, node_key),
+            (t.state == TokenState::Missing) as u32,
+            t.leading_start,
+            t.trailing_start,
+            t.trailing_start + arena.trivia(id).1.len() as u32,
+        ]);
+        self.finish()
+    }
+
+    pub(super) fn trivia(&mut self, arena: &ParseArena, text: Text<'_>, i: u32) -> usize {
+        self.begin();
+        let t = arena.trivia[i as usize];
+        let k = trivia_name(t.kind);
+        let (s, l) = text.span(t.span);
+        self.words.extend([
+            s,
+            l,
+            k.as_ptr() as u32,
+            k.len() as u32,
+            arena.structure(i).map_or(0, node_key),
+        ]);
         self.finish()
     }
 

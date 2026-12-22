@@ -20,6 +20,8 @@ type Column = PyArrowType<ArrayData>;
 
 mod report;
 mod rewrite;
+#[path = "../../binding_views.rs"]
+mod views;
 
 fn check_source(source: &str) -> PyResult<()> {
     if source.len() > u32::MAX as usize {
@@ -339,14 +341,16 @@ fn strip_comments(source: String) -> PyResult<String> {
 #[pymodule]
 mod _native {
     #[pymodule_export]
+    use super::report::Document;
+    #[pymodule_export]
     use super::report::{
         diagnostic_catalog, diagnostic_locations, extract_references, extract_references_arrow,
         validate, validate_arrow,
     };
     #[pymodule_export]
     use super::rewrite::{
-        apply_edits, quote_bracketed_name, quote_string_literal, quote_table_name,
-        rename_references, rename_references_arrow,
+        apply_edits, apply_edits_in_span, quote_bracketed_name, quote_string_literal,
+        quote_table_name, rename_references, rename_references_arrow,
     };
     #[pymodule_export]
     use super::{strip_comments, strip_comments_arrow};

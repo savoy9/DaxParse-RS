@@ -10,5 +10,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Internal transport for the in-tree adapters, not part of the Rust interface.
+_bindings = []
+
 [lints]
 workspace = true

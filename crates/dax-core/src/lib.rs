@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod arena;
+mod document;
 mod documentation;
 mod facts;
 mod kinds;
@@ -13,9 +14,11 @@ mod parser;
 mod positions;
 mod references;
 mod rewrite;
+pub mod syntax;
 mod views;
 
 pub use arena::*;
+pub use document::{Document, DocumentError, Edit};
 pub use documentation::*;
 pub use facts::*;
 pub use kinds::*;
@@ -24,7 +27,7 @@ pub use parser::{
     ParseOptions, ReducedReferences, apply_edits_and_parse_into, parse, parse_into, validate_into,
 };
 pub use positions::*;
-pub use references::*;
+pub use references::{Reference, ReferenceKind};
 pub use rewrite::*;
 pub use views::*;
 
