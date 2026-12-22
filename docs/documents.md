@@ -63,6 +63,14 @@ call is a function candidate, not a resolved dependency. Walk `Function`
 (`"FunctionDefinition"` in TS) and inspect `body.parameters`, parameter
 hints, defaults, and the lambda body without reparsing fragments.
 
+For queries, walk Rust `syntax::Query`, Python `syntax.Query`, or TS
+`"QueryCompilationUnit"`. Its `evaluations` iterator gives each `EVALUATE`
+with its own table, optional shape, ordering and start-at clause. `define`
+owns ordered definitions. A row or table's `elements` are direct slots:
+the first element of `{{5}}` is `{5}`, not `5`. To extend a projection,
+edit the inventory in `tools/generate_syntax.py`, run it with Python 3.10+
+and rustfmt, then run `--check`. Consumer builds use checked-in sources.
+
 Keep `nodeAtUtf16` for a detached point record: it uses one native call,
 whereas `tokenAt(offset).parent` resolves the point, token and parent. Keep
 `syntaxFacts(offset)` for existing callers; the live equivalent is

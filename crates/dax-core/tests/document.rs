@@ -43,6 +43,59 @@ fn slot_state_and_context() {
 }
 
 #[test]
+fn direct_query_roles() {
+    use dax_core::syntax::{Query as QueryView, RowConstructor, TableConstructor};
+    let doc = Document::parse(
+        "EVALUATE {(1,2), (3,4)} ORDER BY [x] DESC START AT 1 EVALUATE {{5}}".into(),
+        ParseOptions {
+            source_kind: Query,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let query = doc.root().walk::<QueryView>().next().unwrap();
+    let mut statements = query.evaluations();
+    let first = statements.next().unwrap();
+    let rows = first
+        .table()
+        .walk::<TableConstructor>()
+        .next()
+        .unwrap()
+        .elements();
+    assert_eq!(rows.len(), 2);
+    let row = rows
+        .get(1)
+        .unwrap()
+        .walk::<RowConstructor>()
+        .next()
+        .unwrap();
+    assert_eq!(row.elements().get(0).unwrap().text(), "3");
+    assert_eq!(
+        first
+            .order_by()
+            .unwrap()
+            .items()
+            .next()
+            .unwrap()
+            .direction()
+            .unwrap()
+            .text(),
+        "DESC"
+    );
+    assert_eq!(
+        first
+            .start_at()
+            .unwrap()
+            .expressions()
+            .next()
+            .unwrap()
+            .text(),
+        "1"
+    );
+    assert_eq!(statements.next().unwrap().table().text(), "{{5}}");
+}
+
+#[test]
 fn contextual_binding() {
     use dax_core::syntax::{Function, Variable};
     let doc = Document::parse("VAR x = 1 RETURN F(x)".into(), Default::default()).unwrap();

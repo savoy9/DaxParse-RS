@@ -25,3 +25,6 @@ Expression	VAR x = 1 RETURN F(x)	true
 Expression	3 * VAR x = 4 RETURN x + 1	true
 Query	DEFINE VAR x = 1 EVALUATE F(2 * VAR x = x RETURN x + 1, x)	true
 Query	DEFINE FUNCTION My.F = (x: INT64 = 1) => x + @p EVALUATE My.F(2)	true
+Query	EVALUATE {(1,2), (3,4)} ORDER BY [x] DESC START AT 1 EVALUATE {{5}}	true
+Query	DEFINE VAR x = 0 MEASURE T[M] = 1 FORMAT_STRING = "0" COLUMN T[C] = 2 TABLE T = {3} MPARAMETER p = 4 ENTITY e = 5 FUNCTION F = (a: INT64 = 6, b) => a EVALUATE VAR y = x RETURN y	true
+Query	EVALUATE {1} WITH VISUAL SHAPE AXIS 0 GROUP [a] TOTAL [b] ORDER BY [a] DESC BLANKS FIRST DENSIFY [d] ORDER BY [a] START AT 1	true

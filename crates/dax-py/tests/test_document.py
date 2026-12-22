@@ -105,3 +105,18 @@ def test_contextual_binding():
     assert x.declaration == p and x.reference_kind == "Variable"
     assert external.reference_kind == "Parameter" and external.member.text == "p"
     assert call.name == "My.F" and call.declaration is None
+
+
+def test_direct_query_roles():
+    doc = dax.Document("EVALUATE {(1,2), (3,4)} ORDER BY [x] DESC START AT 1 EVALUATE {{5}}", source_kind="Query")
+    a, b = doc.root.evaluations
+    assert len(a.table.elements) == 2 and a.table.elements[1].elements[0].text == "3"
+    assert next(a.order_by.items).direction.text == "DESC"
+    assert next(a.start_at.expressions).text == "1"
+    assert b.table.elements[0].text == "{5}" and b.order_by is None
+    doc.update("EVALUATE {1} WITH VISUAL SHAPE AXIS 0 GROUP [a] TOTAL [b] ORDER BY [a] DESC BLANKS FIRST DENSIFY [d]")
+    shape = next(doc.root.evaluations).shape
+    axis, = shape.axes
+    assert next(next(axis.groups).expressions).text == "[a]"
+    assert next(next(axis.totals).expressions).text == "[b]"
+    assert shape.densify.expression.text == "[d]"

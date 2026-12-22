@@ -19,19 +19,35 @@ else:
 names = "IdentifierName QuotedName BracketedName QualifiedName DottedName".split()
 generic = """
 ArgumentList
-TableConstructorExpression RowConstructorExpression ParameterList ParameterTypeClause
-TypeHint SubtypeHint PassingModeHint DefaultValueClause ExpressionCompilationUnit
-UdfBodyCompilationUnit QueryCompilationUnit VisualCalculationCompilationUnit
-FormulaDefinitionCompilationUnit EvaluateStatement OrderByClause OrderByItem StartAtClause
-DefineSection ColumnDefinition TableDefinition
-MParameterDefinition EntityDefinition VisualShapeClause
-VisualAxisClause VisualGroupClause VisualTotalClause VisualDensifyClause
+ParameterList ParameterTypeClause
+TypeHint SubtypeHint PassingModeHint DefaultValueClause
 SkippedTokens MissingExpression UnknownStatement
 """.split()
 
 # index is a direct child (negative from end); nested paths follow required
 # wrapper nodes. Optional and list roles retain recovery nodes, not sentinels.
 roles = {
+    "ExpressionCompilationUnit": ("ExpressionUnit", [("body", "NodeView", -2)]),
+    "VisualCalculationCompilationUnit": ("VisualCalculation", [("body", "NodeView", -2)]),
+    "UdfBodyCompilationUnit": ("UdfBody", [("body", "Lambda", 0)]),
+    "FormulaDefinitionCompilationUnit": ("FormulaDefinition", [("target", "Name?", -4), ("body", "NodeView", -2)]),
+    "QueryCompilationUnit": ("Query", [("statements", "NodeView*", ""),
+                                       ("define", "Define?", "DefineSection"),
+                                       ("shape", "VisualShape?", "VisualShapeClause"),
+                                       ("evaluations", "Evaluate*", "EvaluateStatement")]),
+    "DefineSection": ("Define", [("definitions", "NodeView*", "")]),
+    "EvaluateStatement": ("Evaluate", [("table", "NodeView", 1), ("shape", "VisualShape?", "VisualShapeClause"),
+                                       ("order_by", "OrderBy?", "OrderByClause"), ("start_at", "StartAt?", "StartAtClause")]),
+    "OrderByClause": ("OrderBy", [("items", "OrderItem*", "OrderByItem")]),
+    "OrderByItem": ("OrderItem", [("expression", "NodeView", 0), ("direction", "Token?", 1)]),
+    "StartAtClause": ("StartAt", [("expressions", "NodeView*", "")]),
+    "VisualShapeClause": ("VisualShape", [("axes", "Axis*", "VisualAxisClause"),
+                                         ("densify", "Densify?", "VisualDensifyClause")]),
+    "VisualAxisClause": ("Axis", [("axis", "NodeView", 1), ("groups", "Group*", "VisualGroupClause"),
+                                  ("totals", "Total*", "VisualTotalClause"), ("order_by", "OrderBy?", "OrderByClause")]),
+    "VisualGroupClause": ("Group", [("expressions", "NodeView*", "")]),
+    "VisualTotalClause": ("Total", [("expressions", "NodeView*", "")]),
+    "VisualDensifyClause": ("Densify", [("expression", "NodeView", 1)]),
     "VariableExpression": ("Variables", [("declarations", "Variable*", "VariableDeclaration"),
                                          ("return_clause", "Return", -1)]),
     "VariableDeclaration": ("Variable", [("name", "Token", 1), ("initializer", "NodeView", 3)]),
@@ -54,6 +70,11 @@ roles = {
     "ParenthesizedExpression": ("Parentheses", [("open", "Token", 0), ("expression", "NodeView", 1),
                                                 ("close", "Token", 2)]),
 }
+for kind in ["Column", "Table", "MParameter", "Entity"]:
+    roles[kind + "Definition"] = (kind + "Definition", roles["MeasureDefinition"][1])
+for kind in ["Row", "Table"]:
+    roles[kind + "ConstructorExpression"] = (kind + "Constructor", [
+        ("open", "Token", 0), ("elements", "NodeView[]", None), ("close", "Token", -1)])
 for kind in ["Binary", "Membership"]:
     roles[kind + "Expression"] = (kind, [("left", "NodeView", 0), ("operator", "Token", 1), ("right", "NodeView", 2)])
 classes = {kind: cls for kind, (cls, _) in roles.items()}
@@ -88,6 +109,12 @@ def js_type(name):
 
 
 def project(role, ty, path):
+    if ty == "Token?":
+        return ("Option<TokenView<'a>>", f"(self.width() > {path}).then(|| self.token({path}))",
+                "Optional[Token]", f"self._token({path})", "TokenView | undefined", f"this.optionalToken({path})")
+    if ty == "Name?":
+        return ("Option<Name<'a>>", "(self.width() >= 4).then(|| Name(self.node(self.width()-4)))",
+                "Optional[Name]", "self._node(-4)", "LiveName | undefined", "this.targetName()")
     if ty.endswith(("*", "?")):
         item = ty[:-1]
         kind, _, nested = path.partition("/")

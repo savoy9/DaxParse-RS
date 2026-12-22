@@ -472,6 +472,14 @@ class LiveNode extends LiveView {
         parent.check();
         return tokenView(parent.doc, native(parent.doc).child(parent.id, index));
     }
+    protected optionalToken(index: number): TokenView | undefined {
+        this.check();
+        return this.#data[6] > index ? this.token(index) : undefined;
+    }
+    protected targetName(): LiveName | undefined {
+        this.check();
+        return this.#data[6] >= 4 ? asName(this.node(-4)) : undefined;
+    }
     protected separated<T extends NodeView>(cast: (value: NodeView) => T, parent: LiveNode = this): Separated<T> {
         parent.check();
         return new Separated(() => { parent.check(); return Math.floor((parent.#data[6] - 1) / 2); },
@@ -571,6 +579,78 @@ class Separated<T> implements Iterable<T> {
 }
 
 // BEGIN generated syntax
+class ExpressionUnit extends LiveNode {
+    get body(): NodeView { return this.node(-2); }
+}
+
+class VisualCalculation extends LiveNode {
+    get body(): NodeView { return this.node(-2); }
+}
+
+class UdfBody extends LiveNode {
+    get body(): Lambda { return this.cast(this.node(0), Lambda); }
+}
+
+class FormulaDefinition extends LiveNode {
+    get target(): LiveName | undefined { return this.targetName(); }
+    get body(): NodeView { return this.node(-2); }
+}
+
+class Query extends LiveNode {
+    get statements(): IterableIterator<NodeView> { return this.children; }
+    get define(): Define | undefined { return this.typed(this.direct(3104), Define).next().value; }
+    get shape(): VisualShape | undefined { return this.typed(this.direct(3300), VisualShape).next().value; }
+    get evaluations(): IterableIterator<Evaluate> { return this.typed(this.direct(3100), Evaluate); }
+}
+
+class Define extends LiveNode {
+    get definitions(): IterableIterator<NodeView> { return this.children; }
+}
+
+class Evaluate extends LiveNode {
+    get table(): NodeView { return this.node(1); }
+    get shape(): VisualShape | undefined { return this.typed(this.direct(3300), VisualShape).next().value; }
+    get orderBy(): OrderBy | undefined { return this.typed(this.direct(3101), OrderBy).next().value; }
+    get startAt(): StartAt | undefined { return this.typed(this.direct(3103), StartAt).next().value; }
+}
+
+class OrderBy extends LiveNode {
+    get items(): IterableIterator<OrderItem> { return this.typed(this.direct(3102), OrderItem); }
+}
+
+class OrderItem extends LiveNode {
+    get expression(): NodeView { return this.node(0); }
+    get direction(): TokenView | undefined { return this.optionalToken(1); }
+}
+
+class StartAt extends LiveNode {
+    get expressions(): IterableIterator<NodeView> { return this.children; }
+}
+
+class VisualShape extends LiveNode {
+    get axes(): IterableIterator<Axis> { return this.typed(this.direct(3301), Axis); }
+    get densify(): Densify | undefined { return this.typed(this.direct(3304), Densify).next().value; }
+}
+
+class Axis extends LiveNode {
+    get axis(): NodeView { return this.node(1); }
+    get groups(): IterableIterator<Group> { return this.typed(this.direct(3302), Group); }
+    get totals(): IterableIterator<Total> { return this.typed(this.direct(3303), Total); }
+    get orderBy(): OrderBy | undefined { return this.typed(this.direct(3101), OrderBy).next().value; }
+}
+
+class Group extends LiveNode {
+    get expressions(): IterableIterator<NodeView> { return this.children; }
+}
+
+class Total extends LiveNode {
+    get expressions(): IterableIterator<NodeView> { return this.children; }
+}
+
+class Densify extends LiveNode {
+    get expression(): NodeView { return this.node(1); }
+}
+
 class Variables extends LiveNode {
     get declarations(): IterableIterator<Variable> { return this.typed(this.direct(2401), Variable); }
     get returnClause(): Return { return this.cast(this.node(-1), Return); }
@@ -648,6 +728,42 @@ class Parentheses extends LiveNode {
     get close(): TokenView { return this.token(2); }
 }
 
+class ColumnDefinition extends LiveNode {
+    get name(): LiveName { return asName(this.node(1)); }
+    get initializer(): NodeView { return this.node(3); }
+    get annotations(): IterableIterator<Annotation> { return this.typed(this.direct(3207), Annotation); }
+}
+
+class TableDefinition extends LiveNode {
+    get name(): LiveName { return asName(this.node(1)); }
+    get initializer(): NodeView { return this.node(3); }
+    get annotations(): IterableIterator<Annotation> { return this.typed(this.direct(3207), Annotation); }
+}
+
+class MParameterDefinition extends LiveNode {
+    get name(): LiveName { return asName(this.node(1)); }
+    get initializer(): NodeView { return this.node(3); }
+    get annotations(): IterableIterator<Annotation> { return this.typed(this.direct(3207), Annotation); }
+}
+
+class EntityDefinition extends LiveNode {
+    get name(): LiveName { return asName(this.node(1)); }
+    get initializer(): NodeView { return this.node(3); }
+    get annotations(): IterableIterator<Annotation> { return this.typed(this.direct(3207), Annotation); }
+}
+
+class RowConstructor extends LiveNode {
+    get open(): TokenView { return this.token(0); }
+    get elements(): Separated<NodeView> { return this.separated(n => n, this); }
+    get close(): TokenView { return this.token(-1); }
+}
+
+class TableConstructor extends LiveNode {
+    get open(): TokenView { return this.token(0); }
+    get elements(): Separated<NodeView> { return this.separated(n => n, this); }
+    get close(): TokenView { return this.token(-1); }
+}
+
 class Binary extends LiveNode {
     get left(): NodeView { return this.node(0); }
     get operator(): TokenView { return this.token(1); }
@@ -681,8 +797,8 @@ interface SyntaxMap {
     VariableExpression: Variables;
     VariableDeclaration: Variable;
     ReturnClause: Return;
-    TableConstructorExpression: NodeView;
-    RowConstructorExpression: NodeView;
+    TableConstructorExpression: TableConstructor;
+    RowConstructorExpression: RowConstructor;
     LambdaExpression: Lambda;
     ParameterList: NodeView;
     Parameter: Parameter;
@@ -691,29 +807,29 @@ interface SyntaxMap {
     SubtypeHint: NodeView;
     PassingModeHint: NodeView;
     DefaultValueClause: NodeView;
-    ExpressionCompilationUnit: NodeView;
-    UdfBodyCompilationUnit: NodeView;
-    QueryCompilationUnit: NodeView;
-    VisualCalculationCompilationUnit: NodeView;
-    FormulaDefinitionCompilationUnit: NodeView;
-    EvaluateStatement: NodeView;
-    OrderByClause: NodeView;
-    OrderByItem: NodeView;
-    StartAtClause: NodeView;
-    DefineSection: NodeView;
+    ExpressionCompilationUnit: ExpressionUnit;
+    UdfBodyCompilationUnit: UdfBody;
+    QueryCompilationUnit: Query;
+    VisualCalculationCompilationUnit: VisualCalculation;
+    FormulaDefinitionCompilationUnit: FormulaDefinition;
+    EvaluateStatement: Evaluate;
+    OrderByClause: OrderBy;
+    OrderByItem: OrderItem;
+    StartAtClause: StartAt;
+    DefineSection: Define;
     MeasureDefinition: Measure;
-    ColumnDefinition: NodeView;
-    TableDefinition: NodeView;
+    ColumnDefinition: ColumnDefinition;
+    TableDefinition: TableDefinition;
     QueryVariableDefinition: QueryVariable;
     FunctionDefinition: Function;
-    MParameterDefinition: NodeView;
-    EntityDefinition: NodeView;
+    MParameterDefinition: MParameterDefinition;
+    EntityDefinition: EntityDefinition;
     DefinitionAnnotation: Annotation;
-    VisualShapeClause: NodeView;
-    VisualAxisClause: NodeView;
-    VisualGroupClause: NodeView;
-    VisualTotalClause: NodeView;
-    VisualDensifyClause: NodeView;
+    VisualShapeClause: VisualShape;
+    VisualAxisClause: Axis;
+    VisualGroupClause: Group;
+    VisualTotalClause: Total;
+    VisualDensifyClause: Densify;
     SkippedTokens: NodeView;
     MissingExpression: NodeView;
     UnknownStatement: NodeView;
@@ -776,6 +892,21 @@ const filters = new Map<string, number>([
     ['UnknownStatement', 4002],
 ]);
 const constructors = new Map<string, typeof LiveNode>([
+    ['ExpressionCompilationUnit', ExpressionUnit],
+    ['VisualCalculationCompilationUnit', VisualCalculation],
+    ['UdfBodyCompilationUnit', UdfBody],
+    ['FormulaDefinitionCompilationUnit', FormulaDefinition],
+    ['QueryCompilationUnit', Query],
+    ['DefineSection', Define],
+    ['EvaluateStatement', Evaluate],
+    ['OrderByClause', OrderBy],
+    ['OrderByItem', OrderItem],
+    ['StartAtClause', StartAt],
+    ['VisualShapeClause', VisualShape],
+    ['VisualAxisClause', Axis],
+    ['VisualGroupClause', Group],
+    ['VisualTotalClause', Total],
+    ['VisualDensifyClause', Densify],
     ['VariableExpression', Variables],
     ['VariableDeclaration', Variable],
     ['QueryVariableDefinition', QueryVariable],
@@ -790,6 +921,12 @@ const constructors = new Map<string, typeof LiveNode>([
     ['VariationExpression', Variation],
     ['PrefixUnaryExpression', Unary],
     ['ParenthesizedExpression', Parentheses],
+    ['ColumnDefinition', ColumnDefinition],
+    ['TableDefinition', TableDefinition],
+    ['MParameterDefinition', MParameterDefinition],
+    ['EntityDefinition', EntityDefinition],
+    ['RowConstructorExpression', RowConstructor],
+    ['TableConstructorExpression', TableConstructor],
     ['BinaryExpression', Binary],
     ['MembershipExpression', Membership],
     ['IdentifierName', LiveName],
@@ -800,8 +937,8 @@ const constructors = new Map<string, typeof LiveNode>([
     ['Argument', Argument],
     ['OmittedArgument', Argument],
 ]);
-type NamedKind = 'Name' | 'ReferenceUse' | 'CallExpression' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName' | 'VariableDeclaration' | 'QueryVariableDefinition' | 'Parameter' | 'MeasureDefinition' | 'FunctionDefinition' | 'DefinitionAnnotation';
-const namedKinds = new Set<string>(['Name', 'ReferenceUse', 'CallExpression', 'IdentifierName', 'QuotedName', 'BracketedName', 'QualifiedName', 'DottedName', 'VariableDeclaration', 'QueryVariableDefinition', 'Parameter', 'MeasureDefinition', 'FunctionDefinition', 'DefinitionAnnotation']);
+type NamedKind = 'Name' | 'ReferenceUse' | 'CallExpression' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName' | 'VariableDeclaration' | 'QueryVariableDefinition' | 'Parameter' | 'MeasureDefinition' | 'FunctionDefinition' | 'DefinitionAnnotation' | 'ColumnDefinition' | 'TableDefinition' | 'MParameterDefinition' | 'EntityDefinition';
+const namedKinds = new Set<string>(['Name', 'ReferenceUse', 'CallExpression', 'IdentifierName', 'QuotedName', 'BracketedName', 'QualifiedName', 'DottedName', 'VariableDeclaration', 'QueryVariableDefinition', 'Parameter', 'MeasureDefinition', 'FunctionDefinition', 'DefinitionAnnotation', 'ColumnDefinition', 'TableDefinition', 'MParameterDefinition', 'EntityDefinition']);
 // END generated syntax
 
 export function parse(source: string, options?: ParseOptions): ParseResult {

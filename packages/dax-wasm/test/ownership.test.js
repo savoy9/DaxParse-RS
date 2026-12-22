@@ -116,3 +116,17 @@ test('declarations retain lexical context, and dotted calls are not bound', () =
     assert.equal(fn.declaration, undefined);
     doc.free();
 });
+
+test('query clauses and constructor elements do not flatten nested syntax', () => {
+    const doc = new DaxDocument('EVALUATE {(1,2), (3,4)} ORDER BY [x] DESC START AT 1 EVALUATE {{5}}',
+        {sourceKind: 'Query'});
+    const [query] = doc.root.walk('QueryCompilationUnit');
+    const [a, b] = query.evaluations;
+    assert.equal(a.table.elements.length, 2);
+    assert.equal(a.table.elements.at(1).elements.at(0).text, '3');
+    assert.equal([...a.orderBy.items][0].direction.text, 'DESC');
+    assert.equal([...a.startAt.expressions][0].text, '1');
+    assert.equal(b.table.elements.at(0).text, '{5}');
+    assert.equal(b.orderBy, undefined);
+    doc.free();
+});

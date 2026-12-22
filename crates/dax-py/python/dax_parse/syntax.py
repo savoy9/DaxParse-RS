@@ -254,6 +254,144 @@ def _token(doc, key):
 
 
 # BEGIN generated syntax
+class ExpressionUnit(NodeView):
+    @property
+    def body(self) -> NodeView:
+        return self._node(-2)
+
+
+class VisualCalculation(NodeView):
+    @property
+    def body(self) -> NodeView:
+        return self._node(-2)
+
+
+class UdfBody(NodeView):
+    @property
+    def body(self) -> Lambda:
+        return self._node(0)
+
+
+class FormulaDefinition(NodeView):
+    @property
+    def target(self) -> Optional[Name]:
+        return self._node(-4)
+
+    @property
+    def body(self) -> NodeView:
+        return self._node(-2)
+
+
+class Query(NodeView):
+    @property
+    def statements(self) -> Iterator[NodeView]:
+        return self.children
+
+    @property
+    def define(self) -> Optional[Define]:
+        return next(self._direct(3104), None)
+
+    @property
+    def shape(self) -> Optional[VisualShape]:
+        return next(self._direct(3300), None)
+
+    @property
+    def evaluations(self) -> Iterator[Evaluate]:
+        return self._direct(3100)
+
+
+class Define(NodeView):
+    @property
+    def definitions(self) -> Iterator[NodeView]:
+        return self.children
+
+
+class Evaluate(NodeView):
+    @property
+    def table(self) -> NodeView:
+        return self._node(1)
+
+    @property
+    def shape(self) -> Optional[VisualShape]:
+        return next(self._direct(3300), None)
+
+    @property
+    def order_by(self) -> Optional[OrderBy]:
+        return next(self._direct(3101), None)
+
+    @property
+    def start_at(self) -> Optional[StartAt]:
+        return next(self._direct(3103), None)
+
+
+class OrderBy(NodeView):
+    @property
+    def items(self) -> Iterator[OrderItem]:
+        return self._direct(3102)
+
+
+class OrderItem(NodeView):
+    @property
+    def expression(self) -> NodeView:
+        return self._node(0)
+
+    @property
+    def direction(self) -> Optional[Token]:
+        return self._token(1)
+
+
+class StartAt(NodeView):
+    @property
+    def expressions(self) -> Iterator[NodeView]:
+        return self.children
+
+
+class VisualShape(NodeView):
+    @property
+    def axes(self) -> Iterator[Axis]:
+        return self._direct(3301)
+
+    @property
+    def densify(self) -> Optional[Densify]:
+        return next(self._direct(3304), None)
+
+
+class Axis(NodeView):
+    @property
+    def axis(self) -> NodeView:
+        return self._node(1)
+
+    @property
+    def groups(self) -> Iterator[Group]:
+        return self._direct(3302)
+
+    @property
+    def totals(self) -> Iterator[Total]:
+        return self._direct(3303)
+
+    @property
+    def order_by(self) -> Optional[OrderBy]:
+        return next(self._direct(3101), None)
+
+
+class Group(NodeView):
+    @property
+    def expressions(self) -> Iterator[NodeView]:
+        return self.children
+
+
+class Total(NodeView):
+    @property
+    def expressions(self) -> Iterator[NodeView]:
+        return self.children
+
+
+class Densify(NodeView):
+    @property
+    def expression(self) -> NodeView:
+        return self._node(1)
+
+
 class Variables(NodeView):
     @property
     def declarations(self) -> Iterator[Variable]:
@@ -422,6 +560,90 @@ class Parentheses(NodeView):
         return self._token(2)
 
 
+class ColumnDefinition(NodeView):
+    @property
+    def name(self) -> Name:
+        return self._node(1)
+
+    @property
+    def initializer(self) -> NodeView:
+        return self._node(3)
+
+    @property
+    def annotations(self) -> Iterator[Annotation]:
+        return self._direct(3207)
+
+
+class TableDefinition(NodeView):
+    @property
+    def name(self) -> Name:
+        return self._node(1)
+
+    @property
+    def initializer(self) -> NodeView:
+        return self._node(3)
+
+    @property
+    def annotations(self) -> Iterator[Annotation]:
+        return self._direct(3207)
+
+
+class MParameterDefinition(NodeView):
+    @property
+    def name(self) -> Name:
+        return self._node(1)
+
+    @property
+    def initializer(self) -> NodeView:
+        return self._node(3)
+
+    @property
+    def annotations(self) -> Iterator[Annotation]:
+        return self._direct(3207)
+
+
+class EntityDefinition(NodeView):
+    @property
+    def name(self) -> Name:
+        return self._node(1)
+
+    @property
+    def initializer(self) -> NodeView:
+        return self._node(3)
+
+    @property
+    def annotations(self) -> Iterator[Annotation]:
+        return self._direct(3207)
+
+
+class RowConstructor(NodeView):
+    @property
+    def open(self) -> Token:
+        return self._token(0)
+
+    @property
+    def elements(self) -> Separated[NodeView]:
+        return Separated(self)
+
+    @property
+    def close(self) -> Token:
+        return self._token(-1)
+
+
+class TableConstructor(NodeView):
+    @property
+    def open(self) -> Token:
+        return self._token(0)
+
+    @property
+    def elements(self) -> Separated[NodeView]:
+        return Separated(self)
+
+    @property
+    def close(self) -> Token:
+        return self._token(-1)
+
+
 class Binary(NodeView):
     @property
     def left(self) -> NodeView:
@@ -451,6 +673,21 @@ class Membership(NodeView):
 
 
 _filters = {NodeView: 0, Name: 1, ReferenceUse: 2, Argument: 3,
+            ExpressionUnit: 3000,
+            VisualCalculation: 3003,
+            UdfBody: 3001,
+            FormulaDefinition: 3004,
+            Query: 3002,
+            Define: 3104,
+            Evaluate: 3100,
+            OrderBy: 3101,
+            OrderItem: 3102,
+            StartAt: 3103,
+            VisualShape: 3300,
+            Axis: 3301,
+            Group: 3302,
+            Total: 3303,
+            Densify: 3304,
             Variables: 2400,
             Variable: 2401,
             QueryVariable: 3203,
@@ -465,10 +702,16 @@ _filters = {NodeView: 0, Name: 1, ReferenceUse: 2, Argument: 3,
             Variation: 2006,
             Unary: 2001,
             Parentheses: 2000,
+            ColumnDefinition: 3201,
+            TableDefinition: 3202,
+            MParameterDefinition: 3205,
+            EntityDefinition: 3206,
+            RowConstructor: 2501,
+            TableConstructor: 2500,
             Binary: 2002,
             Membership: 2003,
             }
-_named = {Name, ReferenceUse, Call, Variable, QueryVariable, Parameter, Measure, Function, Annotation}
+_named = {Name, ReferenceUse, Call, Variable, QueryVariable, Parameter, Measure, Function, Annotation, ColumnDefinition, TableDefinition, MParameterDefinition, EntityDefinition}
 _kinds = {
     2000: ("ParenthesizedExpression", Parentheses),
     2001: ("PrefixUnaryExpression", Unary),
@@ -488,8 +731,8 @@ _kinds = {
     2400: ("VariableExpression", Variables),
     2401: ("VariableDeclaration", Variable),
     2402: ("ReturnClause", Return),
-    2500: ("TableConstructorExpression", NodeView),
-    2501: ("RowConstructorExpression", NodeView),
+    2500: ("TableConstructorExpression", TableConstructor),
+    2501: ("RowConstructorExpression", RowConstructor),
     2600: ("LambdaExpression", Lambda),
     2601: ("ParameterList", NodeView),
     2602: ("Parameter", Parameter),
@@ -498,29 +741,29 @@ _kinds = {
     2605: ("SubtypeHint", NodeView),
     2606: ("PassingModeHint", NodeView),
     2607: ("DefaultValueClause", NodeView),
-    3000: ("ExpressionCompilationUnit", NodeView),
-    3001: ("UdfBodyCompilationUnit", NodeView),
-    3002: ("QueryCompilationUnit", NodeView),
-    3003: ("VisualCalculationCompilationUnit", NodeView),
-    3004: ("FormulaDefinitionCompilationUnit", NodeView),
-    3100: ("EvaluateStatement", NodeView),
-    3101: ("OrderByClause", NodeView),
-    3102: ("OrderByItem", NodeView),
-    3103: ("StartAtClause", NodeView),
-    3104: ("DefineSection", NodeView),
+    3000: ("ExpressionCompilationUnit", ExpressionUnit),
+    3001: ("UdfBodyCompilationUnit", UdfBody),
+    3002: ("QueryCompilationUnit", Query),
+    3003: ("VisualCalculationCompilationUnit", VisualCalculation),
+    3004: ("FormulaDefinitionCompilationUnit", FormulaDefinition),
+    3100: ("EvaluateStatement", Evaluate),
+    3101: ("OrderByClause", OrderBy),
+    3102: ("OrderByItem", OrderItem),
+    3103: ("StartAtClause", StartAt),
+    3104: ("DefineSection", Define),
     3200: ("MeasureDefinition", Measure),
-    3201: ("ColumnDefinition", NodeView),
-    3202: ("TableDefinition", NodeView),
+    3201: ("ColumnDefinition", ColumnDefinition),
+    3202: ("TableDefinition", TableDefinition),
     3203: ("QueryVariableDefinition", QueryVariable),
     3204: ("FunctionDefinition", Function),
-    3205: ("MParameterDefinition", NodeView),
-    3206: ("EntityDefinition", NodeView),
+    3205: ("MParameterDefinition", MParameterDefinition),
+    3206: ("EntityDefinition", EntityDefinition),
     3207: ("DefinitionAnnotation", Annotation),
-    3300: ("VisualShapeClause", NodeView),
-    3301: ("VisualAxisClause", NodeView),
-    3302: ("VisualGroupClause", NodeView),
-    3303: ("VisualTotalClause", NodeView),
-    3304: ("VisualDensifyClause", NodeView),
+    3300: ("VisualShapeClause", VisualShape),
+    3301: ("VisualAxisClause", Axis),
+    3302: ("VisualGroupClause", Group),
+    3303: ("VisualTotalClause", Total),
+    3304: ("VisualDensifyClause", Densify),
     4000: ("SkippedTokens", NodeView),
     4001: ("MissingExpression", NodeView),
     4002: ("UnknownStatement", NodeView),
