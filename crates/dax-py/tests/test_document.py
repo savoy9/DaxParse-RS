@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 import dax_parse as dax
+from dax_parse.syntax import Call, ReferenceUse, Variation, Membership, Binary
 
 fixtures = Path(__file__).resolve().parents[3] / "fixtures"
 
@@ -10,6 +11,8 @@ def test_document_lifetime():
     for row in (fixtures / "documents.tsv").read_text(encoding="utf8").splitlines():
         kind, source, expected = row.split("\t")
         doc = dax.Document(source, source_kind=kind)
+        assert [r.span for r in doc.root.walk(ReferenceUse)] == [
+            (r["start"], r["length"]) for r in doc.references()]
         assert "".join("".join(v.text for v in t.leading_trivia) + t.text +
                        "".join(v.text for v in t.trailing_trivia) for t in doc.root.tokens()) == source
         doc.update(source)
@@ -67,3 +70,22 @@ def test_live_syntax():
     skipped = doc.token_at(2).parent
     assert skipped.owner_token == eof and next(eof.leading_trivia).structure == skipped
     assert dax.Document("1").root.text == "1"
+
+
+def test_typed_operands():
+    for source, states in [("F()", []), ("F(1,,3)", ["Present", "Omitted", "Present"]),
+                           ("F(1,", ["Present", "Missing"]), ("F(1+,2)", ["Recovered", "Present"])]:
+        slots = next(dax.Document(source).root.walk(Call, name="f")).arguments
+        assert [a.state for a in slots] == states
+        with pytest.raises(IndexError):
+            _ = slots[len(slots)]
+    doc = dax.Document("DIVIDE([Net], T[X].[Date])")
+    call = next(doc.root.walk(Call))
+    first, = call.arguments[0].expression.walk(ReferenceUse)
+    assert first.text == "[Net]"
+    col, = doc.root.walk(ReferenceUse, name="x")
+    assert col.qualifier.text == "T" and col.member.text == "[X]"
+    assert not list(next(doc.root.walk(Variation)).suffix.walk(ReferenceUse))
+    expr = next(dax.Document("-1 + 2 * 3 IN {5}").root.walk(Membership))
+    assert expr.operator.text == "IN" and isinstance(expr.left, Binary)
+    assert expr.left.right.operator.text == "*"

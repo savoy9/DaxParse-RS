@@ -269,6 +269,28 @@ impl Document {
     fn advance(&self, mut cursor: PyRefMut<'_, Cursor>) -> u32 {
         cursor.0.advance(self.0.arena(), self.source())
     }
+    fn reference(&self, cursor: &Cursor) -> (u32, u32) {
+        (cursor.0.reference, cursor.0.declaration)
+    }
+    fn child(&self, id: u32, index: i32) -> PyResult<u32> {
+        Ok(views::child(self.0.arena(), self.checked_node(id)?, index))
+    }
+    fn references(&self) -> Vec<Reference<'_>> {
+        let arena = self.0.arena();
+        arena
+            .references(self.source())
+            .map(|r| {
+                let (start, length) = self.span(arena.trimmed_span(r.node));
+                Reference {
+                    kind: reference_kind(r.kind),
+                    name: r.name,
+                    qualifier: r.qualifier,
+                    start,
+                    length,
+                }
+            })
+            .collect()
+    }
     fn node_info(&self, id: u32) -> PyResult<Vec<u32>> {
         let id = self.checked_node(id)?;
         let a = self.0.arena();
@@ -466,12 +488,23 @@ pub(super) fn validate_rows<'a>(
 }
 
 #[derive(IntoPyObject)]
-struct Reference<'a> {
+pub(super) struct Reference<'a> {
     kind: &'static str,
     name: Cow<'a, str>,
     qualifier: Option<Cow<'a, str>>,
     start: u32,
     length: u32,
+}
+
+fn reference_kind(kind: ReferenceKind) -> &'static str {
+    match kind {
+        ReferenceKind::Table => "Table",
+        ReferenceKind::Column => "Column",
+        ReferenceKind::Measure => "Measure",
+        ReferenceKind::Function => "Function",
+        ReferenceKind::Variable => "Variable",
+        ReferenceKind::Parameter => "Parameter",
+    }
 }
 
 fn references<'a, 'src: 'a>(
@@ -485,14 +518,7 @@ fn references<'a, 'src: 'a>(
     let utf16 = utf16_spans(source);
     let arena = &*arena;
     scratch.drain(..).map(move |r| {
-        let kind = match r.kind {
-            ReferenceKind::Table => "Table",
-            ReferenceKind::Column => "Column",
-            ReferenceKind::Measure => "Measure",
-            ReferenceKind::Function => "Function",
-            ReferenceKind::Variable => "Variable",
-            ReferenceKind::Parameter => "Parameter",
-        };
+        let kind = reference_kind(r.kind);
         let (start, length) = utf16(arena.trimmed_span(r.node));
         Reference {
             kind,

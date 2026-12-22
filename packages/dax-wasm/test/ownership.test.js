@@ -10,6 +10,8 @@ test('independent revisions, detached diagnostics and strict construction', () =
     for (const row of rows.trim().split(/\r?\n/)) {
         const [sourceKind, source, expected] = row.split('\t');
         const doc = new DaxDocument(source, { sourceKind });
+        assert.deepEqual([...doc.root.walk('ReferenceUse')].map(r => r.span),
+            doc.references().map(({start, length}) => ({start, length})));
         assert.equal([...doc.root.tokens()].flatMap(t => [...t.leadingTrivia, t, ...t.trailingTrivia])
             .map(t => t.text).join(''), source);
         doc.update(source);
@@ -69,4 +71,28 @@ test('point lookup agrees with detached facts, including skipped text and EOF', 
     for (const t of root.walk()) { doc.free(); break; }
     assert.throws(() => tokens.next(), { code: 'Disposed' });
     assert.throws(() => root.kind, { code: 'Disposed' });
+});
+
+test('typed call slots preserve recovery, names and contextual references', () => {
+    for (const [source, states] of [['F()', []], ['F(1,,3)', ['Present', 'Omitted', 'Present']],
+        ['F(1,', ['Present', 'Missing']], ['F(1+,2)', ['Recovered', 'Present']]]) {
+        const doc = new DaxDocument(source);
+        const [call] = doc.root.walk('CallExpression', { name: 'f' });
+        assert.deepEqual([...call.arguments].map(s => s.state), states);
+        assert.equal(call.arguments.at(states.length), undefined);
+        doc.free();
+    }
+    const doc = new DaxDocument('DIVIDE([Net], T[X].[Date])');
+    const [call] = doc.root.walk('CallExpression');
+    assert.deepEqual([...call.arguments.at(0).expression.walk('ReferenceUse')].map(r => r.text), ['[Net]']);
+    const [r] = doc.root.walk('ReferenceUse', { name: 'x' });
+    assert.deepEqual([r.member.text, r.qualifier.text], ['[X]', 'T']);
+    const [v] = doc.root.walk('VariationExpression');
+    assert.deepEqual([...v.suffix.walk('ReferenceUse')], []);
+    const slots = call.arguments;
+    doc.update('-1 + 2 * 3 IN {5}');
+    assert.throws(() => slots.at(0), { code: 'StaleRevision' });
+    const [expr] = doc.root.walk('MembershipExpression');
+    assert.equal(expr.left.right.operator.text, '*');
+    doc.free();
 });

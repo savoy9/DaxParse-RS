@@ -450,6 +450,19 @@ class LiveNode extends LiveView {
         this.#data = w.slice(7, 14);
     }
     sameNode(other: NodeView): boolean { return this.same(other); }
+    protected node(index: number, parent: LiveNode = this): NodeView {
+        parent.check();
+        return nodeView(parent.doc, native(parent.doc).child(parent.id, index));
+    }
+    protected token(index: number, parent: LiveNode = this): TokenView {
+        parent.check();
+        return tokenView(parent.doc, native(parent.doc).child(parent.id, index));
+    }
+    protected separated<T extends NodeView>(cast: (value: NodeView) => T, parent: LiveNode = this): Separated<T> {
+        parent.check();
+        return new Separated(() => { parent.check(); return Math.floor((parent.#data[6] - 1) / 2); },
+            i => cast(parent.node(i * 2 + 1)));
+    }
     get fullSpan(): Span { this.check(); return { start: this.#data[0], length: this.#data[1] }; }
     get containsDiagnostics(): boolean { this.check(); return !!this.#data[2]; }
     get containsRecovery(): boolean { this.check(); return !!this.#data[3]; }
@@ -461,7 +474,7 @@ class LiveNode extends LiveView {
         this.check();
         return this.#data[5] ? tokenView(this.doc, this.#data[5]) : undefined;
     }
-    *#iterate<T>(mode: number, make: (doc: DaxDocument, id: number) => T,
+    *#iterate<T>(mode: number, make: (doc: DaxDocument, id: number, cursor: wasm.Cursor) => T,
                  kind = 0, name?: string): IterableIterator<T> {
         this.check();
         const cursor = native(this.doc).cursor(this.id, mode, kind, name);
@@ -470,7 +483,7 @@ class LiveNode extends LiveView {
                 this.check();
                 const id = native(this.doc).advance(cursor);
                 if (!id) return;
-                yield make(this.doc, id);
+                yield make(this.doc, id, cursor);
             }
         } finally { cursor.free(); }
     }
@@ -480,7 +493,7 @@ class LiveNode extends LiveView {
             (name !== undefined && (!kind || !namedKinds.has(kind) || typeof name !== 'string'))) {
             throw coded(new RangeError('Invalid syntax filter'), 'InvalidOptions');
         }
-        return this.#iterate(mode, nodeView, kind === undefined ? 0 : filters.get(kind),
+        return this.#iterate(mode, kind === 'ReferenceUse' ? referenceView : nodeView, kind === undefined ? 0 : filters.get(kind),
             name === undefined ? undefined : text(name));
     }
     get children(): IterableIterator<NodeView> { return this.#nodes(2); }
@@ -496,26 +509,112 @@ export type NodeView = LiveNode;
 
 class LiveName extends LiveNode {
     get name(): string { this.check(); return native(this.doc).decoded_name(this.id)!; }
+    get qualifier(): LiveName | undefined { return this.kind === 'QualifiedName' ? asName(this.node(0)) : undefined; }
+    get member(): LiveName { return this.kind === 'QualifiedName' ? asName(this.node(1)) : this; }
+}
+
+function asName(n: NodeView): LiveName {
+    if (!(n instanceof LiveName)) throw new Error('Expected name');
+    return n;
+}
+
+class ReferenceUse extends LiveName {
+    constructor(doc: DaxDocument, id: number, kind: string, w: Uint32Array,
+                private readonly candidate: Reference['kind'], private readonly binding: number) {
+        super(doc, id, kind, w);
+    }
+    get referenceKind(): Reference['kind'] { this.check(); return this.candidate; }
+    get declaration(): NodeView | undefined { this.check(); return this.binding ? nodeView(this.doc, this.binding) : undefined; }
+}
+function referenceView(doc: DaxDocument, id: number, cursor: wasm.Cursor): ReferenceUse {
+    const handle = native(doc);
+    const kind = refKinds[handle.reference_kind(cursor)], decl = handle.declaration(cursor);
+    const w = reply(handle.node_info(id));
+    return new ReferenceUse(doc, id, label(w[5], w[6]), w, kind, decl);
+}
+
+class Argument extends LiveNode {
+    get expression(): NodeView | undefined { return this.kind === 'OmittedArgument' ? undefined : this.node(0); }
+    get state(): 'Omitted' | 'Missing' | 'Recovered' | 'Present' {
+        const expr = this.expression;
+        if (!expr) return 'Omitted';
+        if (expr.kind === 'MissingExpression') return 'Missing';
+        return this.containsRecovery ? 'Recovered' : 'Present';
+    }
+}
+
+class Separated<T> implements Iterable<T> {
+    constructor(private readonly size: () => number, private readonly item: (i: number) => T) {}
+    get length(): number { return this.size(); }
+    at(i: number): T | undefined {
+        const length = this.length;
+        if (i < 0) i += length;
+        return Number.isInteger(i) && i >= 0 && i < length ? this.item(i) : undefined;
+    }
+    *[Symbol.iterator](): IterableIterator<T> {
+        for (let i = 0; i < this.length; i++) yield this.item(i);
+    }
 }
 
 // BEGIN generated syntax
+class Call extends LiveNode {
+    get callee(): LiveName { return asName(this.node(0)); }
+    get open(): TokenView { return this.token(0, this.node(1)); }
+    get arguments(): Separated<Argument> { return this.separated(n => { if (!(n instanceof Argument)) throw new Error('Expected Argument'); return n; }, this.node(1)); }
+    get close(): TokenView { return this.token(-1, this.node(1)); }
+}
+
+class Literal extends LiveNode {
+    get literal(): TokenView { return this.token(0); }
+}
+
+class Variation extends LiveNode {
+    get base(): LiveName { return asName(this.node(0)); }
+    get dot(): TokenView { return this.token(1); }
+    get suffix(): LiveName { return asName(this.node(2)); }
+}
+
+class Unary extends LiveNode {
+    get operator(): TokenView { return this.token(0); }
+    get operand(): NodeView { return this.node(1); }
+}
+
+class Parentheses extends LiveNode {
+    get open(): TokenView { return this.token(0); }
+    get expression(): NodeView { return this.node(1); }
+    get close(): TokenView { return this.token(2); }
+}
+
+class Binary extends LiveNode {
+    get left(): NodeView { return this.node(0); }
+    get operator(): TokenView { return this.token(1); }
+    get right(): NodeView { return this.node(2); }
+}
+
+class Membership extends LiveNode {
+    get left(): NodeView { return this.node(0); }
+    get operator(): TokenView { return this.token(1); }
+    get right(): NodeView { return this.node(2); }
+}
+
 interface SyntaxMap {
     Name: LiveName;
-    ParenthesizedExpression: NodeView;
-    PrefixUnaryExpression: NodeView;
-    BinaryExpression: NodeView;
-    MembershipExpression: NodeView;
-    CallExpression: NodeView;
-    LiteralExpression: NodeView;
-    VariationExpression: NodeView;
+    ReferenceUse: ReferenceUse;
+    ParenthesizedExpression: Parentheses;
+    PrefixUnaryExpression: Unary;
+    BinaryExpression: Binary;
+    MembershipExpression: Membership;
+    CallExpression: Call;
+    LiteralExpression: Literal;
+    VariationExpression: Variation;
     IdentifierName: LiveName;
     QuotedName: LiveName;
     BracketedName: LiveName;
     QualifiedName: LiveName;
     DottedName: LiveName;
     ArgumentList: NodeView;
-    Argument: NodeView;
-    OmittedArgument: NodeView;
+    Argument: Argument;
+    OmittedArgument: Argument;
     VariableExpression: NodeView;
     VariableDeclaration: NodeView;
     ReturnClause: NodeView;
@@ -557,7 +656,7 @@ interface SyntaxMap {
     UnknownStatement: NodeView;
 }
 const filters = new Map<string, number>([
-    ['Name', 1],
+    ['Name', 1], ['ReferenceUse', 2],
     ['ParenthesizedExpression', 2000],
     ['PrefixUnaryExpression', 2001],
     ['BinaryExpression', 2002],
@@ -614,14 +713,23 @@ const filters = new Map<string, number>([
     ['UnknownStatement', 4002],
 ]);
 const constructors = new Map<string, typeof LiveNode>([
+    ['CallExpression', Call],
+    ['LiteralExpression', Literal],
+    ['VariationExpression', Variation],
+    ['PrefixUnaryExpression', Unary],
+    ['ParenthesizedExpression', Parentheses],
+    ['BinaryExpression', Binary],
+    ['MembershipExpression', Membership],
     ['IdentifierName', LiveName],
     ['QuotedName', LiveName],
     ['BracketedName', LiveName],
     ['QualifiedName', LiveName],
     ['DottedName', LiveName],
+    ['Argument', Argument],
+    ['OmittedArgument', Argument],
 ]);
-type NamedKind = 'Name' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName';
-const namedKinds = new Set<string>(['Name', ...constructors.keys()]);
+type NamedKind = 'Name' | 'ReferenceUse' | 'CallExpression' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName';
+const namedKinds = new Set<string>(['Name', 'ReferenceUse', 'CallExpression', 'IdentifierName', 'QuotedName', 'BracketedName', 'QualifiedName', 'DottedName']);
 // END generated syntax
 
 export function parse(source: string, options?: ParseOptions): ParseResult {

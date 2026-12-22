@@ -312,7 +312,9 @@ impl ParseArena {
                     | N::BracketedName
                     | N::IdentifierName
                     | N::DottedName => {
-                        if let Some(reference) = self.name_reference(node, source, &scope) {
+                        if let Some(reference) =
+                            self.name_reference(node, source, |name| scope.lookup(name, |s| s))
+                        {
                             return Some(reference);
                         }
                         continue;
@@ -324,11 +326,11 @@ impl ParseArena {
         })
     }
 
-    fn name_reference<'a>(
+    pub(crate) fn name_reference<'a>(
         &self,
         node: NodeId,
         source: &'a str,
-        scope: &Scope<&str>,
+        lookup: impl FnOnce(&str) -> Option<NodeId>,
     ) -> Option<Reference<'a>> {
         use ReferenceKind::*;
         let value = |n| {
@@ -368,15 +370,15 @@ impl ParseArena {
             match n.kind {
                 N::QualifiedName => Column,
                 N::BracketedName => Measure,
-                N::IdentifierName if scope.len != 0 => {
-                    declaration = scope.lookup(&name, |s| s);
+                N::IdentifierName => {
+                    declaration = lookup(&name);
                     if declaration.is_some() {
                         Variable
                     } else {
                         Table
                     }
                 }
-                N::IdentifierName | N::QuotedName => Table,
+                N::QuotedName => Table,
                 _ => return None,
             }
         };

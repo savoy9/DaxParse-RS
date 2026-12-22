@@ -47,6 +47,15 @@ token's leading trivia, spelling and trailing trivia once to reproduce the input
 Offsets count bytes in Rust and UTF-16 units in both bindings. Python's
 `dax_parse.text.to_index` and `to_utf16` convert Python string indices.
 
+Walk `Call` (`"CallExpression"` in TS) and index `arguments` with Rust
+`.get(i)`, Python `[i]` or TS `.at(i)`. An `Omitted` slot has no expression;
+`Missing` retains a zero-width expression, `Recovered` a damaged one, and
+`Present` a normal expression. `F()` has no slots. Inspect `left`, `operator`,
+`right` and `operand` rather than guessing precedence from source text.
+`walk(ReferenceUse)` projects only actual uses in this subtree. `T[X].[Date]`
+has a single use: `T[X]`, with qualifier `T` and member `[X]`. Neither part
+nor the suffix is another use. `references()` returns detached records.
+
 Keep `nodeAtUtf16` for a detached point record: it uses one native call,
 whereas `tokenAt(offset).parent` resolves the point, token and parent. Keep
 `syntaxFacts(offset)` for existing callers; the live equivalent is

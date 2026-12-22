@@ -267,6 +267,15 @@ impl DaxDocument {
     pub fn advance(&self, cursor: &mut Cursor) -> u32 {
         cursor.0.advance(&self.arena, self.buffer.source())
     }
+    pub fn reference_kind(&self, cursor: &Cursor) -> u32 {
+        cursor.0.reference
+    }
+    pub fn declaration(&self, cursor: &Cursor) -> u32 {
+        cursor.0.declaration
+    }
+    pub fn child(&self, id: u32, index: i32) -> u32 {
+        views::child(&self.arena, node(id), index)
+    }
     pub fn node_info(&mut self, id: u32) -> usize {
         self.wire
             .live_node(&self.arena, self.buffer.text(), node(id))

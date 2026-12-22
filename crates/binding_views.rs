@@ -18,6 +18,9 @@ pub fn token_key(id: TokenId) -> u32 {
 }
 
 pub struct Cursor {
+    references: Option<dax_core::syntax::ReferenceCursor>,
+    pub reference: u32,
+    pub declaration: u32,
     next: Option<NodeId>,
     stack: Vec<(NodeId, usize)>,
     mode: u32,
@@ -48,6 +51,10 @@ impl Cursor {
             stack.push((start, 0));
         }
         Self {
+            references: (kind == 2)
+                .then(|| dax_core::syntax::ReferenceCursor::new(start, mode == ANCESTORS)),
+            reference: 0,
+            declaration: 0,
             next,
             stack,
             mode,
@@ -71,6 +78,20 @@ impl Cursor {
     }
 
     pub fn advance(&mut self, tree: &ParseArena, source: &str) -> u32 {
+        if let Some(references) = &mut self.references {
+            while let Some(r) = references.advance(tree, source) {
+                if self
+                    .name
+                    .as_ref()
+                    .is_none_or(|n| r.name.eq_ignore_ascii_case(n))
+                {
+                    self.reference = r.kind as u32;
+                    self.declaration = r.declaration.map_or(0, node_key);
+                    return node_key(r.node);
+                }
+            }
+            return 0;
+        }
         while let Some(c) = self.step(tree) {
             let Some(id) = c.node() else {
                 if self.mode == TOKENS {
@@ -97,6 +118,7 @@ impl Cursor {
                         | N::DottedName
                         | N::QualifiedName
                 ),
+                3 => matches!(n.kind, N::Argument | N::OmittedArgument),
                 k => n.kind as u32 == k,
             };
             if matches
@@ -111,4 +133,16 @@ impl Cursor {
         }
         0
     }
+}
+pub fn child(tree: &ParseArena, id: NodeId, index: i32) -> u32 {
+    let children = tree.children(id);
+    let pos = if index < 0 {
+        children.len().wrapping_add_signed(index as isize)
+    } else {
+        index as usize
+    };
+    children.get(pos).map_or(0, |c| {
+        c.node()
+            .map_or_else(|| token_key(c.token().unwrap()), node_key)
+    })
 }

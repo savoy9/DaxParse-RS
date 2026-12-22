@@ -80,6 +80,9 @@ class Document:
         except (OverflowError, ValueError) as exc:
             raise _error("InvalidRange", "invalid UTF-16 offset") from exc
 
+    def references(self):
+        return self._handle.references()
+
     def snapshot(self):
         other = object.__new__(Document)
         other._handle = self._handle.snapshot()

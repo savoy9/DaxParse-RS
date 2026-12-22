@@ -14,3 +14,10 @@ FormulaDefinition	MEASURE T[X] = 1	true
 Expression	/*😀*/F(1,	false
 Expression	1 garbage	false
 Expression	/*😀*/[A]]b]	true
+Expression	F()	true
+Expression	F(1,,3)	true
+Expression	F(1,	false
+Expression	F(1+,2)	false
+Expression	DIVIDE([Net], [Units])	true
+Expression	T[X].[Date]	true
+Expression	-1 + 2 * 3 IN {5}	true

@@ -1,10 +1,8 @@
 """Live, revision-bound views. Iterate with walk() or ancestors()."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Iterator, NamedTuple, Optional, Type, TypeVar, overload
+from typing import Generic, Iterator, NamedTuple, Optional, Type, TypeVar, overload
 
-if TYPE_CHECKING:
-    from .document import Document
 
 
 class DocumentError(Exception):
@@ -98,6 +96,12 @@ _T = TypeVar("_T", bound="NodeView")
 
 
 class NodeView(_View):
+    def _node(self, i):
+        return _node(self._doc, self._check().child(self._id, i))
+
+    def _token(self, i):
+        return _token(self._doc, self._check().child(self._id, i))
+
     @property
     def full_span(self) -> Span:
         self._check()
@@ -134,7 +138,10 @@ class NodeView(_View):
 
         def matches():
             while key := self._check().advance(cursor):
-                yield (_token if mode == 3 else _node)(self._doc, key)
+                if view is ReferenceUse:
+                    yield _node(self._doc, key, native.reference(cursor))
+                else:
+                    yield (_token if mode == 3 else _node)(self._doc, key)
 
         return matches()
 
@@ -165,13 +172,75 @@ class Name(NodeView):
     def name(self) -> str:
         return self._check().decoded_name(self._id)
 
+    @property
+    def qualifier(self) -> Optional[Name]:
+        return self._node(0) if self.kind == "QualifiedName" else None
 
-def _node(doc, key):
+    @property
+    def member(self) -> Name:
+        return self._node(1) if self.kind == "QualifiedName" else self
+
+
+class ReferenceUse(Name):
+    @property
+    def reference_kind(self) -> str:
+        self._check()
+        return ("Table", "Column", "Measure", "Function", "Variable", "Parameter")[self._ref[0]]
+
+    @property
+    def declaration(self) -> Optional[NodeView]:
+        self._check()
+        return _node(self._doc, self._ref[1])
+
+
+class Argument(NodeView):
+    @property
+    def expression(self) -> Optional[NodeView]:
+        return None if self.kind == "OmittedArgument" else self._node(0)
+
+    @property
+    def state(self) -> str:
+        expr = self.expression
+        if expr is None:
+            return "Omitted"
+        if expr.kind == "MissingExpression":
+            return "Missing"
+        return "Recovered" if self.contains_recovery else "Present"
+
+
+class Separated(Generic[_T]):
+    def __init__(self, node):
+        self._list = node
+
+    def __len__(self) -> int:
+        self._list._check()
+        return (self._list._data[9] - 1) // 2
+
+    def __getitem__(self, index: int) -> _T:
+        size = len(self)
+        if index < 0:
+            index += size
+        if not 0 <= index < size:
+            raise IndexError(index)
+        return self._list._node(index * 2 + 1)
+
+    def __iter__(self) -> Iterator[_T]:
+        for i in range(len(self)):
+            yield self[i]
+        self._list._check()
+
+
+def _node(doc, key, reference=None):
     if not key:
         return None
     data = doc._handle.node_info(key)
     kind, cls = _kinds[data[0]]
-    return cls(doc, key, kind, Span(*data[1:3]), data)
+    if reference is not None:
+        cls = ReferenceUse
+    result = cls(doc, key, kind, Span(*data[1:3]), data)
+    if reference is not None:
+        result._ref = reference
+    return result
 
 
 def _token(doc, key):
@@ -182,24 +251,122 @@ def _token(doc, key):
 
 
 # BEGIN generated syntax
-_filters = {NodeView: 0, Name: 1}
-_named = {Name}
+class Call(NodeView):
+    @property
+    def callee(self) -> Name:
+        return self._node(0)
+
+    @property
+    def open(self) -> Token:
+        return self._node(1)._token(0)
+
+    @property
+    def arguments(self) -> Separated[Argument]:
+        return Separated(self._node(1))
+
+    @property
+    def close(self) -> Token:
+        return self._node(1)._token(-1)
+
+
+class Literal(NodeView):
+    @property
+    def literal(self) -> Token:
+        return self._token(0)
+
+
+class Variation(NodeView):
+    @property
+    def base(self) -> Name:
+        return self._node(0)
+
+    @property
+    def dot(self) -> Token:
+        return self._token(1)
+
+    @property
+    def suffix(self) -> Name:
+        return self._node(2)
+
+
+class Unary(NodeView):
+    @property
+    def operator(self) -> Token:
+        return self._token(0)
+
+    @property
+    def operand(self) -> NodeView:
+        return self._node(1)
+
+
+class Parentheses(NodeView):
+    @property
+    def open(self) -> Token:
+        return self._token(0)
+
+    @property
+    def expression(self) -> NodeView:
+        return self._node(1)
+
+    @property
+    def close(self) -> Token:
+        return self._token(2)
+
+
+class Binary(NodeView):
+    @property
+    def left(self) -> NodeView:
+        return self._node(0)
+
+    @property
+    def operator(self) -> Token:
+        return self._token(1)
+
+    @property
+    def right(self) -> NodeView:
+        return self._node(2)
+
+
+class Membership(NodeView):
+    @property
+    def left(self) -> NodeView:
+        return self._node(0)
+
+    @property
+    def operator(self) -> Token:
+        return self._token(1)
+
+    @property
+    def right(self) -> NodeView:
+        return self._node(2)
+
+
+_filters = {NodeView: 0, Name: 1, ReferenceUse: 2, Argument: 3,
+            Call: 2004,
+            Literal: 2005,
+            Variation: 2006,
+            Unary: 2001,
+            Parentheses: 2000,
+            Binary: 2002,
+            Membership: 2003,
+            }
+_named = {Name, ReferenceUse, Call}
 _kinds = {
-    2000: ("ParenthesizedExpression", NodeView),
-    2001: ("PrefixUnaryExpression", NodeView),
-    2002: ("BinaryExpression", NodeView),
-    2003: ("MembershipExpression", NodeView),
-    2004: ("CallExpression", NodeView),
-    2005: ("LiteralExpression", NodeView),
-    2006: ("VariationExpression", NodeView),
+    2000: ("ParenthesizedExpression", Parentheses),
+    2001: ("PrefixUnaryExpression", Unary),
+    2002: ("BinaryExpression", Binary),
+    2003: ("MembershipExpression", Membership),
+    2004: ("CallExpression", Call),
+    2005: ("LiteralExpression", Literal),
+    2006: ("VariationExpression", Variation),
     2200: ("IdentifierName", Name),
     2201: ("QuotedName", Name),
     2202: ("BracketedName", Name),
     2203: ("QualifiedName", Name),
     2204: ("DottedName", Name),
     2300: ("ArgumentList", NodeView),
-    2301: ("Argument", NodeView),
-    2302: ("OmittedArgument", NodeView),
+    2301: ("Argument", Argument),
+    2302: ("OmittedArgument", Argument),
     2400: ("VariableExpression", NodeView),
     2401: ("VariableDeclaration", NodeView),
     2402: ("ReturnClause", NodeView),

@@ -1,4 +1,46 @@
+use dax_core::syntax::{Call, ReferenceUse, SlotState::*};
 use dax_core::{Document, DocumentError, ParseOptions, SourceKind::*};
+
+#[test]
+fn slot_state_and_context() {
+    for (source, states) in [
+        ("F()", vec![]),
+        ("F(1,,3)", vec![Present, Omitted, Present]),
+        ("F(1,", vec![Present, Missing]),
+        ("F(1+,2)", vec![Recovered, Present]),
+    ] {
+        let doc = Document::parse(source.into(), Default::default()).unwrap();
+        let args = doc
+            .root()
+            .walk::<Call>()
+            .named("f")
+            .next()
+            .unwrap()
+            .arguments();
+        assert_eq!(args.iter().map(|a| a.state()).collect::<Vec<_>>(), states);
+        assert!(args.get(args.len()).is_none());
+    }
+    let doc = Document::parse("DIVIDE([Net], T[X].[Date])".into(), Default::default()).unwrap();
+    let call = doc.root().walk::<Call>().next().unwrap();
+    let first = call.arguments().get(0).unwrap().expression().unwrap();
+    let uses = first.walk::<ReferenceUse>().collect::<Vec<_>>();
+    assert_eq!(uses.len(), 1);
+    assert_eq!(uses[0].text(), "[Net]");
+    let r = doc.root().walk::<ReferenceUse>().named("x").next().unwrap();
+    assert_eq!(r.member().text(), "[X]");
+    assert_eq!(r.qualifier().unwrap().text(), "T");
+    assert_eq!(r.member().walk::<ReferenceUse>().count(), 0);
+    assert_eq!(
+        doc.root()
+            .walk::<dax_core::syntax::Variation>()
+            .next()
+            .unwrap()
+            .suffix()
+            .walk::<ReferenceUse>()
+            .count(),
+        0
+    );
+}
 
 #[test]
 fn independent_revisions_and_strict_diagnostics() {
@@ -40,6 +82,16 @@ fn independent_revisions_and_strict_diagnostics() {
             }
         }
         assert_eq!(rebuilt, doc.source());
+        let spans: Vec<_> = doc
+            .root()
+            .walk::<ReferenceUse>()
+            .map(|r| r.span())
+            .collect();
+        assert_eq!(
+            spans,
+            doc.references().iter().map(|r| r.span).collect::<Vec<_>>(),
+            "{row}"
+        );
         assert_eq!(doc.source().as_ptr(), ptr);
         assert_eq!(doc.is_valid(), valid, "{row}");
         doc.update(doc.source().to_owned()).unwrap();

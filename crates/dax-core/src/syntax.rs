@@ -2,10 +2,44 @@
 use crate::{
     Document, DocumentError, NodeId, NodeKind, TextSpan, TokenId, TokenKind, TokenState, TriviaKind,
 };
+use crate::{ParseArena, Reference, ReferenceKind, references::Scope};
 use alloc::borrow::Cow;
+use alloc::{string::String, vec::Vec};
 use core::{iter, ptr};
 
+macro_rules! projection {
+    ($name:ident, $($kind:ident)|+) => {
+        #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+        pub struct $name<'a>(pub(super) NodeView<'a>);
+        impl<'a> core::ops::Deref for $name<'a> {
+            type Target=NodeView<'a>;
+            fn deref(&self)->&Self::Target { &self.0 }
+        }
+        impl<'a> View<'a> for $name<'a> {
+            fn select(node:NodeView<'a>,ancestors:bool)->impl Iterator<Item=Self>+'a {
+                NodeView::select(node,ancestors).filter(|n|matches!(n.kind(),$(NodeKind::$kind)|+)).map(Self)
+            }
+        }
+    }
+}
+mod generated;
+pub use generated::*;
+mod expressions;
+pub use expressions::*;
+
 impl Document {
+    /// Historical values without arena identities.
+    pub fn references(&self) -> Vec<ReferenceRecord> {
+        self.arena()
+            .references(self.source())
+            .map(|r| ReferenceRecord {
+                kind: r.kind,
+                name: r.name.into_owned(),
+                qualifier: r.qualifier.map(Cow::into_owned),
+                span: self.arena().trimmed_span(r.node),
+            })
+            .collect()
+    }
     pub fn root(&self) -> NodeView<'_> {
         NodeView {
             doc: self,
@@ -90,6 +124,21 @@ impl<'a> View<'a> for NodeView<'a> {
 }
 
 impl<'a> NodeView<'a> {
+    fn node(self, index: usize) -> Self {
+        Self {
+            id: self.doc.arena().children(self.id)[index].node().unwrap(),
+            ..self
+        }
+    }
+    fn token(self, index: usize) -> TokenView<'a> {
+        TokenView {
+            doc: self.doc,
+            id: self.doc.arena().children(self.id)[index].token().unwrap(),
+        }
+    }
+    fn width(self) -> usize {
+        self.doc.arena().children(self.id).len()
+    }
     pub fn kind(self) -> NodeKind {
         self.doc.arena().nodes[self.id.index()].kind
     }
