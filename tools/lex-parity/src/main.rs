@@ -173,9 +173,9 @@ fn main() {
             (66_981, 100_000, 41_811, 2)
         }
     );
-    assert_eq!(extensions, if parser { 19 } else { 0 });
+    assert_eq!(extensions, if parser { 19 + 6 } else { 0 });
     println!(
-        "{fixtures} fixtures, {fuzz}/{generated} fuzz ({} unpaired), {boundaries} boundaries: {extensions} VAR operand exceptions, rest identical",
+        "{fixtures} fixtures, {fuzz}/{generated} fuzz ({} unpaired), {boundaries} boundaries: {extensions} grammar exceptions, rest identical",
         generated - fuzz
     );
 }

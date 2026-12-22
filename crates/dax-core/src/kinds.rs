@@ -208,7 +208,7 @@ macro_rules! diagnostics {
                 match self { $(Self::$name => $code),+ }
             }
 
-            /// English v1.0.1 wording. All lexer and parser defaults are literal,
+            /// English wording. All lexer and parser defaults are literal,
             /// with no source-dependent substitutions.
             pub const fn default_message(self) -> &'static str {
                 match self { $(Self::$name => $message),+ }
@@ -265,6 +265,9 @@ diagnostics! {
     AtExpected => "DAXP1204", "AT expected after START.",
     UnknownQueryStatement => "DAXP1205", "Unexpected statement in query.",
     VisualShapeKeywordExpected => "DAXP1206", "VISUAL SHAPE expected after WITH.",
+    QualifiedDefinitionNameExpected => "DAXP1207", "MEASURE and COLUMN require a table-qualified name such as 'Table'[Name].",
+    TableNameExpected => "DAXP1208", "TABLE requires a bare or single-quoted table name.",
+    FunctionNameExpected => "DAXP1209", "FUNCTION requires a bare or dotted function name.",
 }
 
 impl DiagCode {
@@ -277,9 +280,18 @@ impl DiagCode {
 }
 
 #[test]
-fn all_diagnostic_defaults_match_the_oracle() {
+fn pinned_diagnostic_defaults_match_the_oracle() {
     let mut rows = include_str!("../fixtures/messages.tsv").lines().skip(1);
-    for &code in DiagCode::ALL {
+    let (pinned, extensions) = DiagCode::ALL.split_at(44);
+    assert_eq!(
+        extensions,
+        [
+            DiagCode::QualifiedDefinitionNameExpected,
+            DiagCode::TableNameExpected,
+            DiagCode::FunctionNameExpected,
+        ]
+    );
+    for &code in pinned {
         let expected = rows.next().unwrap();
         assert_eq!(
             alloc::format!(

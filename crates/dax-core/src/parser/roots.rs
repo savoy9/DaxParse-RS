@@ -74,20 +74,17 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             N::MeasureDefinition | N::ColumnDefinition => self.peek(1) == BracketedIdentifierToken,
             _ => false,
         };
-        match self.kind() {
-            BracketedIdentifierToken => {
-                self.atom(N::BracketedName);
-                return;
-            }
-            QuotedIdentifierToken => {
-                self.atom(N::QuotedName);
-            }
+        let token = self.kind();
+        let span = self.span();
+        let name = match token {
+            BracketedIdentifierToken => self.atom(N::BracketedName),
+            QuotedIdentifierToken => self.atom(N::QuotedName),
             k if k == IdentifierToken || (k == TotalKeyword && total) => {
                 if definition == N::FunctionDefinition {
                     self.name();
                     return;
                 }
-                self.atom(N::IdentifierName);
+                self.atom(N::IdentifierName)
             }
             _ => {
                 self.missing_token(
@@ -97,10 +94,20 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 self.finish_fixed::<1>(mark, N::IdentifierName);
                 return;
             }
-        }
-        if qualified && self.kind() == BracketedIdentifierToken {
+        };
+        if qualified && token != BracketedIdentifierToken && self.kind() == BracketedIdentifierToken
+        {
             self.atom(N::BracketedName);
             self.finish_fixed::<2>(mark, N::QualifiedName);
+        } else if self.defining {
+            // Keep the original name node for editors, even when its form is invalid.
+            let code = match definition {
+                N::MeasureDefinition | N::ColumnDefinition => D::QualifiedDefinitionNameExpected,
+                N::TableDefinition if token == BracketedIdentifierToken => D::TableNameExpected,
+                N::FunctionDefinition => D::FunctionNameExpected,
+                _ => return,
+            };
+            self.diagnose(Owner::Node(name), code, span);
         }
     }
 

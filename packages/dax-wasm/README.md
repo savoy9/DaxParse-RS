@@ -64,7 +64,7 @@ document when its buffer closes. TypeScript 5.2+ callers can also use
 `formatDiagnostics` adds the parser's English messages and exclusive end
 positions to `parse`, `lex` or `doc.diagnostics()` results. Pass the **same
 source revision** (for a document, `doc.render()`). No parsing, grouping or
-editing occurs. `diagnosticCatalog()` returns a fresh array of all 44
+editing occurs. `diagnosticCatalog()` returns a fresh array of all 47
 `{ code, severity, message }` defaults after `init()`.
 
 ```ts

@@ -3,6 +3,76 @@ use dax_core::{
 };
 
 #[test]
+fn query_target_errors_preserve_the_declaration_and_next_statement() {
+    let options = ParseOptions {
+        source_kind: SourceKind::Query,
+        ..Default::default()
+    };
+    for (entity, target, rhs, code) in [
+        ("MEASURE", "bad", "1", "DAXP1207"),
+        ("MEASURE", "[bad]", "1", "DAXP1207"),
+        ("MEASURE", "'bad'", "1", "DAXP1207"),
+        ("COLUMN", "bad", "1", "DAXP1207"),
+        ("COLUMN", "[bad]", "1", "DAXP1207"),
+        ("COLUMN", "'bad'", "1", "DAXP1207"),
+        ("TABLE", "[bad]", "{1}", "DAXP1208"),
+        ("FUNCTION", "[bad]", "() => 1", "DAXP1209"),
+        ("FUNCTION", "'bad'", "() => 1", "DAXP1209"),
+    ] {
+        let src = format!("DEFINE {entity} {target} = {rhs} EVALUATE {{1}}");
+        let tree = parse(&src, options);
+        let root = tree.root().unwrap();
+        assert_eq!(tree.to_full_string(root, &src), src);
+        let [issue] = tree.diagnostics.as_slice() else {
+            panic!("{src}: {:?}", tree.diagnostics);
+        };
+        assert_eq!(issue.code.as_str(), code);
+        assert_eq!(issue.span.text(&src), target);
+        let section = tree.children(root)[0].node().unwrap();
+        let decl = tree
+            .declaration(tree.declarations(section).next().unwrap())
+            .unwrap();
+        assert_eq!(tree.trimmed_span(decl.name.node().unwrap()), issue.span);
+        assert_eq!(tree.trimmed_span(decl.initializer.unwrap()).text(&src), rhs);
+        let statement = tree.children(root)[1].node().unwrap();
+        assert_eq!(tree.nodes[statement.index()].kind, N::EvaluateStatement);
+        let mut validation = dax_core::ParseArena::default();
+        dax_core::validate_into(&src, options, &mut validation);
+        assert_eq!(validation.diagnostics, tree.diagnostics);
+    }
+}
+
+#[test]
+fn query_qualification_does_not_require_binding_or_apply_to_standalone_formulas() {
+    for (source_kind, src) in [
+        (
+            SourceKind::Query,
+            "DEFINE MEASURE T[bad] = 1 COLUMN 'T'[c] = 1 EVALUATE {[bad]}",
+        ),
+        (
+            SourceKind::Query,
+            "DEFINE MEASURE 'T' /* trivia */ [bad] = 1 COLUMN T[c] = 1 EVALUATE {1}",
+        ),
+        (
+            SourceKind::Query,
+            "DEFINE TABLE 'T' = {1} TABLE S = {2} VAR v = 1 FUNCTION F.X = () => 1 EVALUATE S",
+        ),
+        (SourceKind::FormulaDefinition, "MEASURE [bad] = 1"),
+        (SourceKind::FormulaDefinition, "COLUMN bad = 1"),
+        (SourceKind::FormulaDefinition, "TABLE [bad] = {1}"),
+    ] {
+        let tree = parse(
+            src,
+            ParseOptions {
+                source_kind,
+                ..Default::default()
+            },
+        );
+        assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
+    }
+}
+
+#[test]
 fn var_operand_owns_the_entire_return_expression() {
     for prefix in ["3 +", "3 *", "3 &&", "3 =", "3 IN", "3 ^", "-", "+", "NOT"] {
         let src = format!("{prefix} VAR x = 4 RETURN x + 1");
