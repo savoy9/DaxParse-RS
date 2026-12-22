@@ -25,6 +25,7 @@ fn main() {
     assert!(tree.diagnostics().next().is_none());
     assert_eq!(tree.to_full_string(tree.root().unwrap(), source), source);
     assert_eq!(tree.references(source).next().unwrap().name, "x");
+    assert_eq!(dax_core::DiagCode::ALL.len(), 44);
     assert!(dax_core::parse("SUM(", Default::default()).diagnostics().next().is_some());
 }
 EOF
@@ -48,7 +49,14 @@ assert dax.validate(source)["valid"] and not dax.validate("SUM(")["valid"]
 ref, = dax.extract_references(source)
 assert (ref["start"], ref["length"]) == (7, 3)
 assert dax.apply_edits(source, [(7, 3, "[y]")]) == "/*\U0001f600*/ [y]"
+broken = "VAR Revenue = SUM(Sales[Amount])\r\nDIVIDE(Revenue, [Orders])"
+issues = dax.format_diagnostics(broken, dax.validate(broken)["diagnostics"], include_excerpt=True)
+assert any(d["code"] == "DAXP1080" and d["message"] == "RETURN expected after the variable declarations."
+           and d["excerpt"] for d in issues)
 PY
 uv pip install --python "$py" -r "$root/tools/release/requirements.txt"
-cp -r "$root/crates/dax-py/tests" .
-"$py" -I -m pytest -q tests
+# Preserve the catalog test's repository-relative lookup outside the checkout.
+mkdir -p crates/dax-py fixtures
+cp "$crate/fixtures/messages.tsv" fixtures/
+cp -r "$root/crates/dax-py/tests" crates/dax-py/
+"$py" -I -m pytest -q crates/dax-py/tests

@@ -7,6 +7,7 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 | Module | Use |
 |---|---|
 | [`dax-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
+| [`dax-diagnostics`](crates/dax-diagnostics) | Internal source-build helper for shared Python and WASM diagnostic ranges and excerpts |
 | [`dax-wasm`](packages/dax-wasm/README.md) | Typed browser/Node ESM, one-shot operations and reusable `DaxDocument` |
 | [`dax-py`](crates/dax-py/README.md) | CPython 3.9+ stable-ABI wheel, scalar helpers, Arrow columns and PySpark examples |
 | [`oracle`](oracle) | .NET 8 differential checks against the pinned [v1.0.1 contract](docs/v1.0.1-spec.md) |
@@ -19,6 +20,11 @@ All edits address the original revision.
 [Check C# syntax compatibility](docs/compatibility.md).
 The cookbook uses the release archives below, including the prebuilt WASM
 and wheel. No model or external dataset is required.
+
+**Unreleased:** [Diagnostic messages and source ranges](docs/api.md#diagnostic-details-unreleased)
+require a build of this checkout. The manifests still say `0.1.1`; the
+published archives have not changed. See [distribution and platform policy](docs/releases.md)
+for the build matrix and package checks.
 
 ## Install v0.1.1
 
@@ -51,8 +57,8 @@ npm install ./daxparse-wasm-0.1.1.tgz
 ```
 
 **Python** (standard CPython 3.9+, x86-64): in a virtual environment, install
-one wheel matching your system. For macOS, ARM, musl or older glibc, follow
-the [source build instructions](crates/dax-py/README.md) at tag `v0.1.1`.
+one wheel matching your system. For macOS, ARM, musl or older glibc, see
+the [source build options and older-tag caveat](docs/releases.md#consume-the-downloads).
 Only column operations need PyArrow 16+.
 
 ```sh

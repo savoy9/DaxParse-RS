@@ -12,13 +12,14 @@ uv pip install ./dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
 uv pip install ./dax_parse-0.1.1-cp39-abi3-win_amd64.whl
 ```
 
-To build from source, check out `v0.1.1` and build from `crates/dax-py` with Rust,
-`uv` and maturin. For example, on Linux:
+For the **unreleased** APIs below, build from `crates/dax-py` in the current
+checkout with Rust and `uv`. Use a fresh output directory and environment:
+the source and release still have the same version number. For example, on Linux:
 
 ```sh
 uv venv --python 3.13
 source .venv/bin/activate
-maturin build --release --locked -i python --out ../../target/wheels
+uvx --from maturin==1.12.6 maturin build --release --locked -i python --out ../../target/wheels
 uv pip install ../../target/wheels/dax_parse-*.whl 'pyarrow>=16' 'pytest>=8'
 python -m pytest -q tests
 python bench.py

@@ -101,8 +101,12 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
 
 ## Maintainer procedure
 
-1. Update every workspace package, the standalone downstream example and its
-   exact core requirement, both Cargo lockfiles, npm package and lockfile.
+1. Update every workspace package (including the internal `dax-diagnostics`
+   used by both bindings), the standalone downstream WASM example and its
+   exact core requirement, their Cargo lockfiles, and the WASM npm package and
+   lockfile. The core archive remains dependency-free. Leave the separate
+   [cookbook](../examples/cookbook/README.md) pinned to its published release
+   until deliberately retargeting it.
    Python derives its version from `dax-py`. Keep both packaged `LICENSE`
    copies identical to the root MIT text. Keep the crate's two diagnostic TSVs
    and their license in sync with `fixtures/` so extracted crate tests work
@@ -112,7 +116,10 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    pushes, `v*` tag pushes and empty dispatches only build and verify. The
    workflow compares the public pinned .NET oracle with both Rust replay
    streams, runs locked native and downstream builds, packs all bindings and
-   installs them in a temporary directory on each OS. No private corpus is
+   installs them in a temporary directory on each OS. It checks the
+   [unreleased signatures](source-signatures.md) against the new tarball and
+   wheel; refresh with `python docs/generate_signatures.py --source assets`
+   after building both in `assets`. No private corpus is
    needed. Linux supplies the common archives. The final artifact contains
    five packages and `SHA256SUMS`; inspect and verify it before proceeding.
 3. Before publishing, protect release tags and configure the `github-release`

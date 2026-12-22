@@ -10,6 +10,12 @@ are independent after setup. The full set uses Linux x86-64 (glibc 2.34+),
 edition 2024 Rust, Node 22.12+, Chrome, uv, CPython 3.12 and Java 17 or 21.
 You only need the tools for your recipe.
 
+For **unreleased** diagnostic formatting, use the separate
+[source-build examples](../../docs/api.md#diagnostic-details-unreleased).
+The [Node and browser](../../tools/release/consumer.mjs) and
+[Python](../../tools/release/smoke.sh) package checks exercise the missing
+`RETURN` example against new builds, not the archives used below.
+
 ## Setup
 
 Use GitHub CLI and GNU coreutils to download into a fresh directory and

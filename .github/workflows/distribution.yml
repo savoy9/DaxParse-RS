@@ -124,6 +124,8 @@ jobs:
       - name: Inspect packages and install them outside the checkout
         run: |
           python tools/release/verify.py --platform "${{ matrix.platform }}" assets
+          python docs/generate_signatures.py --source assets
+          git diff --exit-code -- docs/source-signatures.md
           bash tools/release/smoke.sh assets
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

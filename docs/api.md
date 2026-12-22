@@ -3,6 +3,9 @@
 [Install](../README.md#install-v011) · [Run the cookbook](../examples/cookbook/README.md) ·
 [Syntax compatibility](compatibility.md) · [Binding signatures](signatures.md)
 
+This guide describes the released packages except for the explicitly marked
+[source-build diagnostics](#diagnostic-details-unreleased).
+
 Choose **Rust** to walk or transform a complete syntax tree, **TypeScript**
 for a browser or Node editor, or **Python** to check a column of formulas.
 All three can check a single string. None evaluates DAX or verifies that
@@ -119,3 +122,20 @@ returns structs, `extract_references_arrow` lists of structs, and
 give arrays; column streams give `ChunkedArray`. Nulls stay null. Invalid
 syntax is report data for validation, but a failed transformation aborts
 the batch. Validate and separate invalid rows before renaming.
+
+## Diagnostic details (unreleased)
+
+Build the current checkout, not the v0.1.1 tag. The [source signatures](source-signatures.md)
+include the following additions; the [released signatures](signatures.md) do not.
+
+| API | Example and result |
+|---|---|
+| Rust | Iterate `DiagCode::ALL` in catalog order. Use `as_str()` for wire codes and `default_message()` for English text. |
+| [JavaScript](../packages/dax-wasm/README.md#diagnostic-details-source-build-unreleased) | After `init()`, call `diagnosticCatalog()` or `formatDiagnostics(source, parse(source).diagnostics, { includeExcerpt: true })`. |
+| [Python](../crates/dax-py/README.md#diagnostic-details-source-build-unreleased) | Call `diagnostic_catalog()` or `format_diagnostics(source, validate(source)["diagnostics"], include_excerpt=True)`. |
+
+Use the exact source revision that produced the diagnostics. The formatters
+preserve order and spans, adding messages, one-based line and UTF-16 column
+positions (exclusive end), and optionally a bounded excerpt with a relative
+highlight. Raw reports and Arrow schemas are unchanged. No hints, grouping
+or edits are produced.

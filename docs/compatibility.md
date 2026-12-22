@@ -40,8 +40,10 @@ The kind selects the root even on malformed input; it is not inferred.
 
 The [package release](../README.md#install-v011) and the upstream grammar tag
 are separate pins. Use matching release artifacts and their checksums;
-pin the Rust git tag and consumer lockfile if using Git. These pages describe
-that release, not a promise about future API stability, upgrade cadence or
+pin the Rust git tag and consumer lockfile if using Git. This matrix describes
+that release. [Source-only diagnostic helpers](api.md#diagnostic-details-unreleased)
+format the same raw codes and spans; they are not in the v0.1.1 packages.
+The matrix is not a promise about future API stability, upgrade cadence or
 automatic adoption of later C# or engine features. Check the selected tag's
 contract and package declarations when changing versions.
 
