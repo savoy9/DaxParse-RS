@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Generic, Iterator, NamedTuple, Optional, Sequence, Type, TypeVar, overload
 
 
-
 class DocumentError(Exception):
     def __init__(self, code: str):
         super().__init__(code)
@@ -66,12 +65,14 @@ class _View:
 
     @property
     def span(self) -> Span:
-        self._check()
+        handle = self._check()
+        if self._span is None:
+            self._span = Span(*handle.node_span(self._id))
         return self._span
 
     @property
     def text(self) -> str:
-        return self._check().spelling(*self._span)
+        return self._check().spelling(*self.span)
 
 
 class Trivia(_View):
@@ -89,7 +90,7 @@ class _Editable(_View):
             _source(replacement).encode("utf8")
         except UnicodeError as exc:
             raise _native_error(exc) from exc
-        return Edit._new(handle, self._revision, (*self._span, replacement))
+        return Edit._new(handle, self._revision, (*self.span, replacement))
 
 
 class Token(_Editable):
@@ -138,27 +139,27 @@ class NodeView(_Editable):
     @property
     def full_span(self) -> Span:
         self._check()
-        return Span(*self._data[3:5])
+        return Span(*self._data[2:4])
 
     @property
     def parent(self) -> Optional[NodeView]:
         self._check()
-        return _node(self._doc, self._data[5])
+        return _node(self._doc, self._data[4])
 
     @property
     def contains_diagnostics(self) -> bool:
         self._check()
-        return bool(self._data[6])
+        return bool(self._data[5])
 
     @property
     def contains_recovery(self) -> bool:
         self._check()
-        return bool(self._data[7])
+        return bool(self._data[6])
 
     @property
     def owner_token(self) -> Optional[Token]:
         self._check()
-        return _token(self._doc, self._data[8])
+        return _token(self._doc, self._data[7])
 
     def _direct(self, kind):
         return self._iterate(2, kind=kind)
@@ -167,10 +168,15 @@ class NodeView(_Editable):
         native = self._check()
         if view is None:
             view = NodeView
-        if view not in _filters or (name is not None and (view not in _named or not isinstance(name, str))):
+        if not isinstance(view, type) or view not in _filters or (
+                name is not None and (view not in _named or not isinstance(name, str))):
             from .document import _error
             raise _error("InvalidOptions", "invalid syntax filter")
-        cursor = native.cursor(self._id, mode, _filters[view] if kind is None else kind, name)
+        try:
+            cursor = native.cursor(self._id, mode, _filters[view] if kind is None else kind, name)
+        except UnicodeError as exc:
+            from .document import _native_error
+            raise _native_error(exc) from exc
 
         def matches():
             while key := self._check().advance(cursor):
@@ -236,12 +242,8 @@ class Argument(NodeView):
 
     @property
     def state(self) -> str:
-        expr = self.expression
-        if expr is None:
-            return "Omitted"
-        if expr.kind == "MissingExpression":
-            return "Missing"
-        return "Recovered" if self.contains_recovery else "Present"
+        self._check()
+        return ("Present", "Omitted", "Missing", "Recovered")[self._data[1]]
 
 
 class Separated(Generic[_T]):
@@ -250,7 +252,7 @@ class Separated(Generic[_T]):
 
     def __len__(self) -> int:
         self._list._check()
-        return (self._list._data[9] - 1) // 2
+        return (self._list._data[8] - 1) // 2
 
     def __getitem__(self, index: int) -> _T:
         size = len(self)
@@ -288,7 +290,7 @@ def _node(doc, key, reference=None):
     kind, cls = _kinds[data[0]]
     if reference is not None:
         cls = ReferenceUse
-    result = cls(doc, key, kind, Span(*data[1:3]), data)
+    result = cls(doc, key, kind, None, data)
     if reference is not None:
         result._ref = reference
     return result

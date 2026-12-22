@@ -284,18 +284,16 @@ impl Document {
         texts: Vec<String>,
     ) -> PyResult<(SpanPair, String, SpanPair)> {
         let parts: Vec<_> = texts.iter().map(String::as_str).collect();
-        let (range, replacement, guard) = self
-            .0
-            .arena()
-            .splice_list(
-                self.source(),
-                self.0.options(),
-                self.checked_node(id)?,
-                start,
-                count,
-                &parts,
-            )
-            .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+        let (range, replacement, guard) = dax_core::syntax::bindings::splice_list(
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            self.checked_node(id)?,
+            start,
+            count,
+            &parts,
+        )
+        .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
         Ok((self.span(range), replacement, self.span(guard)))
     }
     fn apply(&mut self, edits: Vec<(u32, u32, String)>) -> PyResult<()> {
@@ -337,16 +335,17 @@ impl Document {
             })
             .collect()
     }
+    fn node_span(&self, id: u32) -> PyResult<SpanPair> {
+        Ok(self.span(self.0.arena().trimmed_span(self.checked_node(id)?)))
+    }
     fn node_info(&self, id: u32) -> PyResult<Vec<u32>> {
         let id = self.checked_node(id)?;
         let a = self.0.arena();
         let n = a.nodes[id.index()];
-        let (s, l) = self.span(a.trimmed_span(id));
         let (fs, fl) = self.span(n.full_span);
         Ok(vec![
             n.kind as u32,
-            s,
-            l,
+            dax_core::syntax::bindings::argument_state(a, id).map_or(0, |s| s as u32),
             fs,
             fl,
             n.parent.map_or(0, node_key),

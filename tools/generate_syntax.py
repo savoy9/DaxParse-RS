@@ -141,7 +141,7 @@ def project(role, ty, path):
             py = f"(n._node({nested}) for n in {py})"
             ts = f"this.nested({ts})"
         return (f"Option<{item}<'a>>", rs + ".next()", f"Optional[{item}]", f"next({py}, None)",
-                f"{item} | undefined", f"{ts}.next().value")
+                f"{item} | undefined", f"first({ts})")
     parts = list(path) if isinstance(path, tuple) else [path]
     index = parts.pop()
     rs, py, ts = "self.0", "self", "this"
@@ -205,7 +205,8 @@ else:
 py += ["_filters = {NodeView: 0, Name: 1, ReferenceUse: 2, Argument: 3,"]
 py += [f"            {cls}: {kinds[kind]}," for kind, (cls, _) in roles.items()]
 py += ["            }", "_named = {" + ", ".join(named_classes) + "}", "_kinds = {"]
-ts += ["interface SyntaxMap {", "    Name: LiveName;", "    ReferenceUse: ReferenceUse;"]
+ts += ["export type {", *(f"    {cls}," for cls, _ in roles.values()), "};", "",
+       "export interface SyntaxMap {", "    Name: LiveName;", "    ReferenceUse: ReferenceUse;"]
 for kind, number in kinds.items():
     cls = classes.get(kind, "NodeView")
     py.append(f'    {number}: ("{kind}", {cls}),')

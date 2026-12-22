@@ -290,6 +290,9 @@ export function applyEditsInSpan(source: string, span: Span, edits: readonly Tex
 function parseArgs(source: string, {
     sourceKind = 'Expression', allowLeadingEquals = false, maxDepth = 256,
 }: ParseOptions = {}) {
+    if (typeof sourceKind !== 'string' || typeof maxDepth !== 'number') {
+        throw coded(new TypeError('Expected a string source kind and numeric depth'), 'InvalidOptions');
+    }
     const kind = kinds.indexOf(sourceKind);
     if (kind < 0) throw coded(new RangeError('Unknown DAX source kind'), 'InvalidOptions');
     if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 256) {
@@ -428,7 +431,7 @@ if (Symbol.dispose) DaxDocument.prototype[Symbol.dispose] = DaxDocument.prototyp
 class LiveView {
     readonly #revision: number;
     readonly #kind: string;
-    readonly #span: Span;
+    #span?: Span;
     readonly #document: DaxDocument;
     readonly #key: number;
     /** @internal */
@@ -437,12 +440,12 @@ class LiveView {
     protected get id(): number { return this.#key; }
     /** @internal */
     constructor(doc: DaxDocument, id: number,
-                kind: string, start: number, length: number) {
+                kind: string, start?: number, length?: number) {
         this.#document = doc;
         this.#key = id;
         this.#revision = doc.revision;
         this.#kind = kind;
-        this.#span = Object.freeze({ start, length });
+        if (start !== undefined && length !== undefined) this.#span = Object.freeze({ start, length });
     }
     /** @internal */
     protected check(): void {
@@ -454,7 +457,14 @@ class LiveView {
             this.#kind === other.#kind;
     }
     get kind(): string { this.check(); return this.#kind; }
-    get span(): Readonly<Span> { this.check(); return this.#span; }
+    get span(): Readonly<Span> {
+        this.check();
+        if (!this.#span) {
+            const w = reply(native(this.doc).node_span(this.id));
+            this.#span = Object.freeze({ start: w[3], length: w[4] });
+        }
+        return this.#span;
+    }
     get text(): string {
         const { start, length } = this.span;
         return this.doc.source.slice(start, start + length);
@@ -473,7 +483,8 @@ class LiveTrivia extends LiveView {
         return this.#structure ? nodeView(this.doc, this.#structure) : undefined;
     }
 }
-export type TriviaView = LiveTrivia;
+type TriviaView = LiveTrivia;
+export type { LiveTrivia as TriviaView };
 
 function tokenView(doc: DaxDocument, id: number): TokenView {
     return new LiveToken(doc, id, reply(native(doc).token_info(id)));
@@ -509,13 +520,19 @@ class LiveToken extends Editable {
     get leadingTrivia(): IterableIterator<TriviaView> { this.check(); return this.#trivia(this.#data[2], this.#data[3]); }
     get trailingTrivia(): IterableIterator<TriviaView> { this.check(); return this.#trivia(this.#data[3], this.#data[4]); }
 }
-export type TokenView = LiveToken;
+type TokenView = LiveToken;
+export type { LiveToken as TokenView };
 
 function nodeView(doc: DaxDocument, id: number): NodeView {
     const w = reply(native(doc).node_info(id));
-    const kind = label(w[5], w[6]);
+    const kind = label(w[3], w[4]);
     const View = constructors.get(kind) ?? LiveNode;
     return new View(doc, id, kind, w);
+}
+
+function first<T>(items: Iterable<T>): T | undefined {
+    for (const item of items) return item;
+    return undefined;
 }
 
 type Filter<K> = K extends NamedKind ? { name?: string } : { name?: never };
@@ -523,9 +540,11 @@ class LiveNode extends Editable {
     readonly #data: Uint32Array;
     /** @internal */
     constructor(doc: DaxDocument, id: number, kind: string, w: Uint32Array) {
-        super(doc, id, kind, w[3], w[4]);
-        this.#data = w.slice(7, 14);
+        super(doc, id, kind);
+        this.#data = w.slice(5, 13);
     }
+    /** @internal */
+    protected get slotState(): number { this.check(); return this.#data[7]; }
     sameNode(other: NodeView): boolean { return this.same(other); }
     /** @internal */
     protected direct(kind: number): IterableIterator<NodeView> {
@@ -571,9 +590,14 @@ class LiveNode extends Editable {
         return new Separated(() => { parent.check(); return Math.floor((parent.#data[6] - 1) / 2); },
             i => cast(parent.node(i * 2 + 1)), (start, count, texts) => {
                 if (!Array.isArray(texts)) throw coded(new TypeError('Expected a list of elements'), 'InvalidInput');
-                const parts = Array.from(texts, text);
+                const ends = new Uint32Array(texts.length);
+                let parts = '';
+                for (let i = 0; i < ends.length; i++) {
+                    parts += text(texts[i]);
+                    ends[i] = unit(parts.length);
+                }
                 parent.check();
-                const w = reply(checked(() => native(parent.doc).splice(parent.id, unit(start), unit(count), parts)));
+                const w = reply(checked(() => native(parent.doc).splice(parent.id, unit(start), unit(count), ends, parts)));
                 return proposal(parent.doc, { start: w[3], length: w[4], replacement: payload(w) },
                     { start: w[5], length: w[6] });
             });
@@ -620,7 +644,8 @@ class LiveNode extends Editable {
     ancestors<K extends keyof SyntaxMap>(kind: K, options?: Filter<K>): IterableIterator<SyntaxMap[K]>;
     ancestors(kind?: keyof SyntaxMap, options?: { name?: string }) { return this.#nodes(1, kind, options?.name); }
 }
-export type NodeView = LiveNode;
+type NodeView = LiveNode;
+export type { LiveNode as NodeView };
 
 class LiveName extends LiveNode {
     get name(): string { this.check(); return native(this.doc).decoded_name(this.id)!; }
@@ -646,16 +671,13 @@ function referenceView(doc: DaxDocument, id: number, cursor: wasm.Cursor): Refer
     const handle = native(doc);
     const kind = refKinds[handle.reference_kind(cursor)], decl = handle.declaration(cursor);
     const w = reply(handle.node_info(id));
-    return new ReferenceUse(doc, id, label(w[5], w[6]), w, kind, decl);
+    return new ReferenceUse(doc, id, label(w[3], w[4]), w, kind, decl);
 }
 
 class Argument extends LiveNode {
     get expression(): NodeView | undefined { return this.kind === 'OmittedArgument' ? undefined : this.node(0); }
     get state(): 'Omitted' | 'Missing' | 'Recovered' | 'Present' {
-        const expr = this.expression;
-        if (!expr) return 'Omitted';
-        if (expr.kind === 'MissingExpression') return 'Missing';
-        return this.containsRecovery ? 'Recovered' : 'Present';
+        return (['Present', 'Omitted', 'Missing', 'Recovered'] as const)[this.slotState];
     }
 }
 
@@ -680,6 +702,8 @@ class Separated<T> implements Iterable<T> {
     }
 }
 
+export type { LiveName as Name, ReferenceUse, Argument, Separated };
+
 // BEGIN generated syntax
 class ExpressionUnit extends LiveNode {
     get body(): NodeView { return this.node(-2); }
@@ -700,8 +724,8 @@ class FormulaDefinition extends LiveNode {
 
 class Query extends LiveNode {
     get statements(): IterableIterator<NodeView> { return this.children; }
-    get define(): Define | undefined { return this.typed(this.direct(3104), Define).next().value; }
-    get shape(): VisualShape | undefined { return this.typed(this.direct(3300), VisualShape).next().value; }
+    get define(): Define | undefined { return first(this.typed(this.direct(3104), Define)); }
+    get shape(): VisualShape | undefined { return first(this.typed(this.direct(3300), VisualShape)); }
     get evaluations(): IterableIterator<Evaluate> { return this.typed(this.direct(3100), Evaluate); }
 }
 
@@ -711,9 +735,9 @@ class Define extends LiveNode {
 
 class Evaluate extends LiveNode {
     get table(): NodeView { return this.node(1); }
-    get shape(): VisualShape | undefined { return this.typed(this.direct(3300), VisualShape).next().value; }
-    get orderBy(): OrderBy | undefined { return this.typed(this.direct(3101), OrderBy).next().value; }
-    get startAt(): StartAt | undefined { return this.typed(this.direct(3103), StartAt).next().value; }
+    get shape(): VisualShape | undefined { return first(this.typed(this.direct(3300), VisualShape)); }
+    get orderBy(): OrderBy | undefined { return first(this.typed(this.direct(3101), OrderBy)); }
+    get startAt(): StartAt | undefined { return first(this.typed(this.direct(3103), StartAt)); }
 }
 
 class OrderBy extends LiveNode {
@@ -731,14 +755,14 @@ class StartAt extends LiveNode {
 
 class VisualShape extends LiveNode {
     get axes(): IterableIterator<Axis> { return this.typed(this.direct(3301), Axis); }
-    get densify(): Densify | undefined { return this.typed(this.direct(3304), Densify).next().value; }
+    get densify(): Densify | undefined { return first(this.typed(this.direct(3304), Densify)); }
 }
 
 class Axis extends LiveNode {
     get axis(): NodeView { return this.node(1); }
     get groups(): IterableIterator<Group> { return this.typed(this.direct(3302), Group); }
     get totals(): IterableIterator<Total> { return this.typed(this.direct(3303), Total); }
-    get orderBy(): OrderBy | undefined { return this.typed(this.direct(3101), OrderBy).next().value; }
+    get orderBy(): OrderBy | undefined { return first(this.typed(this.direct(3101), OrderBy)); }
 }
 
 class Group extends LiveNode {
@@ -782,7 +806,7 @@ class Lambda extends LiveNode {
 class Parameter extends LiveNode {
     get name(): TokenView { return this.token(0); }
     get hints(): IterableIterator<NodeView> { return this.nested(this.direct(2603)); }
-    get defaultValue(): NodeView | undefined { return this.nested(this.direct(2607)).next().value; }
+    get defaultValue(): NodeView | undefined { return first(this.nested(this.direct(2607))); }
 }
 
 class Measure extends LiveNode {
@@ -878,7 +902,47 @@ class Membership extends LiveNode {
     get right(): NodeView { return this.node(2); }
 }
 
-interface SyntaxMap {
+export type {
+    ExpressionUnit,
+    VisualCalculation,
+    UdfBody,
+    FormulaDefinition,
+    Query,
+    Define,
+    Evaluate,
+    OrderBy,
+    OrderItem,
+    StartAt,
+    VisualShape,
+    Axis,
+    Group,
+    Total,
+    Densify,
+    Variables,
+    Variable,
+    QueryVariable,
+    Return,
+    Lambda,
+    Parameter,
+    Measure,
+    Function,
+    Annotation,
+    Call,
+    Literal,
+    Variation,
+    Unary,
+    Parentheses,
+    ColumnDefinition,
+    TableDefinition,
+    MParameterDefinition,
+    EntityDefinition,
+    RowConstructor,
+    TableConstructor,
+    Binary,
+    Membership,
+};
+
+export interface SyntaxMap {
     Name: LiveName;
     ReferenceUse: ReferenceUse;
     ParenthesizedExpression: Parentheses;

@@ -1,5 +1,6 @@
 //! Private resumable cursors shared by PyO3 and wasm-bindgen. No borrowed memory
 //! crosses a call, and no sibling list is copied to resume a traversal.
+use dax_core::syntax::bindings::ReferenceCursor;
 use dax_core::{NodeId, NodeKind as N, ParseArena, TaggedChild, TokenId};
 
 pub fn node(id: u32) -> NodeId {
@@ -18,7 +19,7 @@ pub fn token_key(id: TokenId) -> u32 {
 }
 
 pub struct Cursor {
-    references: Option<dax_core::syntax::ReferenceCursor>,
+    references: Option<ReferenceCursor>,
     pub reference: u32,
     pub declaration: u32,
     next: Option<NodeId>,
@@ -51,8 +52,7 @@ impl Cursor {
             stack.push((start, 0));
         }
         Self {
-            references: (kind == 2)
-                .then(|| dax_core::syntax::ReferenceCursor::new(start, mode == ANCESTORS)),
+            references: (kind == 2).then(|| ReferenceCursor::new(start, mode == ANCESTORS)),
             reference: 0,
             declaration: 0,
             next,

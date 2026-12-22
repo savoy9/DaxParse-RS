@@ -8,6 +8,9 @@ fn slot_state_and_context() {
         ("F(1,,3)", vec![Present, Omitted, Present]),
         ("F(1,", vec![Present, Missing]),
         ("F(1+,2)", vec![Recovered, Present]),
+        ("F(1 2,3)", vec![Recovered, Present]),
+        ("F(1 2)", vec![Recovered]),
+        ("F(1,2", vec![Present, Present]),
     ] {
         let doc = Document::parse(source.into(), Default::default()).unwrap();
         let args = doc
@@ -20,6 +23,9 @@ fn slot_state_and_context() {
         assert_eq!(args.iter().map(|a| a.state()).collect::<Vec<_>>(), states);
         assert!(args.get(args.len()).is_none());
     }
+    let broken = Document::parse("..Foo()".into(), Default::default()).unwrap();
+    assert_eq!(broken.root().walk::<Call>().named("Foo").count(), 0);
+    assert_eq!(broken.root().walk::<Call>().named("..foo").count(), 1);
     let doc = Document::parse("DIVIDE([Net], T[X].[Date])".into(), Default::default()).unwrap();
     let call = doc.root().walk::<Call>().next().unwrap();
     let first = call.arguments().get(0).unwrap().expression().unwrap();

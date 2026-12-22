@@ -129,6 +129,9 @@ impl<Key: Copy> Scope<Key> {
     }
 
     pub(crate) fn lookup<'a>(&self, name: &str, text: impl Fn(Key) -> &'a str) -> Option<NodeId> {
+        if self.len == 0 {
+            return None;
+        }
         if !self.spill.is_empty() {
             let hash = Self::hash(name);
             let mut link = self.heads[hash & (self.heads.len() - 1)];

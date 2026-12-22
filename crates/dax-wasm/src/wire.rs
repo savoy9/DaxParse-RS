@@ -211,12 +211,29 @@ impl Wire {
     }
 
     pub(super) fn live_node(&mut self, arena: &ParseArena, text: Text<'_>, id: NodeId) -> usize {
-        self.node(arena, text, id);
+        self.begin();
+        let n = arena.nodes[id.index()];
+        let kind = node_name(n.kind);
+        let (start, length) = text.span(n.full_span);
         self.words.extend([
-            arena.nodes[id.index()].parent.map_or(0, node_key),
+            kind.as_ptr() as u32,
+            kind.len() as u32,
+            start,
+            length,
+            n.contains_diagnostics as u32,
+            n.contains_recovery as u32,
+            n.parent.map_or(0, node_key),
             arena.trivia_owner(id).map_or(0, token_key),
             arena.children(id).len() as u32,
+            dax_core::syntax::bindings::argument_state(arena, id).map_or(0, |s| s as u32),
         ]);
+        self.finish()
+    }
+
+    pub(super) fn span(&mut self, text: Text<'_>, span: TextSpan) -> usize {
+        self.begin();
+        let (start, length) = text.span(span);
+        self.words.extend([start, length]);
         self.finish()
     }
 

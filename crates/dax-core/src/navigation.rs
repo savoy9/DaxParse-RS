@@ -29,8 +29,13 @@ impl ParseArena {
             QualifiedName => self.decoded_name(self.qualified_name(id)?.1, source),
             DottedName => {
                 let mut name = String::new();
-                for part in self.children(id).iter().filter_map(|c| c.node()) {
-                    if !name.is_empty() {
+                for (index, part) in self
+                    .children(id)
+                    .iter()
+                    .filter_map(|c| c.node())
+                    .enumerate()
+                {
+                    if index != 0 {
                         name.push('.');
                     }
                     name.push_str(&self.decoded_name(part, source)?);
@@ -240,7 +245,7 @@ impl ParseArena {
     }
 
     // A nonempty node always has a nonempty leaf on each edge.
-    fn edge_token(&self, mut id: NodeId, first: bool) -> TokenId {
+    pub(crate) fn edge_token(&self, mut id: NodeId, first: bool) -> TokenId {
         loop {
             let children = self.children(id);
             let nonempty = |c: &&TaggedChild| {

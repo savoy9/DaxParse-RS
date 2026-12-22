@@ -73,7 +73,15 @@ def test_live_syntax():
 
 
 def test_typed_operands():
+    broken = dax.Document("..Foo()").root
+    assert not list(broken.walk(Call, name="Foo"))
+    call, = broken.walk(Call, name="..foo")
+    for search in (broken.walk, call.ancestors):
+        with pytest.raises(ValueError) as exc:
+            search(Call, name="\udfff")
+        assert exc.value.code == "InvalidInput"
     for source, states in [("F()", []), ("F(1,,3)", ["Present", "Omitted", "Present"]),
+                           ("F(1 2,3)", ["Recovered", "Present"]), ("F(1 2)", ["Recovered"]),
                            ("F(1,", ["Present", "Missing"]), ("F(1+,2)", ["Recovered", "Present"])]:
         slots = next(dax.Document(source).root.walk(Call, name="f")).arguments
         assert [a.state for a in slots] == states

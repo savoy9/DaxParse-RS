@@ -2,8 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { init, DaxDocument, formatDiagnostics, applyEditsInSpan, parse } from '@daxparse/wasm';
+import { Cursor, DaxDocument as NativeDocument } from '../pkg/dax_wasm.js';
 
 await init();
+
+test('optional query and parameter getters close native cursors before returning', t => {
+    const created = t.mock.method(NativeDocument.prototype, 'cursor');
+    const freed = t.mock.method(Cursor.prototype, 'free');
+    const doc = new DaxDocument('DEFINE FUNCTION F = (x: INT64 = 1) => x EVALUATE F(1) ORDER BY [x] START AT 1',
+        {sourceKind: 'Query'});
+    try {
+        const [query] = doc.root.walk('QueryCompilationUnit');
+        const [fn] = query.define.definitions;
+        assert.equal(fn.body.parameters.at(0).defaultValue.text, '1');
+        const [evaluation] = query.evaluations;
+        assert.ok(evaluation.orderBy && evaluation.startAt);
+        assert.equal(evaluation.shape, undefined);
+        assert.equal(freed.mock.callCount(), created.mock.callCount());
+    } finally { doc.free(); }
+});
 
 test('independent revisions, detached diagnostics and strict construction', () => {
     const rows = readFileSync(new URL('../../../fixtures/documents.tsv', import.meta.url), 'utf8');
@@ -74,7 +91,13 @@ test('point lookup agrees with detached facts, including skipped text and EOF', 
 });
 
 test('typed call slots preserve recovery, names and contextual references', () => {
+    assert.throws(() => new DaxDocument('1', {maxDepth: '1'}), {name:'TypeError', code:'InvalidOptions'});
+    const broken = new DaxDocument('..Foo()');
+    assert.equal([...broken.root.walk('CallExpression', {name:'Foo'})].length, 0);
+    assert.equal([...broken.root.walk('CallExpression', {name:'..foo'})].length, 1);
+    broken.free();
     for (const [source, states] of [['F()', []], ['F(1,,3)', ['Present', 'Omitted', 'Present']],
+        ['F(1 2,3)', ['Recovered', 'Present']], ['F(1 2)', ['Recovered']],
         ['F(1,', ['Present', 'Missing']], ['F(1+,2)', ['Recovered', 'Present']]]) {
         const doc = new DaxDocument(source);
         const [call] = doc.root.walk('CallExpression', { name: 'f' });

@@ -45,13 +45,41 @@ impl<'a> Argument<'a> {
         (self.kind() != NodeKind::OmittedArgument).then(|| self.node(0))
     }
     pub fn state(self) -> SlotState {
-        match self.expression() {
-            None => SlotState::Omitted,
-            Some(e) if e.kind() == NodeKind::MissingExpression => SlotState::Missing,
-            Some(_) if self.contains_recovery() => SlotState::Recovered,
-            _ => SlotState::Present,
-        }
+        argument_state(self.doc.arena(), self.id).unwrap()
     }
+}
+
+pub fn argument_state(tree: &ParseArena, id: NodeId) -> Option<SlotState> {
+    let arg = tree.nodes[id.index()];
+    match arg.kind {
+        NodeKind::OmittedArgument => return Some(SlotState::Omitted),
+        NodeKind::Argument => {}
+        _ => return None,
+    }
+    let expr = tree.expression(id)?;
+    if tree.nodes[expr.index()].kind == NodeKind::MissingExpression {
+        return Some(SlotState::Missing);
+    }
+    // Recovery after an expression belongs to the following comma or closer.
+    let skipped = || {
+        !tree.skipped.is_empty()
+            && arg.full_span.length != 0
+            && tree
+                .next_token(tree.edge_token(id, false), true)
+                .is_some_and(|t| {
+                    tree.token_parent(t) == arg.parent
+                        && tree
+                            .trivia(t)
+                            .0
+                            .iter()
+                            .any(|v| v.kind == TriviaKind::SkippedTokensTrivia)
+                })
+    };
+    Some(if arg.contains_recovery || skipped() {
+        SlotState::Recovered
+    } else {
+        SlotState::Present
+    })
 }
 
 impl Named for Call<'_> {

@@ -137,7 +137,8 @@ declare class LiveTrivia extends LiveView {
     #private;
     get structure(): NodeView | undefined;
 }
-export type TriviaView = LiveTrivia;
+type TriviaView = LiveTrivia;
+export type { LiveTrivia as TriviaView };
 declare class Editable extends LiveView {
     replaceWith(replacement: string): Edit;
 }
@@ -150,7 +151,8 @@ declare class LiveToken extends Editable {
     get leadingTrivia(): IterableIterator<TriviaView>;
     get trailingTrivia(): IterableIterator<TriviaView>;
 }
-export type TokenView = LiveToken;
+type TokenView = LiveToken;
+export type { LiveToken as TokenView };
 type Filter<K> = K extends NamedKind ? {
     name?: string;
 } : {
@@ -171,7 +173,8 @@ declare class LiveNode extends Editable {
     ancestors(): IterableIterator<NodeView>;
     ancestors<K extends keyof SyntaxMap>(kind: K, options?: Filter<K>): IterableIterator<SyntaxMap[K]>;
 }
-export type NodeView = LiveNode;
+type NodeView = LiveNode;
+export type { LiveNode as NodeView };
 declare class LiveName extends LiveNode {
     get name(): string;
     get qualifier(): LiveName | undefined;
@@ -196,6 +199,7 @@ declare class Separated<T> implements Iterable<T> {
     at(i: number): T | undefined;
     [Symbol.iterator](): IterableIterator<T>;
 }
+export type { LiveName as Name, ReferenceUse, Argument, Separated };
 declare class ExpressionUnit extends LiveNode {
     get body(): NodeView;
 }
@@ -356,7 +360,8 @@ declare class Membership extends LiveNode {
     get operator(): TokenView;
     get right(): NodeView;
 }
-interface SyntaxMap {
+export type { ExpressionUnit, VisualCalculation, UdfBody, FormulaDefinition, Query, Define, Evaluate, OrderBy, OrderItem, StartAt, VisualShape, Axis, Group, Total, Densify, Variables, Variable, QueryVariable, Return, Lambda, Parameter, Measure, Function, Annotation, Call, Literal, Variation, Unary, Parentheses, ColumnDefinition, TableDefinition, MParameterDefinition, EntityDefinition, RowConstructor, TableConstructor, Binary, Membership, };
+export interface SyntaxMap {
     Name: LiveName;
     ReferenceUse: ReferenceUse;
     ParenthesizedExpression: Parentheses;

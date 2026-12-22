@@ -25,8 +25,15 @@ macro_rules! projection {
 mod generated;
 pub use generated::*;
 mod expressions;
-pub use expressions::*;
+pub use expressions::{ReferenceRecord, ReferenceUse, Separated, SlotState};
 mod splice;
+
+#[cfg(feature = "_bindings")]
+#[doc(hidden)]
+pub mod bindings {
+    pub use super::expressions::{ReferenceCursor, argument_state};
+    pub use super::splice::splice_list;
+}
 
 impl NodeView<'_> {
     pub fn replace_with(self, text: impl Into<String>) -> crate::Edit {

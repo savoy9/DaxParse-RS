@@ -282,20 +282,33 @@ impl DaxDocument {
         id: u32,
         start: u32,
         count: u32,
-        texts: Vec<String>,
+        ends: &[u32],
+        texts: &str,
     ) -> Result<usize, String> {
-        let parts: Vec<_> = texts.iter().map(String::as_str).collect();
-        let (span, replacement, guard) = self
-            .arena
-            .splice_list(
-                self.buffer.source(),
-                self.options,
-                node(id),
-                start as usize,
-                count as usize,
-                &parts,
-            )
-            .map_err(|e| format!("{e:?}"))?;
+        let mut parts = Vec::with_capacity(ends.len());
+        Text::with_source(texts, |text| {
+            let mut prev = 0;
+            for &end in ends {
+                let next = text.byte_at(end)? as usize;
+                parts.push(texts.get(prev..next).ok_or("invalid element range")?);
+                prev = next;
+            }
+            Ok::<_, String>(())
+        })?;
+        let (span, replacement, guard) = dax_core::syntax::bindings::splice_list(
+            &self.arena,
+            self.buffer.source(),
+            self.options,
+            node(id),
+            start as usize,
+            count as usize,
+            &parts,
+        )
+        .map_err(|e| match e {
+            dax_core::DocumentError::InvalidRange => "InvalidRange",
+            dax_core::DocumentError::LimitExceeded => "LimitExceeded",
+            _ => "UnsupportedSplice",
+        })?;
         Ok(self
             .wire
             .proposal(self.buffer.text(), span, &replacement, guard))
@@ -303,6 +316,10 @@ impl DaxDocument {
     pub fn node_info(&mut self, id: u32) -> usize {
         self.wire
             .live_node(&self.arena, self.buffer.text(), node(id))
+    }
+    pub fn node_span(&mut self, id: u32) -> usize {
+        self.wire
+            .span(self.buffer.text(), self.arena.trimmed_span(node(id)))
     }
     pub fn token_info(&mut self, id: u32) -> usize {
         self.wire
