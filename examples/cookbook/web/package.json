@@ -1,0 +1,19 @@
+{
+  "name": "dax-cookbook",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "node": "tsc --strict --module nodenext --target es2022 --outDir dist node.ts && node dist/node.js",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "npm run node && npm run build && node smoke.js"
+  },
+  "dependencies": {
+    "@daxparse/wasm": "file:../../../target/cookbook/daxparse-wasm-0.1.1.tgz"
+  },
+  "devDependencies": {
+    "playwright-core": "1.56.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}
