@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+assets=$(cd "$1" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+
+tar -xzf "$assets"/dax-core-*.crate
+crate=$(basename "$assets"/dax-core-*.crate .crate)
+cargo test --locked --offline --quiet --manifest-path "$crate/Cargo.toml"
+mkdir src
+cat >Cargo.toml <<EOF
+[package]
+name = "consumer"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+dax-core = { path = "$crate" }
+EOF
+cat >src/main.rs <<'EOF'
+fn main() {
+    let source = "/*\u{1f600}*/ [x]";
+    let tree = dax_core::parse(source, Default::default());
+    assert!(tree.diagnostics().next().is_none());
+    assert_eq!(tree.to_full_string(tree.root().unwrap(), source), source);
+    assert_eq!(tree.references(source).next().unwrap().name, "x");
+    assert!(dax_core::parse("SUM(", Default::default()).diagnostics().next().is_some());
+}
+EOF
+cargo generate-lockfile --offline
+cargo run --locked --offline
+
+echo '{"private":true}' >package.json
+npm install --offline --no-audit --no-fund --ignore-scripts "$assets"/daxparse-wasm-*.tgz
+cp "$root/tools/release/consumer.mjs" .
+node --input-type=module -e "import { check } from './consumer.mjs'; await check();"
+node "$root/packages/dax-wasm/test/bundle.mjs"
+
+uv venv --python "$(python -c 'import sys; print(sys.executable)')" .venv
+py=.venv/bin/python
+if [[ -f .venv/Scripts/python.exe ]]; then py=.venv/Scripts/python.exe; fi
+uv pip install --python "$py" --no-index "$assets"/*.whl
+"$py" -I - <<'PY'
+import dax_parse as dax
+source = "/*\U0001f600*/ [x]"
+assert dax.validate(source)["valid"] and not dax.validate("SUM(")["valid"]
+ref, = dax.extract_references(source)
+assert (ref["start"], ref["length"]) == (7, 3)
+assert dax.apply_edits(source, [(7, 3, "[y]")]) == "/*\U0001f600*/ [y]"
+PY
+uv pip install --python "$py" -r "$root/tools/release/requirements.txt"
+cp -r "$root/crates/dax-py/tests" .
+"$py" -I -m pytest -q tests

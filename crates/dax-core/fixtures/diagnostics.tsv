@@ -1,0 +1,7 @@
+source_kind	max_depth	source	ordered_code:start:length
+Expression	256	/*😀*/ "oops😀	DAXL1002:7:7
+Expression	256	VAR x = 1	DAXP1080:9:0
+Expression	1	f(g(1))	DAXP1007:3:1 DAXP1006:6:1
+Query	256	EVALUATE F.X	DAXP1040:9:3
+Expression	256	F(😀, "oops	DAXL1001:2:2 DAXP1001:4:0 DAXL1002:6:5 DAXP1002:11:0
+UdfBody	256	(x: mystery) => x	DAXP1063:4:7

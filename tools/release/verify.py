@@ -1,0 +1,143 @@
+"""Check release inputs and the actual payloads before running consumers or signing off."""
+
+import argparse
+from email.parser import BytesParser
+import hashlib
+import json
+from pathlib import Path
+import re
+import tarfile
+import tomllib
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+PLATFORMS = {
+    "linux": "manylinux_2_28_x86_64",
+    "macos": "macosx_11_0_arm64",
+    "windows": "win_amd64",
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def version(tag):
+    def manifest(path):
+        return tomllib.loads((ROOT / path / "Cargo.toml").read_text(encoding="utf-8"))
+
+    core = manifest("crates/dax-core")["package"]["version"]
+    require(re.fullmatch(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}", core, re.ASCII), f"Invalid version {core}")
+    if tag:
+        require(tag == f"v{core}", f"Expected v{core}, got {tag}")
+    for path in [*manifest(".")["workspace"]["members"], "examples/downstream-wasm"]:
+        require(manifest(path)["package"]["version"] == core, f"Version mismatch: {path}")
+    example = manifest("examples/downstream-wasm")
+    require(example["dependencies"]["dax-core"]["version"] == f"={core}", "Stale downstream pin")
+    js = ROOT / "packages/dax-wasm"
+    package = json.loads((js / "package.json").read_bytes())
+    lock = json.loads((js / "package-lock.json").read_bytes())
+    for item in (package, lock, lock["packages"][""]):
+        require(item["name"] == "@daxparse/wasm" and item["version"] == core, "Stale npm metadata")
+    return core
+
+
+def license_text(data):
+    require(data.decode().splitlines() == (ROOT / "LICENSE").read_text().splitlines(), "MIT text mismatch")
+
+
+def tar_files(path, prefix):
+    files = {}
+    with tarfile.open(path, "r:gz") as archive:
+        for entry in archive:
+            name = entry.name.removeprefix(prefix + "/")
+            require(entry.isfile() and name != entry.name and name not in files and entry.size > 0,
+                    f"Unexpected or empty member: {entry.name}")
+            files[name] = archive.extractfile(entry).read()
+    license_text(files["LICENSE"])
+    return files
+
+
+def check_crate(path, release):
+    files = tar_files(path, f"dax-core-{release}")
+    package = tomllib.loads(files["Cargo.toml"].decode())["package"]
+    require(package["name"] == "dax-core" and package["version"] == release
+            and package["license"] == "MIT" and package["publish"] is False, "Invalid crate metadata")
+    base = ROOT / "crates/dax-core"
+    sources = {file.relative_to(base).as_posix() for folder in ("src", "tests")
+               for file in (base / folder).rglob("*.rs")}
+    fixtures = {"fixtures/messages.tsv", "fixtures/diagnostics.tsv", "fixtures/LICENSE"}
+    require(files.keys() == sources | fixtures | {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md",
+                                                  "LICENSE", ".cargo_vcs_info.json"}, "Unexpected crate contents")
+    for name in fixtures:
+        require(files[name] == (ROOT / name).read_bytes(), f"Stale crate fixture: {name}")
+    for name in sources:
+        require(files[name] == (base / name).read_bytes(), f"Stale crate source: {name}")
+
+
+def check_js(path, release):
+    files = tar_files(path, "package")
+    require(files.keys() == {"LICENSE", "README.md", "package.json", "node.js", "dist/index.js",
+                             "dist/index.d.ts", "pkg/dax_wasm.js", "pkg/dax_wasm_bg.wasm"},
+            "Unexpected npm contents")
+    package = json.loads(files["package.json"])
+    require(package["name"] == "@daxparse/wasm" and package["version"] == release
+            and package["license"] == "MIT" and package["private"] is True, "Invalid npm metadata")
+    require(files["pkg/dax_wasm_bg.wasm"].startswith(b"\0asm"), "Missing WASM header")
+    require(b"function init(" in files["dist/index.d.ts"], "Missing type declarations")
+
+
+def check_wheel(path, release, platform):
+    info = f"dax_parse-{release}.dist-info/"
+    native = "dax_parse/_native" + (".pyd" if platform == "windows" else ".abi3.so")
+    expected = {"dax_parse/__init__.py", "dax_parse/__init__.pyi", "dax_parse/py.typed", native}
+    expected.update(info + name for name in ("METADATA", "WHEEL", "RECORD", "licenses/LICENSE",
+                                             "sboms/dax-py.cyclonedx.json"))
+    with ZipFile(path) as wheel:
+        require(sorted(wheel.namelist()) == sorted(expected), f"Unexpected wheel contents: {path}")
+        require(wheel.testzip() is None and all(wheel.getinfo(name).file_size for name in expected
+                if name != "dax_parse/py.typed"), f"Corrupt or empty wheel member: {path}")
+        license_text(wheel.read(info + "licenses/LICENSE"))
+        for name in ("dax_parse/__init__.py", "dax_parse/__init__.pyi", "dax_parse/py.typed"):
+            source = ROOT / "crates/dax-py/python" / name
+            require(wheel.read(name).splitlines() == source.read_bytes().splitlines(), f"Stale wheel file: {name}")
+        header = {"linux": b"\x7fELF", "macos": b"\xcf\xfa\xed\xfe", "windows": b"MZ"}[platform]
+        with wheel.open(native) as extension:
+            require(extension.read(len(header)) == header, f"Wrong native binary format: {path}")
+        metadata = BytesParser().parsebytes(wheel.read(info + "METADATA"))
+        require(metadata["Name"] == "dax-parse" and metadata["Version"] == release
+                and metadata["License-Expression"] == "MIT" and metadata["License-File"] == "LICENSE"
+                and metadata["Requires-Python"] == ">=3.9", f"Invalid wheel metadata: {path}")
+        wheel_info = BytesParser().parsebytes(wheel.read(info + "WHEEL"))
+        require(wheel_info.get_all("Tag") == [f"cp39-abi3-{PLATFORMS[platform]}"], f"Wrong ABI: {path}")
+
+
+def verify(directory, release, platform):
+    crate = directory / f"dax-core-{release}.crate"
+    js = directory / f"daxparse-wasm-{release}.tgz"
+    wheels = {key: directory / f"dax_parse-{release}-cp39-abi3-{value}.whl"
+              for key, value in PLATFORMS.items() if not platform or platform == key}
+    expected = {crate, js, *wheels.values()}
+    require(set(directory.iterdir()) == expected, f"Expected exactly: {sorted(p.name for p in expected)}")
+    check_crate(crate, release)
+    check_js(js, release)
+    for key, path in wheels.items():
+        check_wheel(path, release, key)
+    if not platform:
+        with (directory / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as sums:
+            for path in sorted(expected):
+                sums.write(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tag")
+    parser.add_argument("--platform", choices=PLATFORMS, help="Check one host instead of assembling a release")
+    parser.add_argument("directory", type=Path, nargs="?")
+    args = parser.parse_args()
+    release = version(args.tag)
+    if args.directory:
+        verify(args.directory, release, args.platform)
+    print(release)

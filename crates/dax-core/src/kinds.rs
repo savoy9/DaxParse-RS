@@ -277,9 +277,7 @@ impl DiagCode {
 
 #[test]
 fn all_diagnostic_defaults_match_the_oracle() {
-    let mut rows = include_str!("../../../fixtures/messages.tsv")
-        .lines()
-        .skip(1);
+    let mut rows = include_str!("../fixtures/messages.tsv").lines().skip(1);
     for &code in DiagCode::ALL {
         let expected = rows.next().unwrap();
         assert_eq!(

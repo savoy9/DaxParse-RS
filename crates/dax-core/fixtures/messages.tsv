@@ -1,0 +1,45 @@
+code	severity	message
+DAXL1001	Error	Unrecognized character.
+DAXL1002	Error	Unterminated string literal.
+DAXL1003	Error	Unterminated quoted identifier.
+DAXL1004	Error	Unterminated bracketed identifier.
+DAXL1005	Error	Unterminated date literal.
+DAXL1006	Error	Unterminated delimited comment.
+DAXL1007	Error	Maximum token/trivia length exceeded.
+DAXL1008	Error	Maximum lexical-element count exceeded.
+DAXP1001	Error	Expression expected.
+DAXP1002	Error	')' expected.
+DAXP1003	Error	'}' expected.
+DAXP1004	Error	',' expected.
+DAXP1005	Error	Unexpected tokens; they were skipped.
+DAXP1006	Error	Unexpected content after the end of the expression.
+DAXP1007	Error	Maximum nesting depth exceeded.
+DAXP1008	Error	Identifier expected.
+DAXP1020	Error	A leading '=' is not permitted for this source kind.
+DAXP1040	Error	A dotted name is valid only as a function or UDF name.
+DAXP1041	Error	Empty segment in a dotted name.
+DAXP1042	Error	A dotted name cannot qualify a bracketed name.
+DAXP1043	Error	Reserved keyword is not permitted as a name in this position.
+DAXP1045	Error	Only an identifier or a dotted name can be called.
+DAXP1060	Error	'=>' expected after the parameter list.
+DAXP1061	Error	Parameter name expected.
+DAXP1062	Error	Parameter type hint expected after ':'.
+DAXP1063	Warning	Unrecognized parameter type hint.
+DAXP1064	Error	Too many parameter type hints; at most three are permitted.
+DAXP1065	Error	Parameter type hints are out of order; the order is type, subtype, passing mode.
+DAXP1066	Error	Duplicate parameter type hint.
+DAXP1067	Error	A lambda is permitted only as a UDF body root.
+DAXP1068	Error	'(' expected at the start of a UDF parameter list.
+DAXP1069	Error	A reserved keyword cannot be used as a parameter name.
+DAXP1080	Error	RETURN expected after the variable declarations.
+DAXP1081	Error	Variable name expected.
+DAXP1082	Error	'=' expected in a variable declaration.
+DAXP1083	Error	A variable name cannot be delimited or dotted.
+DAXP1084	Error	A reserved keyword cannot be used as a variable name.
+DAXP1200	Error	EVALUATE statement expected.
+DAXP1201	Error	Definition target name expected.
+DAXP1202	Error	'=' expected in definition.
+DAXP1203	Error	BY expected after ORDER.
+DAXP1204	Error	AT expected after START.
+DAXP1205	Error	Unexpected statement in query.
+DAXP1206	Error	VISUAL SHAPE expected after WITH.
