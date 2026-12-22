@@ -104,7 +104,9 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
 1. Update every workspace package, the standalone downstream example and its
    exact core requirement, both Cargo lockfiles, npm package and lockfile.
    Python derives its version from `dax-py`. Keep both packaged `LICENSE`
-   copies identical to the root MIT text. Run `python3 tools/release/verify.py`
+   copies identical to the root MIT text. Keep the crate's two diagnostic TSVs
+   and their license in sync with `fixtures/` so extracted crate tests work
+   offline. Run `python3 tools/release/verify.py`
    with Python 3.11+ to check versions. Only `vMAJOR.MINOR.PATCH` is accepted.
 2. Run **Distribution** on a branch with the approval field empty. PRs, main
    pushes, `v*` tag pushes and empty dispatches only build and verify. The

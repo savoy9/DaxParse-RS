@@ -7,6 +7,8 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 
 tar -xzf "$assets"/dax-core-*.crate
+crate=$(basename "$assets"/dax-core-*.crate .crate)
+cargo test --locked --offline --quiet --manifest-path "$crate/Cargo.toml"
 mkdir src
 cat >Cargo.toml <<EOF
 [package]
@@ -14,7 +16,7 @@ name = "consumer"
 version = "0.0.0"
 edition = "2024"
 [dependencies]
-dax-core = { path = "$(basename "$assets"/dax-core-*.crate .crate)" }
+dax-core = { path = "$crate" }
 EOF
 cat >src/main.rs <<'EOF'
 fn main() {

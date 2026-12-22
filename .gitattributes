@@ -2,3 +2,4 @@
 *.rs text eol=lf
 *.jsonl text eol=lf
 fixtures/*.tsv text eol=lf
+crates/dax-core/fixtures/*.tsv text eol=lf

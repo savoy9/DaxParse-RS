@@ -25,10 +25,7 @@ fn validation_counts_trivia_without_allocating_it() {
 #[test]
 fn diagnostic_recovery_matches_oracle_order_and_utf16_spans() {
     let mut validation = ParseArena::default();
-    for row in include_str!("../../../fixtures/diagnostics.tsv")
-        .lines()
-        .skip(1)
-    {
+    for row in include_str!("../fixtures/diagnostics.tsv").lines().skip(1) {
         let mut fields = row.split('\t');
         let source_kind = match fields.next().unwrap() {
             "Expression" => SourceKind::Expression,

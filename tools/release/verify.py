@@ -68,8 +68,11 @@ def check_crate(path, release):
     base = ROOT / "crates/dax-core"
     sources = {file.relative_to(base).as_posix() for folder in ("src", "tests")
                for file in (base / folder).rglob("*.rs")}
-    require(files.keys() == sources | {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md",
-                                       "LICENSE", ".cargo_vcs_info.json"}, "Unexpected crate contents")
+    fixtures = {"fixtures/messages.tsv", "fixtures/diagnostics.tsv", "fixtures/LICENSE"}
+    require(files.keys() == sources | fixtures | {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md",
+                                                  "LICENSE", ".cargo_vcs_info.json"}, "Unexpected crate contents")
+    for name in fixtures:
+        require(files[name] == (ROOT / name).read_bytes(), f"Stale crate fixture: {name}")
     for name in sources:
         require(files[name] == (base / name).read_bytes(), f"Stale crate source: {name}")
 
