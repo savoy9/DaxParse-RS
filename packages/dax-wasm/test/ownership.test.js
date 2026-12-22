@@ -152,6 +152,19 @@ test('query clauses and constructor elements do not flatten nested syntax', () =
     assert.equal([...a.startAt.expressions][0].text, '1');
     assert.equal(b.table.elements.at(0).text, '{5}');
     assert.equal(b.orderBy, undefined);
+    doc.update('DEFINE VAR x=1 WITH VISUAL SHAPE AXIS 0 GROUP [a] EVALUATE {x} garbage EVALUATE {2}');
+    const [mixed] = doc.root.walk('QueryCompilationUnit');
+    assert.deepEqual([...mixed.statements].map(n => n.text), ['EVALUATE {x}', 'garbage', 'EVALUATE {2}']);
+    doc.free();
+});
+
+test('splices reserve only their lists', () => {
+    const doc = new DaxDocument('F()+G()');
+    const [f, g] = [...doc.root.walk('CallExpression')].map((c, i) => c.arguments.splice(0, 0, [String(i + 1)]));
+    const insert = (start, replacement) => ({start, length: 0, replacement});
+    assert.throws(() => doc.applyEdits([g, insert(2, '3'), f]), {code: 'Conflict'});
+    doc.applyEdits([g, insert(3, ' '), insert(2, ''), f, insert(1, ' ')]);
+    assert.equal(doc.source, 'F (1) +G(2)');
     doc.free();
 });
 

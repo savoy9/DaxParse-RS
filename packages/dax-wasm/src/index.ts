@@ -263,12 +263,18 @@ function pack(edits: readonly (TextEdit | Edit)[], single?: Uint32Array, doc?: D
         replacements += text(replacement);
         ranges[3 * i + 2] = unit(replacements.length);
     }
-    if (guards) for (const [index, guard] of guards) {
+    if (guards && count > 1) {
+        const spans: Span[] = [];
         for (let i = 0; i < count; i++) {
             const j = 3 * i, start = ranges[j], length = ranges[j + 1];
             if (!length && ranges[j + 2] === (i ? ranges[j - 1] : 0)) continue;
-            if (index !== i && start < guard.start + guard.length && start + length > guard.start) {
-                throw coded(new RangeError('Another edit touches a spliced list'), 'Conflict');
+            spans.push(guards.get(i) ?? {start, length});
+        }
+        spans.sort((a, b) => a.start - b.start || a.length - b.length);
+        for (let i = 1; i < spans.length; i++) {
+            const prev = spans[i - 1];
+            if (prev.start + prev.length > spans[i].start) {
+                throw coded(new RangeError('Overlapping edits or spliced lists'), 'Conflict');
             }
         }
     }
@@ -707,7 +713,7 @@ class FormulaDefinition extends LiveNode {
 }
 
 class Query extends LiveNode {
-    get statements(): IterableIterator<NodeView> { return this.children; }
+    get statements(): IterableIterator<NodeView> { return this.direct(4); }
     get define(): Define | undefined { return first(this.typed(this.direct(3104), Define)); }
     get shape(): VisualShape | undefined { return first(this.typed(this.direct(3300), VisualShape)); }
     get evaluations(): IterableIterator<Evaluate> { return this.typed(this.direct(3100), Evaluate); }

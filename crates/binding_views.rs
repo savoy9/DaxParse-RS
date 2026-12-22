@@ -119,6 +119,7 @@ impl Cursor {
                         | N::QualifiedName
                 ),
                 3 => matches!(n.kind, N::Argument | N::OmittedArgument),
+                4 => matches!(n.kind, N::EvaluateStatement | N::UnknownStatement),
                 k => n.kind as u32 == k,
             };
             if matches

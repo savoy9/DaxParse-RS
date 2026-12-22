@@ -197,14 +197,18 @@ impl Document {
         if active.clone().next().is_none() {
             return Ok(());
         }
-        for e in active.clone() {
-            if let Some(list) = e.protected
-                && active.clone().any(|other| {
-                    !core::ptr::eq(e, other)
-                        && other.span.start < list.end()
-                        && other.span.end() > list.start
+        if edits.len() > 1 && active.clone().any(|e| e.protected.is_some()) {
+            // A splice reserves its entire list. Zero-width insertions sort
+            // before a list at the same start, outside its delimiters.
+            let mut spans = active
+                .clone()
+                .map(|e| {
+                    let span = e.protected.unwrap_or(e.span);
+                    (span.start, span.end(), 0)
                 })
-            {
+                .collect();
+            crate::rewrite::sort_keys(&mut spans);
+            if spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
                 return Err(DocumentError::Conflict);
             }
         }

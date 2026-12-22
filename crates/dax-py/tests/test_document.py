@@ -129,6 +129,8 @@ def test_direct_query_roles():
     assert next(next(axis.groups).expressions).text == "[a]"
     assert next(next(axis.totals).expressions).text == "[b]"
     assert shape.densify.expression.text == "[d]"
+    doc.update("DEFINE VAR x=1 WITH VISUAL SHAPE AXIS 0 GROUP [a] EVALUATE {x} garbage EVALUATE {2}")
+    assert [n.text for n in doc.root.statements] == ["EVALUATE {x}", "garbage", "EVALUATE {2}"]
 
 
 def test_splice_matrix():
@@ -143,6 +145,51 @@ def test_splice_matrix():
         else:
             doc.apply_edits([edit])
             assert doc.source == expected
+
+
+def test_commit_checks_the_packed_revision():
+    class Interleaved(dax.Document):
+        update_on_read = False
+
+        @property
+        def revision(self):
+            value = super().revision
+            if self.update_on_read:
+                self.update_on_read = False
+                self.update("G(9)")
+            return value
+
+    doc = Interleaved("F(1)")
+
+    def edits():
+        yield next(doc.root.walk(Call)).arguments.splice(0, 1, ["2"])
+        # Simulate an update just after Python reads the revision for validation.
+        doc.update_on_read = True
+
+    with pytest.raises(dax.DocumentError) as exc:
+        doc.apply_edits(edits())
+    assert exc.value.code == "StaleRevision"
+    assert doc.source == "G(9)" and doc.revision == 1
+
+
+def test_invalid_edit_collections():
+    doc = dax.Document("F(1)")
+    args = next(doc.root.walk(Call)).arguments
+    for action in (lambda: doc.apply_edits(None), lambda: args.splice(0, 0, None),
+                   lambda: dax.apply_edits_in_span("abc", (0, 3), None, "Both")):
+        with pytest.raises(ValueError) as exc:
+            action()
+        assert exc.value.code == "InvalidInput"
+
+
+def test_splice_reservations():
+    doc = dax.Document("F()+G()")
+    f, g = (c.arguments.splice(0, 0, [str(i)]) for i, c in enumerate(doc.root.walk(Call), 1))
+    with pytest.raises(ValueError) as exc:
+        doc.apply_edits([g, (2, 0, "3"), f])
+    assert exc.value.code == "Conflict"
+    doc.apply_edits([g, (3, 0, " "), (2, 0, ""), f, (1, 0, " ")])
+    assert doc.source == "F (1) +G(2)"
 
 
 def test_transaction():

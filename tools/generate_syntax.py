@@ -32,7 +32,7 @@ roles = {
     "VisualCalculationCompilationUnit": ("VisualCalculation", [("body", "NodeView", -2)]),
     "UdfBodyCompilationUnit": ("UdfBody", [("body", "Lambda", 0)]),
     "FormulaDefinitionCompilationUnit": ("FormulaDefinition", [("target", "Name?", -4), ("body", "NodeView", -2)]),
-    "QueryCompilationUnit": ("Query", [("statements", "NodeView*", ""),
+    "QueryCompilationUnit": ("Query", [("statements", "NodeView*", "Statement"),
                                        ("define", "Define?", "DefineSection"),
                                        ("shape", "VisualShape?", "VisualShapeClause"),
                                        ("evaluations", "Evaluate*", "EvaluateStatement")]),
@@ -122,7 +122,10 @@ def project(role, ty, path):
         rs = "self.children()"
         py = "self.children"
         ts = "this.children"
-        if kind:
+        if kind == "Statement":
+            rs += ".filter(|n| matches!(n.kind(), NodeKind::EvaluateStatement | NodeKind::UnknownStatement))"
+            py, ts = "self._direct(4)", "this.direct(4)"
+        elif kind:
             rs += f".filter(|n| n.kind() == NodeKind::{kind})"
             py = f"self._direct({kinds[kind]})"
             ts = f"this.direct({kinds[kind]})"

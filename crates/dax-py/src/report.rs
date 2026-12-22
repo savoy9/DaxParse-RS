@@ -296,7 +296,10 @@ impl Document {
         .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
         Ok((self.span(range), replacement, self.span(guard)))
     }
-    fn apply(&mut self, edits: Vec<(u32, u32, String)>) -> PyResult<()> {
+    fn apply(&mut self, revision: u64, edits: Vec<(u32, u32, String)>) -> PyResult<()> {
+        if self.0.revision() != revision {
+            return Err(PyValueError::new_err("StaleRevision"));
+        }
         let mut batch = Vec::with_capacity(edits.len());
         for (offset, length, replacement) in edits {
             let start = self.byte(offset)?;

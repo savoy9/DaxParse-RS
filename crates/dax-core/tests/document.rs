@@ -142,8 +142,48 @@ fn transactions_keep_identity_and_original_coordinates() {
 }
 
 #[test]
+fn splices_reserve_only_their_lists() {
+    use dax_core::{Edit, TextSpan};
+    let mut doc = Document::parse("F()+G()".into(), Default::default()).unwrap();
+    let splice = |name, value| {
+        doc.root()
+            .walk::<Call>()
+            .named(name)
+            .next()
+            .unwrap()
+            .arguments()
+            .splice(0, 0, &[value])
+            .unwrap()
+    };
+    let f = splice("F", "1");
+    let g = splice("G", "2");
+    let insert = |start, text: &str| Edit::raw(TextSpan { start, length: 0 }, text);
+    assert_eq!(
+        doc.apply_edits(&[g.clone(), insert(2, "3"), f.clone()]),
+        Err(DocumentError::Conflict)
+    );
+    doc.apply_edits(&[g, insert(3, " "), insert(2, ""), f, insert(1, " ")])
+        .unwrap();
+    assert_eq!(doc.source(), "F (1) +G(2)");
+}
+
+#[test]
 fn direct_query_roles() {
     use dax_core::syntax::{Query as QueryView, RowConstructor, TableConstructor};
+    let mixed = Document::parse(
+        "DEFINE VAR x=1 WITH VISUAL SHAPE AXIS 0 GROUP [a] EVALUATE {x} garbage EVALUATE {2}"
+            .into(),
+        ParseOptions {
+            source_kind: Query,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let query = mixed.root().walk::<QueryView>().next().unwrap();
+    assert_eq!(
+        query.statements().map(|n| n.text()).collect::<Vec<_>>(),
+        ["EVALUATE {x}", "garbage", "EVALUATE {2}"]
+    );
     let doc = Document::parse(
         "EVALUATE {(1,2), (3,4)} ORDER BY [x] DESC START AT 1 EVALUATE {{5}}".into(),
         ParseOptions {

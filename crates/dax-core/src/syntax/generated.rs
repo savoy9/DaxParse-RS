@@ -31,7 +31,12 @@ impl<'a> FormulaDefinition<'a> {
 projection!(Query, QueryCompilationUnit);
 impl<'a> Query<'a> {
     pub fn statements(self) -> impl Iterator<Item = NodeView<'a>> + 'a {
-        self.children()
+        self.children().filter(|n| {
+            matches!(
+                n.kind(),
+                NodeKind::EvaluateStatement | NodeKind::UnknownStatement
+            )
+        })
     }
     pub fn define(self) -> Option<Define<'a>> {
         self.children()

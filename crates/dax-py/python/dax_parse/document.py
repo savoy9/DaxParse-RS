@@ -17,6 +17,15 @@ def _source(value):
     return value
 
 
+def _items(values):
+    if isinstance(values, (str, bytes)):
+        raise _error("InvalidInput", "expected a collection, not text")
+    try:
+        return iter(values)
+    except TypeError as exc:
+        raise _error("InvalidInput", "expected an iterable") from exc
+
+
 def _range(start, length):
     if (type(start) is not int or type(length) is not int or min(start, length) < 0
             or start + length > 0xffffffff):
@@ -35,6 +44,8 @@ def _native_error(exc):
     if isinstance(exc, UnicodeError):
         return _error("InvalidInput", "unpaired surrogate")
     code = str(exc)
+    if code == "StaleRevision":
+        return DocumentError(code)
     if code not in ("InvalidOptions", "Conflict", "LimitExceeded", "UnsupportedSplice"):
         code = "InvalidRange"
     return _error(code, str(exc))
@@ -42,7 +53,7 @@ def _native_error(exc):
 
 def apply_edits_in_span(source, span, edits, ownership):
     """Render just the selected UTF-16 range with explicit insertion ownership."""
-    batch = [_raw(edit) for edit in edits]
+    batch = [_raw(edit) for edit in _items(edits)]
     if not isinstance(span, tuple) or len(span) != 2:
         raise _error("InvalidRange", "expected (start, length)")
     selection = _range(*span)
@@ -125,24 +136,29 @@ class Document:
 
     def apply_edits(self, edits):
         revision = self.revision
-        batch, guards = [], []
-        for item in edits:
+        batch, guards = [], {}
+        for item in _items(edits):
             if isinstance(item, Edit):
                 edit, guard = item._unpack(self._handle, revision)
                 if guard and (edit[1] or edit[2]):
-                    guards.append((len(batch), guard))
+                    guards[len(batch)] = guard
             else:
                 edit = _raw(item)
             batch.append(edit)
         if revision != self.revision:
             raise DocumentError("StaleRevision")
-        for index, (left, width) in guards:
-            for i, (start, length, replacement) in enumerate(batch):
-                if (index != i and (length or replacement)
-                        and start < left + width and start + length > left):
-                    raise _error("Conflict", "another edit touches a spliced list")
+        if guards and len(batch) > 1:
+            # Reserve each whole list. Sort only the reservations, never the edits.
+            spans = sorted(guards.get(i, (start, length))
+                           for i, (start, length, text) in enumerate(batch)
+                           if length or str.__len__(text))
+            end = 0
+            for start, width in spans:
+                if start < end:
+                    raise _error("Conflict", "overlapping edits or spliced lists")
+                end = start + width
         try:
-            self._handle.apply(batch)
+            self._handle.apply(revision, batch)
         except (ValueError, OverflowError) as exc:
             raise _native_error(exc) from exc
 

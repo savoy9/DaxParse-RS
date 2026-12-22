@@ -64,7 +64,9 @@ call is a function candidate, not a resolved dependency. Walk `Function`
 hints, defaults, and the lambda body without reparsing fragments.
 
 For queries, walk Rust `syntax::Query`, Python `syntax.Query`, or TS
-`"QueryCompilationUnit"`. Its `evaluations` iterator gives each `EVALUATE`
+`"QueryCompilationUnit"`. Its `statements` iterator includes recovered unknown
+statements but excludes `DEFINE` and the query-level visual shape.
+The `evaluations` iterator gives each `EVALUATE`
 with its own table, optional shape, ordering and start-at clause. `define`
 owns ordered definitions. A row or table's `elements` are direct slots:
 the first element of `{{5}}` is `{5}`, not `5`. To extend a projection,

@@ -268,13 +268,11 @@ class Separated(Generic[_T]):
         self._list._check()
 
     def splice(self, start: int, count: int, texts: Sequence[str]) -> Edit:
-        from .document import _range, _source, _error, _native_error
+        from .document import _range, _source, _error, _native_error, _items
         _range(start, count)
         if start + count > len(self):
             raise _error("InvalidRange", "splice outside list")
-        if isinstance(texts, str):
-            raise _error("InvalidInput", "expected a sequence of elements")
-        parts = [_source(t) for t in texts]
+        parts = [_source(t) for t in _items(texts)]
         handle = self._list._check()
         try:
             span, replacement, guard = handle.splice(self._list._id, start, count, parts)
@@ -335,7 +333,7 @@ class FormulaDefinition(NodeView):
 class Query(NodeView):
     @property
     def statements(self) -> Iterator[NodeView]:
-        return self.children
+        return self._direct(4)
 
     @property
     def define(self) -> Optional[Define]:
