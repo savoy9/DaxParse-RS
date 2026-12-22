@@ -60,20 +60,17 @@ pub fn argument_state(tree: &ParseArena, id: NodeId) -> Option<SlotState> {
     if tree.nodes[expr.index()].kind == NodeKind::MissingExpression {
         return Some(SlotState::Missing);
     }
-    // Recovery after an expression belongs to the following comma or closer.
+    // A skipped run precedes the separator in token storage even when a
+    // synthesized closer defers attachment of its trivia to an outer token.
     let skipped = || {
         !tree.skipped.is_empty()
             && arg.full_span.length != 0
             && tree
-                .next_token(tree.edge_token(id, false), true)
-                .is_some_and(|t| {
-                    tree.token_parent(t) == arg.parent
-                        && tree
-                            .trivia(t)
-                            .0
-                            .iter()
-                            .any(|v| v.kind == TriviaKind::SkippedTokensTrivia)
-                })
+                .token_parents
+                .get(tree.edge_token(id, false).index() + 1)
+                .copied()
+                .flatten()
+                .is_some_and(|owner| tree.nodes[owner.index()].kind == NodeKind::SkippedTokens)
     };
     Some(if arg.contains_recovery || skipped() {
         SlotState::Recovered

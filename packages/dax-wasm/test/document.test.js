@@ -7,6 +7,13 @@ import {
 
 await Promise.all([init(), init()]);
 
+test('one-shot invalid options retain their original range errors', () => {
+    for (const read of [parse, validate, references]) {
+        assert.throws(() => read('1', {maxDepth: '1'}), RangeError);
+        assert.throws(() => read('1', {sourceKind: 1}), RangeError);
+    }
+});
+
 test('one-shot validation and diagnostics match retained documents', () => {
     for (const [source, options] of [
         ['f(g(1))', { maxDepth: 1 }],

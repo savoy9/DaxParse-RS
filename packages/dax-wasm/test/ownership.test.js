@@ -98,6 +98,7 @@ test('typed call slots preserve recovery, names and contextual references', () =
     broken.free();
     for (const [source, states] of [['F()', []], ['F(1,,3)', ['Present', 'Omitted', 'Present']],
         ['F(1 2,3)', ['Recovered', 'Present']], ['F(1 2)', ['Recovered']],
+        ['F(1 2', ['Recovered']], ['F(1 2,3', ['Recovered', 'Present']],
         ['F(1,', ['Present', 'Missing']], ['F(1+,2)', ['Recovered', 'Present']]]) {
         const doc = new DaxDocument(source);
         const [call] = doc.root.walk('CallExpression', { name: 'f' });

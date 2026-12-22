@@ -289,8 +289,8 @@ export function applyEditsInSpan(source: string, span: Span, edits: readonly Tex
 
 function parseArgs(source: string, {
     sourceKind = 'Expression', allowLeadingEquals = false, maxDepth = 256,
-}: ParseOptions = {}) {
-    if (typeof sourceKind !== 'string' || typeof maxDepth !== 'number') {
+}: ParseOptions = {}, owning = false) {
+    if (owning && (typeof sourceKind !== 'string' || typeof maxDepth !== 'number')) {
         throw coded(new TypeError('Expected a string source kind and numeric depth'), 'InvalidOptions');
     }
     const kind = kinds.indexOf(sourceKind);
@@ -318,7 +318,7 @@ export class DaxDocument {
         }
         const { strict = false } = options;
         if (typeof strict !== 'boolean') throw coded(new TypeError('Expected a boolean'), 'InvalidOptions');
-        const args = parseArgs(source, options);
+        const args = parseArgs(source, options, true);
         this.#options = Object.freeze({ sourceKind: kinds[args[1]], allowLeadingEquals: args[2], maxDepth: args[3] });
         this.#handle = new wasm.DaxDocument(...args);
         this.#source = source;
@@ -388,25 +388,7 @@ export class DaxDocument {
     render(): string { return this.#source ??= this.#doc.render(); }
     valid(): boolean { return this.#doc.valid(); }
     diagnostics(): Diagnostic[] { return diagnostics(reply(this.#doc.diagnostics()), header); }
-    references(): Reference[] {
-        const w = reply(this.#doc.references());
-        const strings = payload(w);
-        const result = new Array<Reference>((w[0] - header) / 5);
-        let cursor = 0;
-        for (let i = header, j = 0; i < w[0]; i += 5, j++) {
-            const start = w[i], length = w[i + 1], kind = refKinds[w[i + 2]];
-            const nameEnd = w[i + 3], qualifierEnd = w[i + 4];
-            const name = strings.slice(cursor, nameEnd);
-            if (qualifierEnd === 0xffffffff) {
-                result[j] = { start, length, kind, name };
-                cursor = nameEnd;
-            } else {
-                result[j] = { start, length, kind, name, qualifier: strings.slice(nameEnd, qualifierEnd) };
-                cursor = qualifierEnd;
-            }
-        }
-        return result;
-    }
+    references(): Reference[] { return readReferences(this.#doc); }
     nodeAtUtf16(offset: number): SyntaxNode {
         const w = reply(checked(() => this.#doc.node_at_utf16(unit(offset))));
         return {
@@ -1115,8 +1097,27 @@ export function validate(source: string, options?: ParseOptions): boolean {
     return wasm.validate(...parseArgs(source, options));
 }
 export function references(source: string, options?: ParseOptions): Reference[] {
-    const doc = new DaxDocument(source, options);
-    try { return doc.references(); } finally { doc.free(); }
+    const doc = new wasm.DaxDocument(...parseArgs(source, options));
+    try { return readReferences(doc); } finally { doc.free(); }
+}
+function readReferences(doc: wasm.DaxDocument): Reference[] {
+    const w = reply(doc.references());
+    const strings = payload(w);
+    const result = new Array<Reference>((w[0] - header) / 5);
+    let cursor = 0;
+    for (let i = header, j = 0; i < w[0]; i += 5, j++) {
+        const start = w[i], length = w[i + 1], kind = refKinds[w[i + 2]];
+        const nameEnd = w[i + 3], qualifierEnd = w[i + 4];
+        const name = strings.slice(cursor, nameEnd);
+        if (qualifierEnd === 0xffffffff) {
+            result[j] = { start, length, kind, name };
+            cursor = nameEnd;
+        } else {
+            result[j] = { start, length, kind, name, qualifier: strings.slice(nameEnd, qualifierEnd) };
+            cursor = qualifierEnd;
+        }
+    }
+    return result;
 }
 export function lex(source: string): LexResult {
     const w = reply(wasm.lex(text(source)));

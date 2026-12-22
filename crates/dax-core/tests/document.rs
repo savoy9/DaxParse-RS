@@ -10,6 +10,9 @@ fn slot_state_and_context() {
         ("F(1+,2)", vec![Recovered, Present]),
         ("F(1 2,3)", vec![Recovered, Present]),
         ("F(1 2)", vec![Recovered]),
+        ("F(1 2", vec![Recovered]),
+        ("F(1 2,3 4", vec![Recovered, Recovered]),
+        ("F(1 2,3", vec![Recovered, Present]),
         ("F(1,2", vec![Present, Present]),
     ] {
         let doc = Document::parse(source.into(), Default::default()).unwrap();

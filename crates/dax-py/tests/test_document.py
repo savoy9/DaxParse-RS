@@ -82,6 +82,7 @@ def test_typed_operands():
         assert exc.value.code == "InvalidInput"
     for source, states in [("F()", []), ("F(1,,3)", ["Present", "Omitted", "Present"]),
                            ("F(1 2,3)", ["Recovered", "Present"]), ("F(1 2)", ["Recovered"]),
+                           ("F(1 2", ["Recovered"]), ("F(1 2,3", ["Recovered", "Present"]),
                            ("F(1,", ["Present", "Missing"]), ("F(1+,2)", ["Recovered", "Present"])]:
         slots = next(dax.Document(source).root.walk(Call, name="f")).arguments
         assert [a.state for a in slots] == states
