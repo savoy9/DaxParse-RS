@@ -7,7 +7,7 @@ use alloc::{borrow::Cow, string::String};
 /// the diagnostics arena itself cannot be navigated.
 #[derive(Default)]
 pub struct ReducedReferences {
-    scope: Scope<TextSpan>,
+    scope: Scope,
     levels: Vec<usize>,
     pub(super) names: Vec<Option<TextSpan>>,
     pub(super) skipping: bool,
@@ -76,11 +76,8 @@ impl ReducedReferences {
         match kind {
             N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
                 if let Some(span) = self.names.pop().unwrap() {
-                    self.scope.bind(
-                        span,
-                        span.text(source),
-                        NodeId::new(self.nodes - 1).unwrap(),
-                    );
+                    self.scope
+                        .bind(span, source, NodeId::new(self.nodes - 1).unwrap());
                 }
             }
             N::LambdaExpression | N::VariableExpression => {
@@ -128,9 +125,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             }
             N::IdentifierName => {
                 if category == ReferenceKind::Table && out.scope.len != 0 {
-                    declaration = out
-                        .scope
-                        .lookup(head.span.text(self.source), |s| s.text(self.source));
+                    declaration = out.scope.lookup(head.span.text(self.source), self.source);
                     if declaration.is_some() {
                         category = ReferenceKind::Variable;
                     }

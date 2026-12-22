@@ -1,4 +1,4 @@
-use crate::{TokenKind as K, TriviaKind as T};
+use crate::{TokenKind as K, TriviaKind as T, arena::slice};
 use alloc::string::String;
 
 // Lexical IDs (unlike CST syntax IDs) can index a single 64-bit set.
@@ -134,11 +134,11 @@ fn quote(text: &str, open: char, close: char) -> String {
     let mut start = 0;
     for (i, delimiter) in text.match_indices(close) {
         let end = i + delimiter.len();
-        result.push_str(&text[start..end]);
+        result.push_str(slice(text, start..end));
         result.push(close);
         start = end;
     }
-    result.push_str(&text[start..]);
+    result.push_str(slice(text, start..));
     result.push(close);
     result
 }

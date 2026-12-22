@@ -4,7 +4,10 @@
 use crate::{
     DiagCode as D, Diagnostic, DiagnosticOwner as Owner, LexOptions, Node, NodeId, NodeKind as N,
     ParseArena, SourceKind, TaggedChild, TextEdit, TextSpan, Token, TokenId, TokenKind as K,
-    TokenState, Trivia, TriviaKind as T, lex_into,
+    TokenState, Trivia, TriviaKind as T,
+    arena::slice,
+    lex_into,
+    rewrite::{SortKey, sort_keys},
 };
 use alloc::vec::Vec;
 use core::mem;
@@ -133,7 +136,7 @@ fn relex(edits: &[TextEdit<'_>], out: &str, tree: &mut ParseArena) -> bool {
         let suffix = tree.tokens.last().unwrap().span.start - span.end();
         combined = [TextEdit {
             span,
-            replacement: &out[span.start as usize..out.len() - suffix as usize],
+            replacement: slice(out, span.start as usize..out.len() - suffix as usize),
         }];
         &combined[..]
     } else {
@@ -256,9 +259,10 @@ pub(crate) struct Workspace {
     skipped: Vec<TaggedChild>,
     runs: Vec<Diagnostic>,
     pending: Vec<Diagnostic>,
-    events: Vec<(Owner, Diagnostic, usize)>,
+    events: Vec<(Owner, Diagnostic)>,
+    order: Vec<SortKey>,
     walk: Vec<Owner>,
-    ranks: Vec<usize>,
+    ranks: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -509,7 +513,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             };
             self.work
                 .events
-                .insert(self.work.events.len() - descendants, (owner, d, 0));
+                .insert(self.work.events.len() - descendants, (owner, d));
             return;
         }
         self.clean = false;
@@ -522,7 +526,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             }
             Owner::Trivia(_) => {}
         }
-        self.work.events.push((owner, d, self.work.events.len()));
+        self.work.events.push((owner, d));
     }
 
     fn push_token(&mut self, token: Token, skipped: Option<NodeId>) -> TokenId {
@@ -555,9 +559,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         });
         token.contains_diagnostics |= contains;
         for d in self.work.runs.drain(..) {
-            self.work
-                .events
-                .push((Owner::Trivia(start), d, self.work.events.len()));
+            self.work.events.push((Owner::Trivia(start), d));
         }
         structure
     }
@@ -627,7 +629,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 _ => break,
             };
             let d = self.tree.diagnostics[self.lex_diag];
-            self.work.events.push((mapped, d, self.work.events.len()));
+            self.work.events.push((mapped, d));
             self.lex_diag += 1;
         }
     }
@@ -674,12 +676,12 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         let owner = Owner::Token(TokenId::new(0).unwrap());
         if token.owns_diagnostics {
             let d = self.tree.diagnostics[self.lex_diag];
-            self.work.events.push((owner, d, 0));
+            self.work.events.push((owner, d));
             self.lex_diag += 1;
         }
         let mark = self.work.events.len();
         for d in self.work.runs.drain(..).chain(self.work.pending.drain(..)) {
-            self.work.events.push((owner, d, 0));
+            self.work.events.push((owner, d));
         }
         if token.contains_diagnostics {
             self.trailing_diagnostic(false);
@@ -699,7 +701,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             if skipped {
                 self.work.pending.push(d);
             } else {
-                self.work.events.push((owner, d, 0));
+                self.work.events.push((owner, d));
             }
         }
     }
@@ -830,25 +832,16 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         tree.diagnostic_owners.clear();
         if !CST {
             debug_assert!(w.pending.is_empty());
-            if w.events.len() > 1 {
-                for (rank, event) in w.events.iter_mut().enumerate() {
-                    event.2 = rank;
-                }
-                w.events
-                    .sort_unstable_by_key(|&(_, d, rank)| (d.span.start, rank));
-            }
-            tree.diagnostics
-                .extend(w.events.drain(..).map(|(_, d, _)| d));
-            return;
         }
-        if w.events.len() > 1 {
-            let nodes = tree.nodes.len();
-            let tokens = tree.tokens.len();
-            let slot = |o: Owner| match o {
-                Owner::Node(n) => n.index(),
-                Owner::Token(t) => nodes + t.index(),
-                Owner::Trivia(i) => nodes + tokens + i as usize,
-            };
+        let nodes = tree.nodes.len();
+        let tokens = tree.tokens.len();
+        let slot = |o: Owner| match o {
+            Owner::Node(n) => n.index(),
+            Owner::Token(t) => nodes + t.index(),
+            Owner::Trivia(i) => nodes + tokens + i as usize,
+        };
+        let ranked = CST && w.events.len() > 1;
+        if ranked {
             w.ranks.resize(nodes + tokens + tree.trivia.len(), 0);
             w.walk.push(Owner::Node(root));
             let mut rank = 0;
@@ -885,13 +878,21 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                     }
                 }
             }
-            w.events
-                .sort_unstable_by_key(|&(o, d, i)| (d.span.start, w.ranks[slot(o)], i));
         }
-        for (owner, d, _) in w.events.drain(..) {
+        w.order
+            .extend(w.events.iter().enumerate().map(|(i, &(owner, d))| {
+                let rank = if ranked { w.ranks[slot(owner)] } else { 0 };
+                (d.span.start, rank, i as u32)
+            }));
+        sort_keys(&mut w.order);
+        for (_, _, i) in w.order.drain(..) {
+            let (owner, d) = w.events[i as usize];
             tree.diagnostics.push(d);
-            tree.diagnostic_owners.push(owner);
+            if CST {
+                tree.diagnostic_owners.push(owner);
+            }
         }
+        w.events.clear();
     }
 }
 

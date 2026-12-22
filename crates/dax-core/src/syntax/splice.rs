@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Edit, ParseOptions, TextEdit, parse};
+use crate::{Edit, ParseOptions, TextEdit, arena::slice, parse};
 use DocumentError::{InvalidRange, UnsupportedSplice};
 
 impl<T> Separated<'_, T> {
@@ -126,9 +126,17 @@ pub fn splice_list(
         TextSpan::bounds(left, right)
     };
     let affected = if len == 0 { guard } else { span };
-    if arena.descendant_trivia(id, true).any(|t| {
-        t.kind.is_comment_trivia() && t.span.start < affected.end() && t.span.end() > affected.start
-    }) {
+    // The list has no recovery, so source inside it belongs to its own tokens.
+    let first = arena
+        .trivia
+        .partition_point(|t| t.span.end() <= affected.start);
+    if arena
+        .trivia
+        .iter()
+        .skip(first)
+        .take_while(|t| t.span.start < affected.end())
+        .any(|t| t.kind.is_comment_trivia())
+    {
         return Err(UnsupportedSplice);
     }
     let mut output = String::new();
@@ -174,7 +182,7 @@ pub fn splice_list(
                     || len == 0
                         && i == 0
                         && raw.strip_suffix(expected)
-                            == Some(&source[open.end() as usize..close.start as usize]))
+                            == Some(slice(source, open.end() as usize..close.start as usize)))
             {
                 return Err(UnsupportedSplice);
             }

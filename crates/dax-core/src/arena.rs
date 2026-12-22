@@ -1,6 +1,6 @@
 use crate::{DiagCode, NodeKind, Severity, TokenKind, TriviaKind};
 use alloc::{borrow::Cow, boxed::Box, string::String, vec::Vec};
-use core::num::NonZeroU32;
+use core::{num::NonZeroU32, ops::Range, slice::SliceIndex};
 
 /// Half-open UTF-8 byte range in the original source, not an oracle UTF-16 span.
 #[repr(C)]
@@ -24,8 +24,15 @@ impl TextSpan {
 
     pub fn text(self, source: &str) -> &str {
         let start = self.start as usize;
-        &source[start..][..self.length as usize]
+        slice(slice(source, start..), ..self.length as usize)
     }
+}
+
+/// Index `text` without the standard failure message, which would link its
+/// formatting code into every WASM build.
+#[inline]
+pub(crate) fn slice<R: SliceIndex<str, Output = str>>(text: &str, range: R) -> &str {
+    text.get(range).unwrap()
 }
 
 const TOKEN_BIT: u32 = 1 << 31;
@@ -129,13 +136,13 @@ impl Token {
             _ => return Some(self.span),
         };
         let end = raw.len() - usize::from(self.state == TokenState::Terminated);
-        let body = &raw[prefix..end];
+        let body = slice(raw, prefix..end);
         let span = TextSpan {
             start: self.span.start + prefix as u32,
             length: body.len() as u32,
         };
-        // Keep core's vectorized substring search for long unescaped values.
-        if body.len() >= 32 && !body.contains(doubled) {
+        // Core's substring search is vectorized natively, but not for WASM.
+        if cfg!(not(target_family = "wasm")) && body.len() >= 32 && !body.contains(doubled) {
             return Some(span);
         }
         let close = doubled.as_bytes()[0];
@@ -152,7 +159,7 @@ impl Token {
                 if start == 0 {
                     decoded.reserve(body.len() - 1);
                 }
-                decoded.push_str(&body[start..cursor]);
+                decoded.push_str(slice(body, start..cursor));
                 cursor += 1;
                 start = cursor;
             }
@@ -160,7 +167,7 @@ impl Token {
         if start == 0 {
             return Some(span);
         }
-        decoded.push_str(&body[start..]);
+        decoded.push_str(slice(body, start..));
         None
     }
 }
@@ -283,12 +290,17 @@ impl ParseArena {
     }
 
     pub fn children(&self, id: NodeId) -> &[TaggedChild] {
+        &self.children[self.child_range(id)]
+    }
+
+    #[inline]
+    pub(crate) fn child_range(&self, id: NodeId) -> Range<usize> {
         let i = id.index();
         let end = self
             .nodes
             .get(i + 1)
             .map_or(self.children.len(), |next| next.first_child as usize);
-        &self.children[self.nodes[i].first_child as usize..end]
+        self.nodes[i].first_child as usize..end
     }
 
     #[inline]

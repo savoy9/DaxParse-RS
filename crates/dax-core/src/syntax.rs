@@ -2,7 +2,7 @@
 use crate::{
     Document, DocumentError, NodeId, NodeKind, TextSpan, TokenId, TokenKind, TokenState, TriviaKind,
 };
-use crate::{ParseArena, Reference, ReferenceKind, references::Scope};
+use crate::{ParseArena, ReferenceKind, references::ReferenceCursor};
 use alloc::borrow::Cow;
 use alloc::{string::String, vec::Vec};
 use core::{iter, ptr};
@@ -31,8 +31,9 @@ mod splice;
 #[cfg(feature = "_bindings")]
 #[doc(hidden)]
 pub mod bindings {
-    pub use super::expressions::{ReferenceCursor, argument_state};
+    pub use super::expressions::argument_state;
     pub use super::splice::splice_list;
+    pub use crate::references::ReferenceCursor;
 }
 
 impl NodeView<'_> {

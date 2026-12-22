@@ -82,8 +82,11 @@ const refKinds: Reference['kind'][] = ['Table', 'Column', 'Measure', 'Function',
 const severities: Diagnostic['severity'][] = ['Hidden', 'Info', 'Warning', 'Error'];
 const header = 3, tokenWords = 8;
 
+// A document writes every reply to one buffer, so repeated calls share a view.
+// Growing memory detaches it, which resets its offset to 0.
+let scratch = new Uint32Array();
 function reply(ptr: number): Uint32Array {
-    return new Uint32Array(memory.buffer, ptr);
+    return scratch.byteOffset === ptr ? scratch : scratch = new Uint32Array(memory.buffer, ptr);
 }
 
 function payload(w: Uint32Array): string {
@@ -650,9 +653,8 @@ class ReferenceUse extends LiveName {
     get declaration(): NodeView | undefined { this.check(); return this.binding ? nodeView(this.doc, this.binding) : undefined; }
 }
 function referenceView(doc: DaxDocument, id: number, cursor: wasm.Cursor): ReferenceUse {
-    const handle = native(doc);
-    const kind = refKinds[handle.reference_kind(cursor)], decl = handle.declaration(cursor);
-    const w = reply(handle.node_info(id));
+    const kind = refKinds[cursor.reference_kind()], decl = cursor.declaration();
+    const w = reply(native(doc).node_info(id));
     return new ReferenceUse(doc, id, label(w[3], w[4]), w, kind, decl);
 }
 

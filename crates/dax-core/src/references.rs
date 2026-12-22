@@ -1,5 +1,6 @@
 use crate::{
-    NodeId, NodeKind as N, ParseArena, TaggedChild, TokenKind as K, TokenState, Trivia, TriviaKind,
+    NodeId, NodeKind as N, ParseArena, TextSpan, TokenKind as K, TokenState, Trivia, TriviaKind,
+    arena::slice,
 };
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::iter;
@@ -29,21 +30,23 @@ pub struct Reference<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Visit<'a> {
-    Siblings(&'a [TaggedChild]),
+enum Visit {
+    /// Unvisited range of `ParseArena::children`.
+    Siblings(u32, u32),
     Bind(NodeId),
     Leave(usize),
+    Finish,
 }
 
 #[derive(Default)]
-struct Pending<'a> {
-    inline: [Option<Visit<'a>>; 24],
+struct Pending {
+    inline: [Option<Visit>; 24],
     len: usize,
-    spill: Vec<Visit<'a>>,
+    spill: Vec<Visit>,
 }
 
-impl<'a> Pending<'a> {
-    fn push(&mut self, visit: Visit<'a>) {
+impl Pending {
+    fn push(&mut self, visit: Visit) {
         if self.len < self.inline.len() {
             self.inline[self.len] = Some(visit);
             self.len += 1;
@@ -52,7 +55,7 @@ impl<'a> Pending<'a> {
         }
     }
 
-    fn pop(&mut self) -> Option<Visit<'a>> {
+    fn pop(&mut self) -> Option<Visit> {
         if let Some(visit) = self.spill.pop() {
             return Some(visit);
         }
@@ -61,40 +64,40 @@ impl<'a> Pending<'a> {
     }
 
     // Keep one continuation per level, not one entry per child of a wide list.
-    fn descend(&mut self, children: &'a [TaggedChild]) -> Option<NodeId> {
-        let mut rest = children.iter();
+    fn descend(&mut self, tree: &ParseArena, start: usize, end: usize) -> Option<NodeId> {
+        let mut rest = tree.children[start..end].iter();
         let first = rest.find_map(|c| c.node())?;
         if rest.len() > 1 || rest.as_slice().first().is_some_and(|c| c.node().is_some()) {
-            self.push(Visit::Siblings(rest.as_slice()));
+            self.push(Visit::Siblings((end - rest.len()) as u32, end as u32));
         }
         Some(first)
     }
 }
 
 #[derive(Default)]
-pub(crate) struct Scope<Key> {
-    inline: [Option<(Key, NodeId)>; 16],
+pub(crate) struct Scope {
+    inline: [Option<(TextSpan, NodeId)>; 16],
     pub(crate) len: usize,
     // Index only overflow entries so large DEFINE lists don't turn quadratic.
-    spill: Vec<Binding<Key>>,
+    spill: Vec<Binding>,
     heads: Vec<usize>,
 }
 
-struct Binding<Key> {
-    name: Key,
+struct Binding {
+    name: TextSpan,
     id: NodeId,
     hash: usize,
     previous: usize,
 }
 
-impl<Key: Copy> Scope<Key> {
+impl Scope {
     fn hash(name: &str) -> usize {
         name.bytes().fold(0usize, |h, b| {
             h.wrapping_mul(16777619) ^ b.to_ascii_lowercase() as usize
         })
     }
 
-    pub(crate) fn bind(&mut self, name: Key, text: &str, id: NodeId) {
+    pub(crate) fn bind(&mut self, name: TextSpan, source: &str, id: NodeId) {
         if self.len < self.inline.len() {
             self.inline[self.len] = Some((name, id));
         } else {
@@ -106,7 +109,7 @@ impl<Key: Copy> Scope<Key> {
                     entry.previous = core::mem::replace(&mut self.heads[entry.hash & mask], i + 1);
                 }
             }
-            let hash = Self::hash(text);
+            let hash = Self::hash(name.text(source));
             let bucket = hash & (self.heads.len() - 1);
             let previous = core::mem::replace(&mut self.heads[bucket], self.spill.len() + 1);
             self.spill.push(Binding {
@@ -128,16 +131,19 @@ impl<Key: Copy> Scope<Key> {
         self.len = len;
     }
 
-    pub(crate) fn lookup<'a>(&self, name: &str, text: impl Fn(Key) -> &'a str) -> Option<NodeId> {
+    pub(crate) fn lookup(&self, name: &str, source: &str) -> Option<NodeId> {
         if self.len == 0 {
             return None;
         }
+        let matches = |key: TextSpan| {
+            key.length as usize == name.len() && key.text(source).eq_ignore_ascii_case(name)
+        };
         if !self.spill.is_empty() {
             let hash = Self::hash(name);
             let mut link = self.heads[hash & (self.heads.len() - 1)];
             while link != 0 {
                 let entry = &self.spill[link - 1];
-                if entry.hash == hash && text(entry.name).eq_ignore_ascii_case(name) {
+                if entry.hash == hash && matches(entry.name) {
                     return Some(entry.id);
                 }
                 link = entry.previous;
@@ -148,8 +154,135 @@ impl<Key: Copy> Scope<Key> {
             .rev()
             .find_map(|entry| {
                 let (key, id) = (*entry)?;
-                text(key).eq_ignore_ascii_case(name).then_some(id)
+                matches(key).then_some(id)
             })
+    }
+}
+
+/// Resumable traversal shared by the borrowing iterators and by adapters that
+/// cannot hold Rust borrows between calls. As with arena IDs, always supply the
+/// same tree and source.
+pub struct ReferenceCursor {
+    next: Option<NodeId>,
+    /// Bind declarations but report nothing until this node is entered.
+    target: Option<NodeId>,
+    pending: Pending,
+    scope: Scope,
+}
+
+impl ReferenceCursor {
+    /// Only declarations within `root` participate in binding.
+    fn from_root(root: Option<NodeId>) -> Self {
+        Self {
+            next: root,
+            target: None,
+            pending: Pending::default(),
+            scope: Scope::default(),
+        }
+    }
+
+    /// Uses under `target`, or the use containing it, bound in the whole tree.
+    pub fn new(tree: &ParseArena, mut target: NodeId, ancestors: bool) -> Self {
+        // Only a qualified or dotted name can be both a use and an ancestor.
+        // Its parts are never uses. Avoid walking back up the ancestry per hit.
+        if ancestors {
+            match tree.nodes[target.index()].parent {
+                Some(parent)
+                    if matches!(
+                        tree.nodes[parent.index()].kind,
+                        N::QualifiedName | N::DottedName
+                    ) =>
+                {
+                    target = parent
+                }
+                _ => return Self::from_root(None),
+            }
+        }
+        Self {
+            target: Some(target),
+            ..Self::from_root(tree.root())
+        }
+    }
+
+    // Without inlining, native borrowed walks keep their state in memory and
+    // run about 15% slower. Each call site compiles its own copy.
+    #[inline(always)]
+    pub fn advance<'src>(
+        &mut self,
+        tree: &ParseArena,
+        source: &'src str,
+    ) -> Option<Reference<'src>> {
+        let mut next = self.next.take();
+        loop {
+            let Some(node) = next.take() else {
+                match self.pending.pop()? {
+                    Visit::Siblings(start, end) => {
+                        next = self.pending.descend(tree, start as usize, end as usize)
+                    }
+                    Visit::Bind(id) => {
+                        let name = tree.declaration(id).unwrap().name.token().unwrap();
+                        let t = tree.tokens[name.index()];
+                        if t.state != TokenState::Missing {
+                            self.scope.bind(t.span, source, id);
+                        }
+                    }
+                    Visit::Leave(len) => self.scope.truncate(len),
+                    Visit::Finish => {
+                        self.pending.len = 0;
+                        self.pending.spill.clear();
+                    }
+                }
+                continue;
+            };
+            if self.target == Some(node) {
+                self.target = None;
+                self.pending.push(Visit::Finish);
+            }
+            let children = tree.child_range(node);
+            let mut start = children.start;
+            match tree.nodes[node.index()].kind {
+                N::VariationExpression => {
+                    // Only the base column is a reference, not the variation name.
+                    next = tree.variation(node).map(|(base, _)| base);
+                    continue;
+                }
+                N::VariableExpression | N::LambdaExpression => {
+                    self.pending.push(Visit::Leave(self.scope.len))
+                }
+                N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
+                    self.pending.push(Visit::Bind(node));
+                }
+                N::MeasureDefinition
+                | N::ColumnDefinition
+                | N::TableDefinition
+                | N::FunctionDefinition
+                | N::MParameterDefinition
+                | N::EntityDefinition
+                | N::VisualAxisClause => start += 2,
+                N::FormulaDefinitionCompilationUnit => {
+                    if let Some(i) = tree.children(node).iter().position(|c| {
+                        c.token()
+                            .is_some_and(|t| tree.tokens[t.index()].kind == K::EqualsToken)
+                    }) {
+                        start += i + 1;
+                    }
+                }
+                N::QualifiedName
+                | N::QuotedName
+                | N::BracketedName
+                | N::IdentifierName
+                | N::DottedName => {
+                    if self.target.is_none()
+                        && let Some(reference) = tree.name_reference(node, source, &self.scope)
+                    {
+                        return Some(reference);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            next = self.pending.descend(tree, start, children.end);
+        }
     }
 }
 
@@ -227,11 +360,11 @@ impl ParseArena {
     fn write_without_comments(&self, source: &str, result: &mut String) -> bool {
         let mut cursor = 0;
         for t in self.trivia.iter().filter(|t| t.kind.is_comment_trivia()) {
-            result.push_str(&source[cursor..t.span.start as usize]);
+            result.push_str(slice(source, cursor..t.span.start as usize));
             cursor = t.span.end() as usize;
         }
         if cursor != 0 {
-            result.push_str(&source[cursor..]);
+            result.push_str(slice(source, cursor..));
         }
         cursor != 0
     }
@@ -259,81 +392,18 @@ impl ParseArena {
 
     fn references_from<'tree, 'src: 'tree>(
         &'tree self,
-        mut next: Option<NodeId>,
+        root: Option<NodeId>,
         source: &'src str,
     ) -> impl Iterator<Item = Reference<'src>> + 'tree {
-        let mut pending = Pending::default();
-        let mut scope = Scope::default();
-        iter::from_fn(move || {
-            loop {
-                let Some(node) = next.take() else {
-                    match pending.pop()? {
-                        Visit::Siblings(rest) => next = pending.descend(rest),
-                        Visit::Bind(id) => {
-                            let name = self.declaration(id).unwrap().name.token().unwrap();
-                            let t = self.tokens[name.index()];
-                            if t.state != TokenState::Missing {
-                                let name = t.span.text(source);
-                                scope.bind(name, name, id);
-                            }
-                        }
-                        Visit::Leave(len) => scope.truncate(len),
-                    }
-                    continue;
-                };
-                let kind = self.nodes[node.index()].kind;
-                let mut skip = 0;
-                match kind {
-                    N::VariationExpression => {
-                        // Only the base column is a reference, not the variation name.
-                        next = self.variation(node).map(|(base, _)| base);
-                        continue;
-                    }
-                    N::VariableExpression | N::LambdaExpression => {
-                        pending.push(Visit::Leave(scope.len))
-                    }
-                    N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
-                        pending.push(Visit::Bind(node));
-                    }
-                    N::MeasureDefinition
-                    | N::ColumnDefinition
-                    | N::TableDefinition
-                    | N::FunctionDefinition
-                    | N::MParameterDefinition
-                    | N::EntityDefinition
-                    | N::VisualAxisClause => skip = 2,
-                    N::FormulaDefinitionCompilationUnit => {
-                        if let Some(i) = self.children(node).iter().position(|c| {
-                            c.token()
-                                .is_some_and(|t| self.tokens[t.index()].kind == K::EqualsToken)
-                        }) {
-                            skip = i + 1;
-                        }
-                    }
-                    N::QualifiedName
-                    | N::QuotedName
-                    | N::BracketedName
-                    | N::IdentifierName
-                    | N::DottedName => {
-                        if let Some(reference) =
-                            self.name_reference(node, source, |name| scope.lookup(name, |s| s))
-                        {
-                            return Some(reference);
-                        }
-                        continue;
-                    }
-                    _ => {}
-                }
-                next = pending.descend(&self.children(node)[skip..]);
-            }
-        })
+        let mut cursor = ReferenceCursor::from_root(root);
+        iter::from_fn(move || cursor.advance(self, source))
     }
 
-    pub(crate) fn name_reference<'a>(
+    fn name_reference<'a>(
         &self,
         node: NodeId,
         source: &'a str,
-        lookup: impl FnOnce(&str) -> Option<NodeId>,
+        scope: &Scope,
     ) -> Option<Reference<'a>> {
         use ReferenceKind::*;
         let value = |n| {
@@ -374,7 +444,7 @@ impl ParseArena {
                 N::QualifiedName => Column,
                 N::BracketedName => Measure,
                 N::IdentifierName => {
-                    declaration = lookup(&name);
+                    declaration = scope.lookup(&name, source);
                     if declaration.is_some() {
                         Variable
                     } else {

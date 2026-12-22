@@ -3,7 +3,7 @@ use dax_core::{
     EditError, LineIndex, ParseArena, ParseOptions, Severity, SourceKind, TextEdit, TextSpan,
     TokenId, Utf16Mapper, apply_edits_and_parse_into, apply_edits_into, parse_into,
 };
-use std::mem;
+use std::{cell::OnceCell, mem};
 use wasm_bindgen::prelude::*;
 
 #[path = "../../binding_views.rs"]
@@ -108,6 +108,16 @@ pub struct DaxDocument {
 
 #[wasm_bindgen]
 pub struct Cursor(views::Cursor);
+
+#[wasm_bindgen]
+impl Cursor {
+    pub fn reference_kind(&self) -> u32 {
+        self.0.reference
+    }
+    pub fn declaration(&self) -> u32 {
+        self.0.declaration
+    }
+}
 
 fn options(kind: u32, allow_leading_equals: bool, max_depth: i32) -> Result<ParseOptions, String> {
     use SourceKind::*;
@@ -268,12 +278,6 @@ impl DaxDocument {
     pub fn advance(&self, cursor: &mut Cursor) -> u32 {
         cursor.0.advance(&self.arena, self.buffer.source())
     }
-    pub fn reference_kind(&self, cursor: &Cursor) -> u32 {
-        cursor.0.reference
-    }
-    pub fn declaration(&self, cursor: &Cursor) -> u32 {
-        cursor.0.declaration
-    }
     pub fn child(&self, id: u32, index: i32) -> u32 {
         views::child(&self.arena, node(id), index)
     }
@@ -363,12 +367,59 @@ impl DaxDocument {
         let text = self.buffer.text();
         let token = token_at(&self.arena, text, offset)?;
         let node = self.arena.token_parent(token).unwrap();
+        let search = OnceCell::new();
         Ok(self
             .arena
             .preceding_comments(node, text.source)
-            .filter(|c| c.span.text(text.source).contains(marker))
+            .filter(|c| {
+                c.span.length as usize >= marker.len()
+                    && search
+                        .get_or_init(|| Marker::new(marker.as_bytes()))
+                        .is_in(c.span.text(text.source))
+            })
             .last()
             .map_or(0, |c| self.wire.comment(c.span, text)))
+    }
+}
+
+/// Knuth-Morris-Pratt search: linear like `str::contains`, whose searcher and
+/// error formatting would add 11 KB to the module.
+struct Marker<'a> {
+    bytes: &'a [u8],
+    // For each matched length, how much still matches after a mismatch.
+    // Empty when a mismatch can only start over.
+    fallback: Vec<usize>,
+}
+
+impl<'a> Marker<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        let len = if bytes.len() > 1 { bytes.len() } else { 0 };
+        let mut marker = Self {
+            bytes,
+            fallback: vec![0; len],
+        };
+        let mut matched = 0;
+        for i in 2..len {
+            matched = marker.step(matched, bytes[i - 1]);
+            marker.fallback[i] = matched;
+        }
+        marker
+    }
+
+    fn step(&self, mut matched: usize, byte: u8) -> usize {
+        while matched > 0 && self.bytes[matched] != byte {
+            matched = self.fallback[matched];
+        }
+        matched + usize::from(self.bytes[matched] == byte)
+    }
+
+    fn is_in(&self, text: &str) -> bool {
+        let mut matched = 0;
+        self.bytes.is_empty()
+            || text.bytes().any(|byte| {
+                matched = self.step(matched, byte);
+                matched == self.bytes.len()
+            })
     }
 }
 
@@ -551,4 +602,28 @@ fn editor_wire_tracks_ascii_indexed_and_unicode_revisions() {
     doc.update("\n\"😀\" + ".into());
     doc.diagnostics();
     assert_eq!(&doc.wire.records()[5..], &[2, 7]);
+}
+
+#[test]
+fn marker_search_matches_substring_search() {
+    // Every text and marker over two letters covers all fallback shapes.
+    let words = |max: u32| {
+        (0..=max).flat_map(|len| {
+            (0..1u32 << len).map(move |bits| {
+                (0..len)
+                    .map(|i| if bits >> i & 1 == 0 { 'a' } else { 'é' })
+                    .collect::<String>()
+            })
+        })
+    };
+    for marker in words(5) {
+        let search = Marker::new(marker.as_bytes());
+        for text in words(9) {
+            assert_eq!(
+                search.is_in(&text),
+                text.contains(&marker),
+                "{marker} {text}"
+            );
+        }
+    }
 }

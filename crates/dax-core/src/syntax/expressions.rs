@@ -130,7 +130,7 @@ impl<'a> ReferenceUse<'a> {
 
 impl<'a> View<'a> for ReferenceUse<'a> {
     fn select(node: NodeView<'a>, ancestors: bool) -> impl Iterator<Item = Self> + 'a {
-        let mut cursor = ReferenceCursor::new(node.id, ancestors);
+        let mut cursor = ReferenceCursor::new(node.doc.arena(), node.id, ancestors);
         core::iter::from_fn(move || {
             let r = cursor.advance(node.doc.arena(), node.doc.source())?;
             Some(Self {
@@ -139,121 +139,5 @@ impl<'a> View<'a> for ReferenceUse<'a> {
                 declaration: r.declaration.map(|id| NodeView { id, ..node }),
             })
         })
-    }
-}
-
-struct Frame {
-    node: NodeId,
-    index: usize,
-    scope: usize,
-}
-
-/// Resumable low-level traversal for adapters that cannot hold Rust borrows
-/// between calls. As with arena IDs, always supply the same tree and source.
-pub struct ReferenceCursor {
-    target: NodeId,
-    ancestors: bool,
-    started: bool,
-    inside: bool,
-    frames: Vec<Frame>,
-    scope: Scope<TextSpan>,
-}
-
-impl ReferenceCursor {
-    pub fn new(target: NodeId, ancestors: bool) -> Self {
-        Self {
-            target,
-            ancestors,
-            started: false,
-            inside: false,
-            frames: Vec::new(),
-            scope: Scope::default(),
-        }
-    }
-
-    pub fn advance<'s>(&mut self, tree: &ParseArena, source: &'s str) -> Option<Reference<'s>> {
-        use NodeKind::*;
-        // Only a qualified or dotted name can be both a use and an ancestor.
-        // Its parts are never uses. Avoid walking back up the ancestry per hit.
-        if self.ancestors && !self.started {
-            let parent = tree.nodes[self.target.index()].parent?;
-            if !matches!(tree.nodes[parent.index()].kind, QualifiedName | DottedName) {
-                return None;
-            }
-            self.target = parent;
-            self.ancestors = false;
-        }
-        let mut next = if self.started {
-            None
-        } else {
-            self.started = true;
-            tree.root()
-        };
-        loop {
-            let Some(id) = next.take() else {
-                let frame = self.frames.last_mut()?;
-                let kind = tree.nodes[frame.node.index()].kind;
-                let mut children = tree.children(frame.node);
-                if kind == VariationExpression {
-                    children = &children[..1];
-                }
-                if let Some(c) = children.get(frame.index) {
-                    frame.index += 1;
-                    next = c.node();
-                    continue;
-                }
-                let f = self.frames.pop().unwrap();
-                if f.node == self.target {
-                    self.frames.clear();
-                    return None;
-                }
-                match kind {
-                    VariableExpression | LambdaExpression => self.scope.truncate(f.scope),
-                    VariableDeclaration | QueryVariableDefinition | Parameter => {
-                        let token = tree.declaration(f.node)?.name.token()?;
-                        let t = tree.tokens[token.index()];
-                        if t.state != TokenState::Missing {
-                            self.scope.bind(t.span, t.span.text(source), f.node);
-                        }
-                    }
-                    _ => {}
-                }
-                continue;
-            };
-            if id == self.target {
-                self.inside = true;
-            }
-            let index = match tree.nodes[id.index()].kind {
-                IdentifierName | QuotedName | BracketedName | QualifiedName | DottedName => {
-                    if id == self.target {
-                        self.frames.clear();
-                    }
-                    if self.inside
-                        && let Some(r) = tree.name_reference(id, source, |name| {
-                            self.scope.lookup(name, |s| s.text(source))
-                        })
-                    {
-                        return Some(r);
-                    }
-                    continue;
-                }
-                MeasureDefinition | ColumnDefinition | TableDefinition | FunctionDefinition
-                | MParameterDefinition | EntityDefinition | VisualAxisClause => 2,
-                FormulaDefinitionCompilationUnit => tree
-                    .children(id)
-                    .iter()
-                    .position(|c| {
-                        c.token()
-                            .is_some_and(|t| tree.tokens[t.index()].kind == TokenKind::EqualsToken)
-                    })
-                    .map_or(0, |i| i + 1),
-                _ => 0,
-            };
-            self.frames.push(Frame {
-                node: id,
-                index,
-                scope: self.scope.len,
-            });
-        }
     }
 }

@@ -27,7 +27,7 @@ pub use parser::{
     ParseOptions, ReducedReferences, apply_edits_and_parse_into, parse, parse_into, validate_into,
 };
 pub use positions::*;
-pub use references::*;
+pub use references::{Reference, ReferenceKind};
 pub use rewrite::*;
 pub use views::*;
 
