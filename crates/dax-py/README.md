@@ -97,6 +97,35 @@ Invalid syntax before or after renaming raises `ValueError`;
 transformation failures abort the batch and identify the zero-based row in
 its chunk.
 
+## Diagnostic details (source build, unreleased)
+
+`format_diagnostics` adds English messages and one-based start and exclusive
+end positions to existing diagnostics, in order, without reparsing. Pass the
+**same source revision** you validated. For Arrow, materialize just the row
+you want to display with `summary[i].as_py()["diagnostics"]`; the compact
+column schema does not change. `diagnostic_catalog()` returns a fresh list
+of all 44 defaults with `code`, `severity` and `message`.
+
+```python
+import dax_parse as dax
+
+source = "VAR Revenue = SUM(Sales[Amount])\r\nDIVIDE(Revenue, [Orders])"
+raw = dax.validate(source)["diagnostics"]
+details = dax.format_diagnostics(source, raw, include_excerpt=True)
+print(next(d["message"] for d in details if d["code"] == "DAXP1080"))
+# RETURN expected after the variable declarations.
+```
+
+`line`, `column`, `end_line` and `end_column` count CRLF as one break.
+Columns, offsets and lengths use UTF-16 units, not Python indices. `excerpt`
+is `None` by default. When enabled, its `start` is absolute and its
+`highlight` span is zero-based relative to its `text`. A zero-length
+highlight marks an insertion point, including at EOF. The unmodified text
+can span lines: up to 40 units before the start and 120 from the start
+(at most 40 after the end), without splitting a surrogate pair. Only the
+highlight is clipped, never the original `start` and `length`. Invalid
+spans and unknown code/severity pairs are rejected.
+
 ## PySpark
 
 Install the wheel in the executor environment, not as a zipped `--py-files`

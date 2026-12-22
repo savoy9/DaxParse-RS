@@ -184,6 +184,13 @@ name = "dax-core"
 version = "0.1.1"
 
 [[package]]
+name = "dax-diagnostics"
+version = "0.1.1"
+dependencies = [
+ "dax-core",
+]
+
+[[package]]
 name = "dax-py"
 version = "0.1.1"
 dependencies = [
@@ -193,6 +200,7 @@ dependencies = [
  "arrow-pyarrow",
  "arrow-schema",
  "dax-core",
+ "dax-diagnostics",
  "pyo3",
 ]
 
@@ -201,6 +209,7 @@ name = "dax-wasm"
 version = "0.1.1"
 dependencies = [
  "dax-core",
+ "dax-diagnostics",
  "wasm-bindgen",
 ]
 

@@ -30,6 +30,18 @@ export interface Diagnostic extends Span {
     line: number;
     column: number;
 }
+export interface DiagnosticDefault {
+    code: string;
+    severity: Diagnostic['severity'];
+    message: string;
+}
+export interface FormattedDiagnostic extends Diagnostic, DiagnosticDefault {
+    /** One-based, exclusive end position. */
+    endLine: number;
+    endColumn: number;
+    /** Absolute UTF-16 start, with a highlight relative to the excerpt text. */
+    excerpt: { start: number; text: string; highlight: Span } | null;
+}
 export interface ParseResult { valid: boolean; diagnostics: Diagnostic[] }
 export interface Reference extends Span {
     kind: 'Table' | 'Column' | 'Measure' | 'Function' | 'Variable' | 'Parameter';
@@ -97,6 +109,56 @@ function diagnostics(w: Uint32Array, i: number): Diagnostic[] {
         });
     }
     return result;
+}
+
+/** A detached snapshot of the parser's English diagnostic defaults. */
+export function diagnosticCatalog(): DiagnosticDefault[] {
+    if (!memory) throw new Error('Call await init() before using DAX');
+    const w = reply(wasm.diagnostic_catalog());
+    const result: DiagnosticDefault[] = [];
+    for (let i = header; i < w[0]; i += 5) {
+        result.push({
+            code: label(w[i], w[i + 1]), severity: severities[w[i + 2]],
+            message: label(w[i + 3], w[i + 4]),
+        });
+    }
+    return result;
+}
+
+let defaults: Map<string, DiagnosticDefault> | undefined;
+
+/** Enrich diagnostics from parse, lex or a document using the same source revision. */
+export function formatDiagnostics(
+    source: string, issues: readonly Diagnostic[], { includeExcerpt = false } = {},
+): FormattedDiagnostic[] {
+    text(source);
+    if (!Array.isArray(issues)) throw new TypeError('Expected an array of diagnostics');
+    if (typeof includeExcerpt !== 'boolean') throw new TypeError('Expected a boolean');
+    if (!issues.length) return [];
+    const catalog = defaults ??= new Map(diagnosticCatalog().map(d => [d.code, d]));
+    const spans = new Uint32Array(issues.length * 2);
+    const entries: DiagnosticDefault[] = [];
+    for (const { code, severity, start, length } of issues) {
+        const entry = catalog.get(code);
+        if (!entry || entry.severity !== severity) throw new RangeError('Unknown diagnostic code or severity');
+        spans[2 * entries.length] = unit(start);
+        spans[2 * entries.length + 1] = unit(length);
+        entries.push(entry);
+    }
+    const locations = checked(() => wasm.diagnostic_locations(source, spans, includeExcerpt));
+    return entries.map((entry, i) => {
+        const start = spans[2 * i], length = spans[2 * i + 1];
+        const j = i * (includeExcerpt ? 6 : 4);
+        const left = locations[j + 4], right = locations[j + 5];
+        return {
+            ...entry, start, length, line: locations[j], column: locations[j + 1],
+            endLine: locations[j + 2], endColumn: locations[j + 3],
+            excerpt: includeExcerpt ? {
+                start: left, text: source.slice(left, right),
+                highlight: { start: start - left, length: Math.min(length, right - start) },
+            } : null,
+        };
+    });
 }
 
 function token(w: Uint32Array, i: number, valueText: string): Token {

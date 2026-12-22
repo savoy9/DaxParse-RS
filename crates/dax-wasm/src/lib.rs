@@ -136,6 +136,33 @@ fn valid(arena: &ParseArena) -> bool {
     !arena.diagnostics().any(|d| d.severity == Severity::Error)
 }
 
+#[wasm_bindgen]
+pub fn diagnostic_catalog() -> usize {
+    wire::one_shot(Wire::diagnostic_catalog)
+}
+
+#[wasm_bindgen]
+pub fn diagnostic_locations(
+    source: &str,
+    spans: &[u32],
+    include_excerpt: bool,
+) -> Result<Vec<u32>, String> {
+    let (pairs, remainder) = spans.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err("expected diagnostic start and length pairs".into());
+    }
+    let index = LineIndex::new(source);
+    let mut words = Vec::with_capacity(pairs.len() * if include_excerpt { 6 } else { 4 });
+    for &[start, length] in pairs {
+        let loc = dax_diagnostics::locate(&index, start, length, include_excerpt)?;
+        words.extend([loc.line, loc.column, loc.end_line, loc.end_column]);
+        if let Some((left, right)) = loc.excerpt {
+            words.extend([left, right]);
+        }
+    }
+    Ok(words)
+}
+
 // Share the document parser: a diagnostics-only specialization would also
 // link a second copy of the grammar and diagnostic sorting into the module.
 #[wasm_bindgen]

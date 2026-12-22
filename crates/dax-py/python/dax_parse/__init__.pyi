@@ -2,11 +2,30 @@ from typing import Literal, Optional, Protocol, Sequence, TypedDict, overload
 
 import pyarrow as pa
 
-class _Issue(TypedDict):
-    code: str
-    severity: Literal["Error", "Warning", "Info", "Hidden"]
+class _Span(TypedDict):
     start: int
     length: int
+
+class _Issue(_Span):
+    code: str
+    severity: Literal["Error", "Warning", "Info", "Hidden"]
+
+class _DiagnosticDefault(TypedDict):
+    code: str
+    severity: Literal["Error", "Warning", "Info", "Hidden"]
+    message: str
+
+class _Excerpt(TypedDict):
+    start: int
+    text: str
+    highlight: _Span
+
+class _FormattedDiagnostic(_DiagnosticDefault, _Span):
+    line: int
+    column: int
+    end_line: int
+    end_column: int
+    excerpt: Optional[_Excerpt]
 
 class _Summary(TypedDict):
     valid: bool
@@ -28,6 +47,10 @@ class _Stream(Protocol):
     def __arrow_c_stream__(self, requested_schema: object = ...) -> object: ...
 
 def validate(source: str, source_kind: str = ...) -> _Summary: ...
+def diagnostic_catalog() -> list[_DiagnosticDefault]: ...
+def format_diagnostics(
+    source: str, diagnostics: Sequence[_Issue], *, include_excerpt: bool = ...,
+) -> list[_FormattedDiagnostic]: ...
 def extract_references(source: str, source_kind: str = ...) -> list[_Reference]: ...
 def strip_comments(source: str) -> str: ...
 def apply_edits(source: str, edits: Sequence[tuple[int, int, str]]) -> str: ...

@@ -59,6 +59,35 @@ snapshots and remain valid after edits, other reads or disposal.
 document when its buffer closes. TypeScript 5.2+ callers can also use
 `using doc = new DaxDocument(...)` on runtimes with `Symbol.dispose`.
 
+## Diagnostic details (source build, unreleased)
+
+`formatDiagnostics` adds the parser's English messages and exclusive end
+positions to `parse`, `lex` or `doc.diagnostics()` results. Pass the **same
+source revision** (for a document, `doc.render()`). No parsing, grouping or
+editing occurs. `diagnosticCatalog()` returns a fresh array of all 44
+`{ code, severity, message }` defaults after `init()`.
+
+```ts
+import { init, parse, formatDiagnostics } from '@daxparse/wasm';
+
+await init();
+const source = 'VAR Revenue = SUM(Sales[Amount])\r\nDIVIDE(Revenue, [Orders])';
+const raw = parse(source).diagnostics;
+const details = formatDiagnostics(source, raw, { includeExcerpt: true });
+console.log(details.find(d => d.code === 'DAXP1080')?.message);
+// RETURN expected after the variable declarations.
+```
+
+`line`, `column`, `endLine` and `endColumn` are one-based; CRLF is one
+break. Columns, offsets and lengths count UTF-16 units. `excerpt` is `null`
+by default. When enabled, `excerpt.start` is absolute and the zero-based
+`excerpt.highlight` span is relative to `excerpt.text`. A zero-length
+highlight is an insertion point, including at EOF. The unmodified excerpt
+can span lines and includes up to 40 units before the start and 120 from
+the start (at most 40 after the end), without splitting a surrogate pair.
+Only the highlight is clipped; `start` and `length` always cover the full
+diagnostic. Invalid spans or unknown code/severity pairs throw `RangeError`.
+
 ## Build and measure
 
 From this directory, with a POSIX shell, Rust and Node 22:

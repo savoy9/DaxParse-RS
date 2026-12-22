@@ -30,6 +30,13 @@ def test_validation_is_nullable_and_reports_utf16_diagnostics(dtype):
     assert summary[2].as_py()["diagnostics"] == [
         dict(code="DAXP1001", severity="Error", start=12, length=0)
     ]
+    source = column[2].as_py()
+    details = dax.format_diagnostics(source, summary[2].as_py()["diagnostics"], include_excerpt=True)
+    assert details == [
+        dict(code="DAXP1001", severity="Error", start=12, length=0, message="Expression expected.",
+             line=2, column=7, end_line=2, end_column=7,
+             excerpt=dict(start=0, text=source, highlight=dict(start=12, length=0)))
+    ]
     assert summary.to_pylist() == [None if s is None else dax.validate(s) for s in column.to_pylist()]
     assert dax.validate_arrow(pa.array(["EVALUATE {1}"]), "Query")[0].as_py()["valid"]
     assert not dax.validate("EVALUATE {1}")["valid"]

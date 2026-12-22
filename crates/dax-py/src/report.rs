@@ -7,10 +7,10 @@ use arrow_buffer::{NullBuffer, NullBufferBuilder, OffsetBuffer};
 use arrow_data::ArrayData;
 use arrow_schema::Field;
 use dax_core::{
-    ParseArena, ParseOptions, ReferenceKind, Severity, TextSpan, Utf16Mapper, parse_into,
-    validate_into,
+    DiagCode, LineIndex, ParseArena, ParseOptions, ReferenceKind, Severity, TextSpan, Utf16Mapper,
+    parse_into, validate_into,
 };
-use pyo3::prelude::*;
+use pyo3::{exceptions::PyValueError, prelude::*};
 use std::{borrow::Cow, sync::Arc};
 
 fn structure(columns: Vec<(&str, ArrayRef)>, nulls: Option<NullBuffer>) -> StructArray {
@@ -52,6 +52,96 @@ fn utf16_spans(source: &str) -> impl Fn(TextSpan) -> (u32, u32) {
 }
 
 #[derive(IntoPyObject)]
+pub(super) struct DiagnosticDefault {
+    code: &'static str,
+    severity: &'static str,
+    message: &'static str,
+}
+
+fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "Error",
+        Severity::Warning => "Warning",
+        Severity::Info => "Info",
+        Severity::Hidden => "Hidden",
+    }
+}
+
+#[pyfunction]
+pub(super) fn diagnostic_catalog() -> Vec<DiagnosticDefault> {
+    DiagCode::ALL
+        .iter()
+        .map(|code| DiagnosticDefault {
+            code: code.as_str(),
+            severity: severity_name(code.severity()),
+            message: code.default_message(),
+        })
+        .collect()
+}
+
+#[derive(IntoPyObject)]
+struct Highlight {
+    start: u32,
+    length: u32,
+}
+
+#[derive(IntoPyObject)]
+struct Excerpt {
+    start: u32,
+    text: String,
+    highlight: Highlight,
+}
+
+#[derive(IntoPyObject)]
+pub(super) struct Location {
+    line: u32,
+    column: u32,
+    end_line: u32,
+    end_column: u32,
+    excerpt: Option<Excerpt>,
+}
+
+#[pyfunction]
+pub(super) fn diagnostic_locations(
+    source: &str,
+    spans: Vec<(u32, u32)>,
+    include_excerpt: bool,
+) -> PyResult<Vec<Location>> {
+    super::check_source(source)?;
+    if spans.is_empty() {
+        return Ok(Vec::new());
+    }
+    let index = LineIndex::new(source);
+    let mapper = index.mapper();
+    spans
+        .into_iter()
+        .map(|(start, length)| {
+            let loc = dax_diagnostics::locate(&index, start, length, include_excerpt)
+                .map_err(PyValueError::new_err)?;
+            let excerpt = loc.excerpt.map(|(left, right)| {
+                let from = mapper.utf16_to_byte(left).unwrap() as usize;
+                let to = mapper.utf16_to_byte(right).unwrap() as usize;
+                Excerpt {
+                    start: left,
+                    text: source[from..to].to_owned(),
+                    highlight: Highlight {
+                        start: start - left,
+                        length: length.min(right - start),
+                    },
+                }
+            });
+            Ok(Location {
+                line: loc.line,
+                column: loc.column,
+                end_line: loc.end_line,
+                end_column: loc.end_column,
+                excerpt,
+            })
+        })
+        .collect()
+}
+
+#[derive(IntoPyObject)]
 struct Issue {
     code: &'static str,
     severity: &'static str,
@@ -81,21 +171,11 @@ fn check(
     let (mut errors, mut warnings) = (0, 0);
     for d in arena.diagnostics() {
         let (start, length) = utf16(d.span);
-        let severity = match d.severity {
-            Severity::Error => {
-                errors += 1;
-                "Error"
-            }
-            Severity::Warning => {
-                warnings += 1;
-                "Warning"
-            }
-            Severity::Info => "Info",
-            Severity::Hidden => "Hidden",
-        };
+        errors += i32::from(d.severity == Severity::Error);
+        warnings += i32::from(d.severity == Severity::Warning);
         emit(Issue {
             code: d.code.as_str(),
-            severity,
+            severity: severity_name(d.severity),
             start,
             length,
         })?;

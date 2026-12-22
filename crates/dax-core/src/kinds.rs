@@ -213,8 +213,8 @@ macro_rules! diagnostics {
                 match self { $(Self::$name => $message),+ }
             }
 
-            #[cfg(test)]
-            const ALL: &[Self] = &[$(Self::$name),+];
+            /// All diagnostic defaults, in catalog order. Use `as_str()` for wire IDs.
+            pub const ALL: &[Self] = &[$(Self::$name),+];
         }
     };
 }

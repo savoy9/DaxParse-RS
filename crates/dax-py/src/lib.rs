@@ -339,7 +339,10 @@ fn strip_comments(source: String) -> PyResult<String> {
 #[pymodule]
 mod _native {
     #[pymodule_export]
-    use super::report::{extract_references, extract_references_arrow, validate, validate_arrow};
+    use super::report::{
+        diagnostic_catalog, diagnostic_locations, extract_references, extract_references_arrow,
+        validate, validate_arrow,
+    };
     #[pymodule_export]
     use super::rewrite::{
         apply_edits, quote_bracketed_name, quote_string_literal, quote_table_name,

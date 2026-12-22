@@ -3,11 +3,31 @@
 from . import _native
 from ._native import (
     apply_edits,
+    diagnostic_catalog,
     quote_bracketed_name,
     quote_string_literal,
     quote_table_name,
     strip_comments,
 )
+
+_defaults = {entry["code"]: entry for entry in diagnostic_catalog()}
+
+
+def format_diagnostics(source, diagnostics, *, include_excerpt=False):
+    """Enrich diagnostics from validate or an Arrow row using the original source."""
+    entries = []
+    spans = []
+    for issue in diagnostics:
+        entry = _defaults.get(issue["code"])
+        if entry is None or entry["severity"] != issue["severity"]:
+            raise ValueError("unknown diagnostic code or severity")
+        entries.append(entry)
+        spans.append((issue["start"], issue["length"]))
+    locations = _native.diagnostic_locations(source, spans, include_excerpt)
+    return [
+        dict(entry, start=start, length=length, **location)
+        for entry, (start, length), location in zip(entries, spans, locations)
+    ]
 
 
 def _normalize_nulls(array):

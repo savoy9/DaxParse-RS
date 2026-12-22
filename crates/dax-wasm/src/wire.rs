@@ -4,7 +4,8 @@
 //! Static labels use address + byte length and can be interned for the module.
 use super::{Buffer, Text};
 use dax_core::{
-    LineIndex, NodeId, NodeKind, ParseArena, ReferenceKind, TextSpan, Token, TokenKind, TokenState,
+    DiagCode, LineIndex, NodeId, NodeKind, ParseArena, ReferenceKind, TextSpan, Token, TokenKind,
+    TokenState,
 };
 use std::cell::RefCell;
 
@@ -89,6 +90,22 @@ impl Wire {
             value.encode_utf16().count()
         } as u32;
         self.units
+    }
+
+    pub(super) fn diagnostic_catalog(&mut self) -> usize {
+        self.begin();
+        for &code in DiagCode::ALL {
+            let name = code.as_str();
+            let message = code.default_message();
+            self.words.extend([
+                name.as_ptr() as u32,
+                name.len() as u32,
+                code.severity() as u32,
+                message.as_ptr() as u32,
+                message.len() as u32,
+            ]);
+        }
+        self.finish()
     }
 
     fn write_diagnostics(&mut self, arena: &ParseArena, index: &LineIndex<'_>) {
