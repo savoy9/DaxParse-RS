@@ -151,6 +151,15 @@ impl ParseArena {
         Some((children[0].node()?, children[1].node()?))
     }
 
+    /// Base qualified column and bracketed variation name in `Table[Column].[Name]`.
+    pub fn variation(&self, id: NodeId) -> Option<(NodeId, NodeId)> {
+        if self.nodes[id.index()].kind != N::VariationExpression {
+            return None;
+        }
+        let children = self.children(id);
+        Some((children[0].node()?, children[2].node()?))
+    }
+
     /// Direct elements of a table or row constructor, not nested descendants.
     pub fn elements(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         matches!(

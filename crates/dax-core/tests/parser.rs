@@ -3,6 +3,35 @@ use dax_core::{
 };
 
 #[test]
+fn var_operand_owns_the_entire_return_expression() {
+    for prefix in ["3 +", "3 *", "3 &&", "3 =", "3 IN", "3 ^", "-", "+", "NOT"] {
+        let src = format!("{prefix} VAR x = 4 RETURN x + 1");
+        let tree = parse(&src, ParseOptions::default());
+        assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
+        let outer = tree.expression(tree.root().unwrap()).unwrap();
+        let operand = tree.children(outer).last().unwrap().node().unwrap();
+        assert_eq!(tree.nodes[operand.index()].kind, N::VariableExpression);
+        let result = tree.return_expression(operand).unwrap();
+        assert_eq!(tree.trimmed_span(result).text(&src), "x + 1");
+    }
+}
+
+#[test]
+fn malformed_variation_suffixes_still_report_errors() {
+    for src in [
+        "T[C]..[Date]",
+        "T[C].",
+        "T[C].Date",
+        "[C].[Date]",
+        "T[C].[Date].[Year]",
+    ] {
+        let tree = parse(src, ParseOptions::default());
+        assert!(!tree.diagnostics.is_empty(), "{src}");
+        assert_eq!(tree.to_full_string(tree.root().unwrap(), src), src);
+    }
+}
+
+#[test]
 fn expression_and_visual_ordering_have_separate_owners() {
     let src = "DEFINE FUNCTION F = (x: VAL, y = 2) => x + y FORMAT_STRING = \"0\" EVALUATE { F(1) } WITH VISUAL SHAPE AXIS 0 GROUP [a] TOTAL [b] ORDER BY [a] DESC BLANKS FIRST DENSIFY [d] ORDER BY [a] START AT 1";
     let tree = parse(
