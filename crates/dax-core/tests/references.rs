@@ -4,8 +4,16 @@ use dax_core::{NodeKind, ParseOptions, ReferenceKind::*, SourceKind, parse};
 fn variable_uses_resolve_to_exact_declarations_in_lexical_order() {
     for (source, expected) in [
         (
+            "EVALUATE { VAR v = 3 RETURN v + VAR x = 4 RETURN x }",
+            &[0, 1][..],
+        ),
+        (
+            "DEFINE VAR x = 1 EVALUATE F(2 * VAR x = x RETURN x + 1, x)",
+            &[0, 1, 0],
+        ),
+        (
             r#"DEFINE VAR X = 1 EVALUATE ROW("a", VAR X = 2 RETURN X, "b", X)"#,
-            &[1, 0][..],
+            &[1, 0],
         ),
         (
             "DEFINE VAR X = 1 EVALUATE F(VAR x = X + 1 VAR X = x RETURN X, x, @X, X(), 'X', [X], X[C])",
@@ -50,6 +58,32 @@ fn variable_uses_resolve_to_exact_declarations_in_lexical_order() {
                 .collect::<Vec<_>>(),
             "{source}"
         );
+    }
+}
+
+#[test]
+fn variations_keep_the_base_column_reference_without_a_measure() {
+    for (base, separator, name) in [
+        ("'Fact'[EstimatedCloseDate]", ".", "[Date]"),
+        ("Fact[EstimatedCloseDate]", " /* base */ . ", "[Month]"),
+    ] {
+        let src = &format!("{base}{separator}{name}");
+        let tree = parse(src, Default::default());
+        assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
+        let root = tree.root().unwrap();
+        assert_eq!(tree.to_full_string(root, src), *src);
+        let variation = tree.expression(root).unwrap();
+        let (qualified, suffix) = tree.variation(variation).unwrap();
+        assert_eq!(tree.nodes[suffix.index()].kind, NodeKind::BracketedName);
+        assert_eq!(tree.trimmed_span(suffix).text(src), name);
+        let mut refs = tree.references(src);
+        let column = refs.next().unwrap();
+        assert_eq!(column.kind, Column);
+        assert_eq!(column.qualifier.as_deref(), Some("Fact"));
+        assert_eq!(column.name, "EstimatedCloseDate");
+        assert_eq!(column.node, qualified);
+        assert_eq!(tree.trimmed_span(column.node).text(src), base);
+        assert!(refs.next().is_none());
     }
 }
 

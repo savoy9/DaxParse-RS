@@ -107,6 +107,7 @@ pub enum NodeKind {
     MembershipExpression = 2003,
     CallExpression = 2004,
     LiteralExpression = 2005,
+    VariationExpression = 2006,
     IdentifierName = 2200,
     QuotedName = 2201,
     BracketedName = 2202,

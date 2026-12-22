@@ -40,6 +40,14 @@ fn names_scopes_and_recovery_survive_frame_boundaries() {
         &format!("{}v{}", "VAR v=1 RETURN F(".repeat(80), ")".repeat(80)),
     );
     check(
+        SourceKind::Expression,
+        &format!(
+            "{}- VAR v = v RETURN v + T[C].[Date]{}",
+            "VAR v=1 RETURN F(".repeat(80),
+            ", v)".repeat(80)
+        ),
+    );
+    check(
         SourceKind::Query,
         "x+ # => EVALUATE 'O''Brien'[a]]b] /* open",
     );
