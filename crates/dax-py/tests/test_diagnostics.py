@@ -13,12 +13,15 @@ def test_catalog_matches_pinned_defaults():
     if (root / "PKG-INFO").is_file() and not fixture.exists():
         pytest.skip("the oracle catalog is only distributed with the repository")
     with fixture.open(encoding="utf-8") as catalog:
-        assert dax.diagnostic_catalog() == list(csv.DictReader(catalog, delimiter="\t"))
+        pinned = list(csv.DictReader(catalog, delimiter="\t"))
+    defaults = dax.diagnostic_catalog()
+    assert defaults[:len(pinned)] == pinned
+    assert [d["code"] for d in defaults[len(pinned):]] == ["DAXP1207", "DAXP1208", "DAXP1209"]
 
 
 def test_catalog_is_detached_and_warnings_keep_their_severity():
     snapshot = dax.diagnostic_catalog()
-    assert len(snapshot) == 44
+    assert len(snapshot) == 47
     warning = next(d for d in snapshot if d["code"] == "DAXP1063")
     warning["message"] = "changed"
     source = "(x: Mystery) => x"

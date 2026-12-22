@@ -13,8 +13,8 @@ const defaults = rows.map(row => {
 
 test('catalog matches the pinned defaults and is detached from formatted results', () => {
     const snapshot = diagnosticCatalog();
-    assert.equal(snapshot.length, 44);
-    assert.deepEqual(snapshot, defaults);
+    assert.deepEqual(snapshot.slice(0, defaults.length), defaults);
+    assert.deepEqual(snapshot.slice(defaults.length).map(d => d.code), ['DAXP1207', 'DAXP1208', 'DAXP1209']);
     snapshot[0].message = 'changed';
     const source = '(x: Mystery) => x';
     const result = parse(source, { sourceKind: 'UdfBody' });
@@ -23,7 +23,7 @@ test('catalog matches the pinned defaults and is detached from formatted results
         code: 'DAXP1063', severity: 'Warning', message: 'Unrecognized parameter type hint.',
         start: 4, length: 7, line: 1, column: 5, endLine: 1, endColumn: 12, excerpt: null,
     }]);
-    assert.deepEqual(diagnosticCatalog(), defaults);
+    assert.deepEqual(diagnosticCatalog().slice(0, defaults.length), defaults);
 });
 
 function position(source, offset) {

@@ -105,7 +105,7 @@ end positions to existing diagnostics, in order, without reparsing. Pass the
 **same source revision** you validated. For Arrow, materialize just the row
 you want to display with `summary[i].as_py()["diagnostics"]`; the compact
 column schema does not change. `diagnostic_catalog()` returns a fresh list
-of all 44 defaults with `code`, `severity` and `message`.
+of all 47 defaults with `code`, `severity` and `message`.
 
 ```python
 import dax_parse as dax

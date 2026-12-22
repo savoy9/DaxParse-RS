@@ -25,7 +25,7 @@ fn main() {
     assert!(tree.diagnostics().next().is_none());
     assert_eq!(tree.to_full_string(tree.root().unwrap(), source), source);
     assert_eq!(tree.references(source).next().unwrap().name, "x");
-    assert_eq!(dax_core::DiagCode::ALL.len(), 44);
+    assert_eq!(dax_core::DiagCode::ALL.len(), 47);
     assert!(dax_core::parse("SUM(", Default::default()).diagnostics().next().is_some());
 }
 EOF
