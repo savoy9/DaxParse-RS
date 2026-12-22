@@ -40,8 +40,8 @@ class Edit:
 class _View:
     __slots__ = ("_doc", "_revision", "_id", "_kind", "_span", "_data")
 
-    def __init__(self, doc, key, kind, span, data):
-        self._doc, self._revision, self._id = doc, doc.revision, key
+    def __init__(self, doc, revision, key, kind, span, data):
+        self._doc, self._revision, self._id = doc, revision, key
         self._kind, self._span, self._data = kind, span, data
 
     def __eq__(self, other):
@@ -67,19 +67,19 @@ class _View:
     def span(self) -> Span:
         handle = self._check()
         if self._span is None:
-            self._span = Span(*handle.node_span(self._id))
+            self._span = Span(*handle.node_span(self._revision, self._id))
         return self._span
 
     @property
     def text(self) -> str:
-        return self._check().spelling(*self.span)
+        return self._check().spelling(self._revision, *self.span)
 
 
 class Trivia(_View):
     @property
     def structure(self) -> Optional[NodeView]:
         self._check()
-        return _node(self._doc, self._data)
+        return _node(self._doc, self._revision, self._data)
 
 
 class _Editable(_View):
@@ -97,7 +97,7 @@ class Token(_Editable):
     @property
     def parent(self) -> NodeView:
         self._check()
-        return _node(self._doc, self._data[2])
+        return _node(self._doc, self._revision, self._data[2])
 
     @property
     def is_missing(self) -> bool:
@@ -111,8 +111,8 @@ class Token(_Editable):
 
     def _trivia(self, start, end):
         for i in range(start, end):
-            kind, s, length, structure = self._check().trivia_info(i)
-            yield Trivia(self._doc, i, kind, Span(s, length), structure)
+            kind, s, length, structure = self._check().trivia_info(self._revision, i)
+            yield Trivia(self._doc, self._revision, i, kind, Span(s, length), structure)
         self._check()
 
     @property
@@ -131,10 +131,12 @@ _T = TypeVar("_T", bound="NodeView")
 
 class NodeView(_Editable):
     def _node(self, i):
-        return _node(self._doc, self._check().child(self._id, i))
+        key = self._check().child(self._revision, self._id, i)
+        return _node(self._doc, self._revision, key)
 
     def _token(self, i):
-        return _token(self._doc, self._check().child(self._id, i))
+        key = self._check().child(self._revision, self._id, i)
+        return _token(self._doc, self._revision, key)
 
     @property
     def full_span(self) -> Span:
@@ -144,7 +146,7 @@ class NodeView(_Editable):
     @property
     def parent(self) -> Optional[NodeView]:
         self._check()
-        return _node(self._doc, self._data[4])
+        return _node(self._doc, self._revision, self._data[4])
 
     @property
     def contains_diagnostics(self) -> bool:
@@ -159,7 +161,7 @@ class NodeView(_Editable):
     @property
     def owner_token(self) -> Optional[Token]:
         self._check()
-        return _token(self._doc, self._data[7])
+        return _token(self._doc, self._revision, self._data[7])
 
     def _direct(self, kind):
         return self._iterate(2, kind=kind)
@@ -173,17 +175,17 @@ class NodeView(_Editable):
             from .document import _error
             raise _error("InvalidOptions", "invalid syntax filter")
         try:
-            cursor = native.cursor(self._id, mode, _filters[view] if kind is None else kind, name)
+            cursor = native.cursor(self._revision, self._id, mode, _filters[view] if kind is None else kind, name)
         except UnicodeError as exc:
             from .document import _native_error
             raise _native_error(exc) from exc
 
         def matches():
-            while key := self._check().advance(cursor):
+            while key := native.advance(self._revision, cursor):
                 if view is ReferenceUse:
-                    yield _node(self._doc, key, native.reference(cursor))
+                    yield _node(self._doc, self._revision, key, native.reference(cursor))
                 else:
-                    yield (_token if mode == 3 else _node)(self._doc, key)
+                    yield (_token if mode == 3 else _node)(self._doc, self._revision, key)
 
         return matches()
 
@@ -212,7 +214,7 @@ class NodeView(_Editable):
 class Name(NodeView):
     @property
     def name(self) -> str:
-        return self._check().decoded_name(self._id)
+        return self._check().decoded_name(self._revision, self._id)
 
     @property
     def qualifier(self) -> Optional[Name]:
@@ -232,7 +234,7 @@ class ReferenceUse(Name):
     @property
     def declaration(self) -> Optional[NodeView]:
         self._check()
-        return _node(self._doc, self._ref[1])
+        return _node(self._doc, self._revision, self._ref[1])
 
 
 class Argument(NodeView):
@@ -275,30 +277,30 @@ class Separated(Generic[_T]):
         parts = [_source(t) for t in _items(texts)]
         handle = self._list._check()
         try:
-            span, replacement, guard = handle.splice(self._list._id, start, count, parts)
+            span, replacement, guard = handle.splice(self._list._revision, self._list._id, start, count, parts)
         except (ValueError, OverflowError) as exc:
             raise _native_error(exc) from exc
         return Edit._new(handle, self._list._revision, (*span, replacement), guard)
 
 
-def _node(doc, key, reference=None):
+def _node(doc, revision, key, reference=None):
     if not key:
         return None
-    data = doc._handle.node_info(key)
+    data = doc._handle.node_info(revision, key)
     kind, cls = _kinds[data[0]]
     if reference is not None:
         cls = ReferenceUse
-    result = cls(doc, key, kind, None, data)
+    result = cls(doc, revision, key, kind, None, data)
     if reference is not None:
         result._ref = reference
     return result
 
 
-def _token(doc, key):
+def _token(doc, revision, key):
     if not key:
         return None
-    kind, data, value = doc._handle.token_info(key)
-    return Token(doc, key, kind, Span(*data[:2]), [*data, value])
+    kind, data, value = doc._handle.token_info(revision, key)
+    return Token(doc, revision, key, kind, Span(*data[:2]), [*data, value])
 
 
 # BEGIN generated syntax

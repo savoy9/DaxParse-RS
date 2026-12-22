@@ -30,6 +30,14 @@ impl Edit {
     }
 }
 
+#[cfg(feature = "_bindings")]
+pub fn guarded_edit(span: TextSpan, replacement: String, protected: TextSpan) -> Edit {
+    Edit {
+        protected: Some(protected),
+        ..Edit::raw(span, replacement)
+    }
+}
+
 /// Operational errors are separate from recoverable DAX diagnostics.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]

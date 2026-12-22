@@ -243,6 +243,12 @@ class Edit {
 
 export type { Edit };
 
+function checkPosition(source: string, offset: number): void {
+    if (offset > source.length || (offset && source.codePointAt(offset - 1)! > 0xffff)) {
+        throw coded(new RangeError('Invalid UTF-16 position'), 'InvalidRange');
+    }
+}
+
 function pack(edits: readonly (TextEdit | Edit)[], single?: Uint32Array, doc?: DaxDocument): [Uint32Array, string] {
     if (!Array.isArray(edits)) throw coded(new TypeError('Expected an array of edits'), 'InvalidInput');
     const count = edits.length;
@@ -263,10 +269,13 @@ function pack(edits: readonly (TextEdit | Edit)[], single?: Uint32Array, doc?: D
         replacements += text(replacement);
         ranges[3 * i + 2] = unit(replacements.length);
     }
-    if (guards && count > 1) {
+    if (doc && guards && count > 1) {
+        const source = doc.source;
         const spans: Span[] = [];
         for (let i = 0; i < count; i++) {
             const j = 3 * i, start = ranges[j], length = ranges[j + 1];
+            checkPosition(source, start);
+            if (length) checkPosition(source, start + length);
             if (!length && ranges[j + 2] === (i ? ranges[j - 1] : 0)) continue;
             spans.push(guards.get(i) ?? {start, length});
         }
@@ -376,10 +385,7 @@ export class DaxDocument {
             !ranges.some((n, i) => i % 3 === 1 && n !== 0))) {
             const source = this.source;
             for (let i = 0; i < ranges.length; i += 3) {
-                const p = ranges[i];
-                if (p > source.length || (p && source.codePointAt(p - 1)! > 0xffff)) {
-                    throw coded(new RangeError('Invalid UTF-16 position'), 'InvalidRange');
-                }
+                checkPosition(source, ranges[i]);
             }
             return;
         }

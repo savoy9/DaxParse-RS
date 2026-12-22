@@ -147,18 +147,29 @@ def test_splice_matrix():
             assert doc.source == expected
 
 
+class Interleaved(dax.Document):
+    update_on_read = False
+
+    @property
+    def revision(self):
+        value = super().revision
+        if self.update_on_read:
+            self.update_on_read = False
+            self.update("G(9)")
+        return value
+
+
+def test_derived_view_keeps_its_parent_revision():
+    doc = Interleaved("F(1)")
+    call = next(doc.root.walk(Call))
+    doc.update_on_read = True
+    with pytest.raises(dax.DocumentError) as exc:
+        doc.apply_edits([call.arguments.splice(0, 1, ["2"])])
+    assert exc.value.code == "StaleRevision"
+    assert doc.source == "G(9)" and doc.revision == 1
+
+
 def test_commit_checks_the_packed_revision():
-    class Interleaved(dax.Document):
-        update_on_read = False
-
-        @property
-        def revision(self):
-            value = super().revision
-            if self.update_on_read:
-                self.update_on_read = False
-                self.update("G(9)")
-            return value
-
     doc = Interleaved("F(1)")
 
     def edits():
@@ -190,6 +201,13 @@ def test_splice_reservations():
     assert exc.value.code == "Conflict"
     doc.apply_edits([g, (3, 0, " "), (2, 0, ""), f, (1, 0, " ")])
     assert doc.source == "F (1) +G(2)"
+    doc.update('F("😀")')
+    splice = next(doc.root.walk(Call)).arguments.splice(0, 0, ["1"])
+    for raw in [(2, 99, "x"), (4, 0, "x"), (2, 2, "x")]:
+        with pytest.raises(ValueError) as exc:
+            doc.apply_edits([splice, raw])
+        assert exc.value.code == "InvalidRange"
+    assert doc.source == 'F("😀")'
 
 
 def test_transaction():

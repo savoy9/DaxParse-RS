@@ -160,8 +160,18 @@ use super::views::{self, node, node_key, token, token_key};
 #[pyclass]
 struct Cursor(views::Cursor);
 type SpanPair = (u32, u32);
+type Proposal = (u32, u32, String, Option<SpanPair>);
+
+pyo3::import_exception!(dax_parse, DocumentError);
 
 impl Document {
+    fn check_revision(&self, revision: u64) -> PyResult<()> {
+        if self.0.revision() != revision {
+            return Err(DocumentError::new_err("StaleRevision"));
+        }
+        Ok(())
+    }
+
     fn mapper(&self) -> Option<&Utf16Mapper<'_>> {
         self.1
             .get_or_init(|| {
@@ -182,7 +192,20 @@ impl Document {
         }
         .ok_or_else(|| PyValueError::new_err("invalid UTF-16 offset"))
     }
-    fn checked_node(&self, id: u32) -> PyResult<dax_core::NodeId> {
+    fn byte_span(&self, offset: u32, length: u32) -> PyResult<TextSpan> {
+        let start = self.byte(offset)?;
+        let end = self.byte(
+            offset
+                .checked_add(length)
+                .ok_or_else(|| PyValueError::new_err("InvalidRange"))?,
+        )?;
+        Ok(TextSpan {
+            start,
+            length: end - start,
+        })
+    }
+    fn checked_node(&self, revision: u64, id: u32) -> PyResult<dax_core::NodeId> {
+        self.check_revision(revision)?;
         if id == 0 || id as usize > self.0.arena().nodes.len() {
             return Err(PyValueError::new_err("invalid node"));
         }
@@ -248,36 +271,49 @@ impl Document {
         Ok(())
     }
 
-    fn root(&self) -> u32 {
-        node_key(self.0.arena().root().unwrap())
+    fn root(&self) -> (u64, u32) {
+        (self.revision(), node_key(self.0.arena().root().unwrap()))
     }
-    fn token_at(&self, pos: u32) -> PyResult<u32> {
+    fn token_at(&self, pos: u32) -> PyResult<(u64, u32)> {
         let a = self.0.arena();
-        Ok(token_key(
-            a.find_token(a.root().unwrap(), self.byte(pos)?, true)
-                .unwrap(),
-        ))
+        let id = a
+            .find_token(a.root().unwrap(), self.byte(pos)?, true)
+            .unwrap();
+        Ok((self.revision(), token_key(id)))
     }
-    fn cursor(&self, id: u32, mode: u32, kind: u32, name: Option<String>) -> PyResult<Cursor> {
+    fn cursor(
+        &self,
+        revision: u64,
+        id: u32,
+        mode: u32,
+        kind: u32,
+        name: Option<String>,
+    ) -> PyResult<Cursor> {
         Ok(Cursor(views::Cursor::new(
             self.0.arena(),
-            self.checked_node(id)?,
+            self.checked_node(revision, id)?,
             mode,
             kind,
             name,
         )))
     }
-    fn advance(&self, mut cursor: PyRefMut<'_, Cursor>) -> u32 {
-        cursor.0.advance(self.0.arena(), self.source())
+    fn advance(&self, revision: u64, mut cursor: PyRefMut<'_, Cursor>) -> PyResult<u32> {
+        self.check_revision(revision)?;
+        Ok(cursor.0.advance(self.0.arena(), self.source()))
     }
     fn reference(&self, cursor: &Cursor) -> (u32, u32) {
         (cursor.0.reference, cursor.0.declaration)
     }
-    fn child(&self, id: u32, index: i32) -> PyResult<u32> {
-        Ok(views::child(self.0.arena(), self.checked_node(id)?, index))
+    fn child(&self, revision: u64, id: u32, index: i32) -> PyResult<u32> {
+        Ok(views::child(
+            self.0.arena(),
+            self.checked_node(revision, id)?,
+            index,
+        ))
     }
     fn splice(
         &self,
+        revision: u64,
         id: u32,
         start: usize,
         count: usize,
@@ -288,7 +324,7 @@ impl Document {
             self.0.arena(),
             self.source(),
             self.0.options(),
-            self.checked_node(id)?,
+            self.checked_node(revision, id)?,
             start,
             count,
             &parts,
@@ -296,25 +332,19 @@ impl Document {
         .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
         Ok((self.span(range), replacement, self.span(guard)))
     }
-    fn apply(&mut self, revision: u64, edits: Vec<(u32, u32, String)>) -> PyResult<()> {
-        if self.0.revision() != revision {
-            return Err(PyValueError::new_err("StaleRevision"));
-        }
+    fn apply(&mut self, revision: u64, edits: Vec<Proposal>) -> PyResult<()> {
+        self.check_revision(revision)?;
         let mut batch = Vec::with_capacity(edits.len());
-        for (offset, length, replacement) in edits {
-            let start = self.byte(offset)?;
-            let end = self.byte(
-                offset
-                    .checked_add(length)
-                    .ok_or_else(|| PyValueError::new_err("InvalidRange"))?,
-            )?;
-            batch.push(dax_core::Edit::raw(
-                TextSpan {
-                    start,
-                    length: end - start,
-                },
-                replacement,
-            ));
+        for (offset, length, replacement, guard) in edits {
+            let span = self.byte_span(offset, length)?;
+            batch.push(match guard {
+                Some((left, width)) => dax_core::syntax::bindings::guarded_edit(
+                    span,
+                    replacement,
+                    self.byte_span(left, width)?,
+                ),
+                None => dax_core::Edit::raw(span, replacement),
+            });
         }
         self.0
             .apply_edits(&batch)
@@ -338,11 +368,15 @@ impl Document {
             })
             .collect()
     }
-    fn node_span(&self, id: u32) -> PyResult<SpanPair> {
-        Ok(self.span(self.0.arena().trimmed_span(self.checked_node(id)?)))
+    fn node_span(&self, revision: u64, id: u32) -> PyResult<SpanPair> {
+        Ok(self.span(
+            self.0
+                .arena()
+                .trimmed_span(self.checked_node(revision, id)?),
+        ))
     }
-    fn node_info(&self, id: u32) -> PyResult<Vec<u32>> {
-        let id = self.checked_node(id)?;
+    fn node_info(&self, revision: u64, id: u32) -> PyResult<Vec<u32>> {
+        let id = self.checked_node(revision, id)?;
         let a = self.0.arena();
         let n = a.nodes[id.index()];
         let (fs, fl) = self.span(n.full_span);
@@ -358,7 +392,8 @@ impl Document {
             a.children(id).len() as u32,
         ])
     }
-    fn token_info(&self, id: u32) -> PyResult<(String, Vec<u32>, String)> {
+    fn token_info(&self, revision: u64, id: u32) -> PyResult<(String, Vec<u32>, String)> {
+        self.check_revision(revision)?;
         let a = self.0.arena();
         if id == 0 || id as usize > a.tokens.len() {
             return Err(PyValueError::new_err("invalid token"));
@@ -380,7 +415,8 @@ impl Document {
             t.value_text(self.source()).into_owned(),
         ))
     }
-    fn trivia_info(&self, i: u32) -> PyResult<(String, u32, u32, u32)> {
+    fn trivia_info(&self, revision: u64, i: u32) -> PyResult<(String, u32, u32, u32)> {
+        self.check_revision(revision)?;
         let a = self.0.arena();
         let t = a
             .trivia
@@ -394,17 +430,15 @@ impl Document {
             a.structure(i).map_or(0, node_key),
         ))
     }
-    fn spelling(&self, start: u32, length: u32) -> PyResult<&str> {
-        let end = start
-            .checked_add(length)
-            .ok_or_else(|| PyValueError::new_err("invalid span"))?;
-        Ok(&self.source()[self.byte(start)? as usize..self.byte(end)? as usize])
+    fn spelling(&self, revision: u64, start: u32, length: u32) -> PyResult<&str> {
+        self.check_revision(revision)?;
+        Ok(self.byte_span(start, length)?.text(self.source()))
     }
-    fn decoded_name(&self, id: u32) -> PyResult<Option<String>> {
+    fn decoded_name(&self, revision: u64, id: u32) -> PyResult<Option<String>> {
         Ok(self
             .0
             .arena()
-            .decoded_name(self.checked_node(id)?, self.source())
+            .decoded_name(self.checked_node(revision, id)?, self.source())
             .map(Cow::into_owned))
     }
 }

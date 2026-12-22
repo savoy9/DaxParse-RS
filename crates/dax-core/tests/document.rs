@@ -165,6 +165,23 @@ fn splices_reserve_only_their_lists() {
     doc.apply_edits(&[g, insert(3, " "), insert(2, ""), f, insert(1, " ")])
         .unwrap();
     assert_eq!(doc.source(), "F (1) +G(2)");
+    doc.update("F(\"😀\")".into()).unwrap();
+    let splice = doc
+        .root()
+        .walk::<Call>()
+        .next()
+        .unwrap()
+        .arguments()
+        .splice(0, 0, &["1"])
+        .unwrap();
+    for (start, length) in [(2, 99), (4, 0), (2, 2)] {
+        let raw = Edit::raw(TextSpan { start, length }, "x");
+        assert_eq!(
+            doc.apply_edits(&[splice.clone(), raw]),
+            Err(DocumentError::InvalidRange)
+        );
+    }
+    assert_eq!(doc.source(), "F(\"😀\")");
 }
 
 #[test]

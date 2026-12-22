@@ -40,7 +40,8 @@ and `maxDepth` in TypeScript. Existing TS `render()` remains usable; prefer
 with `dax_core::syntax::Name`, in Python `doc.root.walk(Name, name="net")`
 with `dax_parse.syntax.Name`, and in TS `doc.root.walk("Name", {name:"net"})`.
 Compare nodes with equality or TS `sameNode`, including after expiry. Reacquire
-views and iterators after updates. Python views keep their owner alive; dispose
+views and iterators after updates. Python views keep their owner alive and
+retain the originating revision even if an update interrupts navigation. Dispose
 TS documents explicitly. `token_at` / `tokenAt` enters skipped runs; follow
 their `owner_token` / `ownerToken` back to the ordinary token stream. Use each
 token's leading trivia, spelling and trailing trivia once to reproduce the input.

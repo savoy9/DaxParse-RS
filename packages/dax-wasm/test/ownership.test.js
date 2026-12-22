@@ -165,6 +165,13 @@ test('splices reserve only their lists', () => {
     assert.throws(() => doc.applyEdits([g, insert(2, '3'), f]), {code: 'Conflict'});
     doc.applyEdits([g, insert(3, ' '), insert(2, ''), f, insert(1, ' ')]);
     assert.equal(doc.source, 'F (1) +G(2)');
+    doc.update('F("😀")');
+    const [call] = doc.root.walk('CallExpression');
+    const splice = call.arguments.splice(0, 0, ['1']);
+    for (const [start, length] of [[2, 99], [4, 0], [2, 2]]) {
+        assert.throws(() => doc.applyEdits([splice, {start, length, replacement:'x'}]), {code:'InvalidRange'});
+    }
+    assert.equal(doc.source, 'F("😀")');
     doc.free();
 });
 

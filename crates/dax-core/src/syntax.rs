@@ -33,6 +33,7 @@ mod splice;
 pub mod bindings {
     pub use super::expressions::argument_state;
     pub use super::splice::splice_list;
+    pub use crate::document::guarded_edit;
     pub use crate::references::ReferenceCursor;
 }
 

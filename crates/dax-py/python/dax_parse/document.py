@@ -44,8 +44,6 @@ def _native_error(exc):
     if isinstance(exc, UnicodeError):
         return _error("InvalidInput", "unpaired surrogate")
     code = str(exc)
-    if code == "StaleRevision":
-        return DocumentError(code)
     if code not in ("InvalidOptions", "Conflict", "LimitExceeded", "UnsupportedSplice"):
         code = "InvalidRange"
     return _error(code, str(exc))
@@ -121,13 +119,13 @@ class Document:
 
     @property
     def root(self):
-        return _node(self, self._handle.root())
+        return _node(self, *self._handle.root())
 
     def token_at(self, offset):
         if type(offset) is not int:
             raise _error("InvalidRange", "expected a UTF-16 offset")
         try:
-            return _token(self, self._handle.token_at(offset))
+            return _token(self, *self._handle.token_at(offset))
         except (OverflowError, ValueError) as exc:
             raise _error("InvalidRange", "invalid UTF-16 offset") from exc
 
@@ -136,27 +134,15 @@ class Document:
 
     def apply_edits(self, edits):
         revision = self.revision
-        batch, guards = [], {}
+        batch = []
         for item in _items(edits):
             if isinstance(item, Edit):
                 edit, guard = item._unpack(self._handle, revision)
-                if guard and (edit[1] or edit[2]):
-                    guards[len(batch)] = guard
             else:
-                edit = _raw(item)
-            batch.append(edit)
+                edit, guard = _raw(item), None
+            batch.append((*edit, guard))
         if revision != self.revision:
             raise DocumentError("StaleRevision")
-        if guards and len(batch) > 1:
-            # Reserve each whole list. Sort only the reservations, never the edits.
-            spans = sorted(guards.get(i, (start, length))
-                           for i, (start, length, text) in enumerate(batch)
-                           if length or str.__len__(text))
-            end = 0
-            for start, width in spans:
-                if start < end:
-                    raise _error("Conflict", "overlapping edits or spliced lists")
-                end = start + width
         try:
             self._handle.apply(revision, batch)
         except (ValueError, OverflowError) as exc:
