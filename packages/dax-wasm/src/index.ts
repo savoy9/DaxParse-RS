@@ -207,22 +207,67 @@ function unit(value: number): number {
 function checked<T>(operation: () => T): T {
     try { return operation(); } catch (error) {
         if (typeof error === 'string') throw coded(new RangeError(error),
-            error === 'overlapping edits' ? 'Conflict' : 'InvalidRange');
+            error === 'overlapping edits' ? 'Conflict' :
+            ['UnsupportedSplice', 'InvalidOptions', 'LimitExceeded'].includes(error) ? error : 'InvalidRange');
         throw error;
     }
 }
 
-function pack(edits: readonly TextEdit[], single?: Uint32Array): [Uint32Array, string] {
-    if (!Array.isArray(edits)) throw new TypeError('Expected an array of edits');
+let proposal: (doc: DaxDocument, raw: TextEdit, guard?: Span) => Edit;
+let unpack: (edit: Edit, doc?: DaxDocument) => [TextEdit, Span | undefined];
+
+class Edit {
+    readonly #owner: DaxDocument;
+    readonly #revision: number;
+    readonly #raw: TextEdit;
+    readonly #guard?: Span;
+    private constructor(owner: DaxDocument, raw: TextEdit, guard?: Span) {
+        this.#owner = owner;
+        this.#revision = owner.revision;
+        this.#raw = raw;
+        this.#guard = guard;
+    }
+    static {
+        proposal = (doc, raw, guard) => new Edit(doc, raw, guard);
+        unpack = (edit, doc) => {
+            if (!doc) throw coded(new TypeError('Expected raw edits'), 'InvalidInput');
+            if (edit.#owner !== doc) throw coded(new Error('Foreign document'), 'ForeignDocument');
+            if (edit.#revision !== doc.revision) throw coded(new Error('Stale edit'), 'StaleRevision');
+            return [edit.#raw, edit.#guard];
+        };
+    }
+}
+
+export type { Edit };
+
+function pack(edits: readonly (TextEdit | Edit)[], single?: Uint32Array, doc?: DaxDocument): [Uint32Array, string] {
+    if (!Array.isArray(edits)) throw coded(new TypeError('Expected an array of edits'), 'InvalidInput');
     const count = edits.length;
     const ranges = count === 1 && single ? single : new Uint32Array(3 * count);
     let replacements = '';
+    let guards: Map<number, Span> | undefined;
     for (let i = 0; i < count; i++) {
-        const { start, length, replacement } = edits[i];
+        let raw = edits[i];
+        if (raw instanceof Edit) {
+            const [patch, guard] = unpack(raw, doc);
+            if (guard && (patch.length || patch.replacement)) (guards ??= new Map()).set(i, guard);
+            raw = patch;
+        }
+        if (!raw || typeof raw !== 'object') throw coded(new TypeError('Expected an edit'), 'InvalidInput');
+        const { start, length, replacement } = raw;
         ranges[3 * i] = unit(start);
         ranges[3 * i + 1] = unit(length);
         replacements += text(replacement);
         ranges[3 * i + 2] = unit(replacements.length);
+    }
+    if (guards) for (const [index, guard] of guards) {
+        for (let i = 0; i < count; i++) {
+            const j = 3 * i, start = ranges[j], length = ranges[j + 1];
+            if (!length && ranges[j + 2] === (i ? ranges[j - 1] : 0)) continue;
+            if (index !== i && start < guard.start + guard.length && start + length > guard.start) {
+                throw coded(new RangeError('Another edit touches a spliced list'), 'Conflict');
+            }
+        }
     }
     return [ranges, replacements];
 }
@@ -230,6 +275,16 @@ function pack(edits: readonly TextEdit[], single?: Uint32Array): [Uint32Array, s
 export function applyEdits(source: string, edits: readonly TextEdit[]): string {
     const [ranges, replacements] = pack(edits);
     return checked(() => wasm.apply_edits(text(source), ranges, replacements));
+}
+
+export function applyEditsInSpan(source: string, span: Span, edits: readonly TextEdit[],
+                                 ownership: 'Neither' | 'Start' | 'End' | 'Both'): string {
+    if (!span || typeof span !== 'object') throw coded(new TypeError('Expected a span'), 'InvalidRange');
+    const policy = ['Neither', 'Start', 'End', 'Both'].indexOf(ownership);
+    if (policy < 0) throw coded(new RangeError('Invalid insertion ownership'), 'InvalidOptions');
+    const [ranges, replacements] = pack(edits);
+    return checked(() => wasm.apply_edits_in_span(text(source), unit(span.start), unit(span.length),
+        ranges, replacements, policy));
 }
 
 function parseArgs(source: string, {
@@ -301,8 +356,10 @@ export class DaxDocument {
         this.#source = source;
         this.#revision++;
     }
-    applyEdits(edits: readonly TextEdit[]): void {
-        const [ranges, replacements] = pack(edits, this.#singleEdit);
+    applyEdits(edits: readonly (TextEdit | Edit)[]): void {
+        const revision = this.revision;
+        const [ranges, replacements] = pack(edits, this.#singleEdit, this);
+        if (revision !== this.revision) throw coded(new Error('Stale edit batch'), 'StaleRevision');
         if (!replacements.length && (ranges.length === 3 ? !ranges[1] :
             !ranges.some((n, i) => i % 3 === 1 && n !== 0))) {
             const source = this.source;
@@ -372,15 +429,26 @@ class LiveView {
     readonly #revision: number;
     readonly #kind: string;
     readonly #span: Span;
-    constructor(protected readonly doc: DaxDocument, protected readonly id: number,
+    readonly #document: DaxDocument;
+    readonly #key: number;
+    /** @internal */
+    protected get doc(): DaxDocument { return this.#document; }
+    /** @internal */
+    protected get id(): number { return this.#key; }
+    /** @internal */
+    constructor(doc: DaxDocument, id: number,
                 kind: string, start: number, length: number) {
+        this.#document = doc;
+        this.#key = id;
         this.#revision = doc.revision;
         this.#kind = kind;
         this.#span = Object.freeze({ start, length });
     }
+    /** @internal */
     protected check(): void {
         if (this.doc.revision !== this.#revision) throw coded(new Error('Stale syntax view'), 'StaleRevision');
     }
+    /** @internal */
     protected same(other: LiveView): boolean {
         return this.doc === other.doc && this.id === other.id && this.#revision === other.#revision &&
             this.#kind === other.#kind;
@@ -395,6 +463,7 @@ class LiveView {
 
 class LiveTrivia extends LiveView {
     readonly #structure: number;
+    /** @internal */
     constructor(doc: DaxDocument, i: number, w: Uint32Array) {
         super(doc, i, label(w[5], w[6]), w[3], w[4]);
         this.#structure = w[7];
@@ -410,9 +479,16 @@ function tokenView(doc: DaxDocument, id: number): TokenView {
     return new LiveToken(doc, id, reply(native(doc).token_info(id)));
 }
 
-class LiveToken extends LiveView {
+class Editable extends LiveView {
+    replaceWith(replacement: string): Edit {
+        return proposal(this.doc, { ...this.span, replacement: text(replacement) });
+    }
+}
+
+class LiveToken extends Editable {
     readonly #facts: SyntaxFacts;
     readonly #data: Uint32Array;
+    /** @internal */
     constructor(doc: DaxDocument, id: number, w: Uint32Array) {
         const record = facts(w);
         super(doc, id, record.kind, record.start, record.length);
@@ -443,47 +519,64 @@ function nodeView(doc: DaxDocument, id: number): NodeView {
 }
 
 type Filter<K> = K extends NamedKind ? { name?: string } : { name?: never };
-class LiveNode extends LiveView {
+class LiveNode extends Editable {
     readonly #data: Uint32Array;
+    /** @internal */
     constructor(doc: DaxDocument, id: number, kind: string, w: Uint32Array) {
         super(doc, id, kind, w[3], w[4]);
         this.#data = w.slice(7, 14);
     }
     sameNode(other: NodeView): boolean { return this.same(other); }
+    /** @internal */
     protected direct(kind: number): IterableIterator<NodeView> {
         this.check();
         return this.#iterate(2, nodeView, kind);
     }
+    /** @internal */
     protected *nested(nodes: Iterable<NodeView>): IterableIterator<NodeView> {
         for (const node of nodes) yield* node.children;
     }
+    /** @internal */
     protected cast<T extends NodeView>(node: NodeView, type: new (...args: never[]) => T): T {
         if (!(node instanceof type)) throw new Error('Unexpected syntax relation');
         return node;
     }
+    /** @internal */
     protected *typed<T extends NodeView>(nodes: Iterable<NodeView>, type: new (...args: never[]) => T): IterableIterator<T> {
         for (const node of nodes) yield this.cast(node, type);
     }
+    /** @internal */
     protected node(index: number, parent: LiveNode = this): NodeView {
         parent.check();
         return nodeView(parent.doc, native(parent.doc).child(parent.id, index));
     }
+    /** @internal */
     protected token(index: number, parent: LiveNode = this): TokenView {
         parent.check();
         return tokenView(parent.doc, native(parent.doc).child(parent.id, index));
     }
+    /** @internal */
     protected optionalToken(index: number): TokenView | undefined {
         this.check();
         return this.#data[6] > index ? this.token(index) : undefined;
     }
+    /** @internal */
     protected targetName(): LiveName | undefined {
         this.check();
         return this.#data[6] >= 4 ? asName(this.node(-4)) : undefined;
     }
+    /** @internal */
     protected separated<T extends NodeView>(cast: (value: NodeView) => T, parent: LiveNode = this): Separated<T> {
         parent.check();
         return new Separated(() => { parent.check(); return Math.floor((parent.#data[6] - 1) / 2); },
-            i => cast(parent.node(i * 2 + 1)));
+            i => cast(parent.node(i * 2 + 1)), (start, count, texts) => {
+                if (!Array.isArray(texts)) throw coded(new TypeError('Expected a list of elements'), 'InvalidInput');
+                const parts = Array.from(texts, text);
+                parent.check();
+                const w = reply(checked(() => native(parent.doc).splice(parent.id, unit(start), unit(count), parts)));
+                return proposal(parent.doc, { start: w[3], length: w[4], replacement: payload(w) },
+                    { start: w[5], length: w[6] });
+            });
     }
     get fullSpan(): Span { this.check(); return { start: this.#data[0], length: this.#data[1] }; }
     get containsDiagnostics(): boolean { this.check(); return !!this.#data[2]; }
@@ -541,6 +634,7 @@ function asName(n: NodeView): LiveName {
 }
 
 class ReferenceUse extends LiveName {
+    /** @internal */
     constructor(doc: DaxDocument, id: number, kind: string, w: Uint32Array,
                 private readonly candidate: Reference['kind'], private readonly binding: number) {
         super(doc, id, kind, w);
@@ -566,7 +660,15 @@ class Argument extends LiveNode {
 }
 
 class Separated<T> implements Iterable<T> {
-    constructor(private readonly size: () => number, private readonly item: (i: number) => T) {}
+    readonly #propose: (start: number, count: number, texts: readonly string[]) => Edit;
+    /** @internal */
+    constructor(private readonly size: () => number, private readonly item: (i: number) => T,
+                propose: (start: number, count: number, texts: readonly string[]) => Edit) {
+        this.#propose = propose;
+    }
+    splice(start: number, count: number, texts: readonly string[]): Edit {
+        return this.#propose(start, count, texts);
+    }
     get length(): number { return this.size(); }
     at(i: number): T | undefined {
         const length = this.length;

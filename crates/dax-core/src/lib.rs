@@ -18,7 +18,7 @@ pub mod syntax;
 mod views;
 
 pub use arena::*;
-pub use document::{Document, DocumentError};
+pub use document::{Document, DocumentError, Edit};
 pub use documentation::*;
 pub use facts::*;
 pub use kinds::*;

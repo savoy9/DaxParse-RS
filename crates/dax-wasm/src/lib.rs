@@ -245,6 +245,7 @@ impl DaxDocument {
             replacements,
             &mut self.scratch,
             Some((&mut self.arena, self.options)),
+            None,
         )?;
         let updated = mem::take(&mut self.scratch);
         self.replace_source(updated);
@@ -275,6 +276,29 @@ impl DaxDocument {
     }
     pub fn child(&self, id: u32, index: i32) -> u32 {
         views::child(&self.arena, node(id), index)
+    }
+    pub fn splice(
+        &mut self,
+        id: u32,
+        start: u32,
+        count: u32,
+        texts: Vec<String>,
+    ) -> Result<usize, String> {
+        let parts: Vec<_> = texts.iter().map(String::as_str).collect();
+        let (span, replacement, guard) = self
+            .arena
+            .splice_list(
+                self.buffer.source(),
+                self.options,
+                node(id),
+                start as usize,
+                count as usize,
+                &parts,
+            )
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(self
+            .wire
+            .proposal(self.buffer.text(), span, &replacement, guard))
     }
     pub fn node_info(&mut self, id: u32) -> usize {
         self.wire
@@ -346,6 +370,7 @@ fn patch(
     replacements: &str,
     out: &mut String,
     document: Option<(&mut ParseArena, ParseOptions)>,
+    selection: Option<(TextSpan, dax_core::BoundaryOwnership)>,
 ) -> Result<(), String> {
     let replacement_map = (!replacements.is_ascii()).then(|| Utf16Mapper::new(replacements));
     let replacement_text = Text {
@@ -385,14 +410,25 @@ fn patch(
     if !remainder.is_empty() || prev != replacements.len() {
         return Err("invalid packed edits".into());
     }
-    match document {
-        Some((tree, options)) => {
-            apply_edits_and_parse_into(text.source, edits, options, tree, out).map(|_| ())
+    match (document, selection) {
+        (Some((tree, options)), _) => {
+            let mut n = 0;
+            for i in 0..edits.len() {
+                if edits[i].span.length != 0 || !edits[i].replacement.is_empty() {
+                    edits[n] = edits[i];
+                    n += 1;
+                }
+            }
+            apply_edits_and_parse_into(text.source, &edits[..n], options, tree, out).map(|_| ())
         }
-        None => apply_edits_into(text.source, edits, out),
+        (None, Some((span, policy))) => {
+            dax_core::apply_edits_in_span_into(text.source, span, edits, policy, out)
+        }
+        (None, None) => apply_edits_into(text.source, edits, out),
     }
     .map_err(|e| match e {
         EditError::Overlap => "overlapping edits".into(),
+        EditError::OutputTooLarge => "LimitExceeded".into(),
         _ => "invalid edit or output too large".into(),
     })
 }
@@ -401,7 +437,42 @@ fn patch(
 pub fn apply_edits(source: &str, ranges: &[u32], replacements: &str) -> Result<String, String> {
     let mut out = String::new();
     Text::with_source(source, |text| {
-        patch(text, ranges, replacements, &mut out, None)
+        patch(text, ranges, replacements, &mut out, None, None)
+    })?;
+    Ok(out)
+}
+
+#[wasm_bindgen]
+pub fn apply_edits_in_span(
+    source: &str,
+    start: u32,
+    length: u32,
+    ranges: &[u32],
+    replacements: &str,
+    ownership: u32,
+) -> Result<String, String> {
+    use dax_core::BoundaryOwnership::*;
+    let policy = *[Neither, Start, End, Both]
+        .get(ownership as usize)
+        .ok_or("InvalidOptions")?;
+    let mut out = String::new();
+    Text::with_source(source, |text| {
+        let end = text.byte_at(start.checked_add(length).ok_or("edit range overflow")?)?;
+        let start = text.byte_at(start)?;
+        patch(
+            text,
+            ranges,
+            replacements,
+            &mut out,
+            None,
+            Some((
+                TextSpan {
+                    start,
+                    length: end - start,
+                },
+                policy,
+            )),
+        )
     })?;
     Ok(out)
 }

@@ -34,7 +34,7 @@ test('invalid ranges and non-scalar text leave a usable document unchanged', () 
     const edit = (start, length = 0, replacement = '') => ({ start, length, replacement });
     try {
         for (const edits of [
-            [edit(1, 2), edit(0, 3)], [edit(0, 4), edit(3)],
+            [edit(1, 2), edit(0, 3)], [edit(0, 4), edit(3, 0, 'x')],
             [edit(2)], [edit(1, 1)], [edit(4, 1)], [edit(5)], [edit(-1)],
             [edit(2 ** 32)], [edit(0, 2 ** 32)], [edit(3, 0xffffffff)], [edit(0, 1.5)],
             [edit(NaN)],
@@ -54,6 +54,10 @@ test('invalid ranges and non-scalar text leave a usable document unchanged', () 
         assert.throws(() => doc.update('\udfff'), TypeError);
         doc.applyEdits([edit(1, 2, 'x')]);
         assert.equal(doc.render(), '"x"');
+        assert.throws(() => applyEdits(src, [edit(0, 4), edit(3)]), RangeError);
+        doc.update(src);
+        doc.applyEdits([edit(0, 4), edit(3)]);
+        assert.equal(doc.source, '');
     } finally { doc.free(); }
 });
 

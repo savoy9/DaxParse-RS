@@ -159,6 +159,7 @@ use super::views::{self, node, node_key, token, token_key};
 
 #[pyclass]
 struct Cursor(views::Cursor);
+type SpanPair = (u32, u32);
 
 impl Document {
     fn mapper(&self) -> Option<&Utf16Mapper<'_>> {
@@ -274,6 +275,51 @@ impl Document {
     }
     fn child(&self, id: u32, index: i32) -> PyResult<u32> {
         Ok(views::child(self.0.arena(), self.checked_node(id)?, index))
+    }
+    fn splice(
+        &self,
+        id: u32,
+        start: usize,
+        count: usize,
+        texts: Vec<String>,
+    ) -> PyResult<(SpanPair, String, SpanPair)> {
+        let parts: Vec<_> = texts.iter().map(String::as_str).collect();
+        let (range, replacement, guard) = self
+            .0
+            .arena()
+            .splice_list(
+                self.source(),
+                self.0.options(),
+                self.checked_node(id)?,
+                start,
+                count,
+                &parts,
+            )
+            .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+        Ok((self.span(range), replacement, self.span(guard)))
+    }
+    fn apply(&mut self, edits: Vec<(u32, u32, String)>) -> PyResult<()> {
+        let mut batch = Vec::with_capacity(edits.len());
+        for (offset, length, replacement) in edits {
+            let start = self.byte(offset)?;
+            let end = self.byte(
+                offset
+                    .checked_add(length)
+                    .ok_or_else(|| PyValueError::new_err("InvalidRange"))?,
+            )?;
+            batch.push(dax_core::Edit::raw(
+                TextSpan {
+                    start,
+                    length: end - start,
+                },
+                replacement,
+            ));
+        }
+        self.0
+            .apply_edits(&batch)
+            .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+        self.1.take();
+        Ok(())
     }
     fn references(&self) -> Vec<Reference<'_>> {
         let arena = self.0.arena();

@@ -148,6 +148,16 @@ impl ReferenceCursor {
 
     pub fn advance<'s>(&mut self, tree: &ParseArena, source: &'s str) -> Option<Reference<'s>> {
         use NodeKind::*;
+        // Only a qualified or dotted name can be both a use and an ancestor.
+        // Its parts are never uses. Avoid walking back up the ancestry per hit.
+        if self.ancestors && !self.started {
+            let parent = tree.nodes[self.target.index()].parent?;
+            if !matches!(tree.nodes[parent.index()].kind, QualifiedName | DottedName) {
+                return None;
+            }
+            self.target = parent;
+            self.ancestors = false;
+        }
         let mut next = if self.started {
             None
         } else {
@@ -190,15 +200,10 @@ impl ReferenceCursor {
             }
             let index = match tree.nodes[id.index()].kind {
                 IdentifierName | QuotedName | BracketedName | QualifiedName | DottedName => {
-                    let keep = if self.ancestors {
-                        tree.ancestors(self.target).any(|parent| parent == id)
-                    } else {
-                        self.inside
-                    };
                     if id == self.target {
                         self.frames.clear();
                     }
-                    if keep
+                    if self.inside
                         && let Some(r) = tree.name_reference(id, source, |name| {
                             self.scope.lookup(name, |s| s.text(source))
                         })

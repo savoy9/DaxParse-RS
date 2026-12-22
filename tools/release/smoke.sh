@@ -59,5 +59,6 @@ uv pip install --python "$py" -r "$root/tools/release/requirements.txt"
 mkdir -p crates/dax-py fixtures
 cp "$crate/fixtures/messages.tsv" fixtures/
 cp "$crate/fixtures/documents.tsv" fixtures/
+cp "$crate/fixtures/splices.tsv" fixtures/
 cp -r "$root/crates/dax-py/tests" crates/dax-py/
 "$py" -I -m pytest -q crates/dax-py/tests

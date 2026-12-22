@@ -26,6 +26,19 @@ mod generated;
 pub use generated::*;
 mod expressions;
 pub use expressions::*;
+mod splice;
+
+impl NodeView<'_> {
+    pub fn replace_with(self, text: impl Into<String>) -> crate::Edit {
+        self.doc.propose(self.span(), text.into(), None)
+    }
+}
+
+impl TokenView<'_> {
+    pub fn replace_with(self, text: impl Into<String>) -> crate::Edit {
+        self.doc.propose(self.span(), text.into(), None)
+    }
+}
 
 impl Document {
     /// Historical values without arena identities.

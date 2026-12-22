@@ -337,7 +337,7 @@ fn ordered<'a, 'src>(edits: &'a [TextEdit<'src>]) -> Cow<'a, [TextEdit<'src>]> {
     Cow::Owned(sorted)
 }
 
-fn checked_end(source: &str, span: TextSpan) -> Result<u32, EditError> {
+pub(crate) fn checked_end(source: &str, span: TextSpan) -> Result<u32, EditError> {
     let end = span
         .start
         .checked_add(span.length)

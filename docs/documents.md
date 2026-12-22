@@ -71,6 +71,62 @@ the first element of `{{5}}` is `{5}`, not `5`. To extend a projection,
 edit the inventory in `tools/generate_syntax.py`, run it with Python 3.10+
 and rustfmt, then run `--check`. Consumer builds use checked-in sources.
 
+## Edits
+
+For `DIVIDE([Net], [Units], /* keep */ 0)`, propose a replacement from the
+third argument's expression. With `doc` as the owning document:
+
+```rust
+use dax_core::syntax::Call;
+let call = doc.root().walk::<Call>().named("DIVIDE").next().unwrap();
+let fallback = call.arguments().get(2).unwrap().expression().unwrap();
+doc.apply_edits(&[fallback.replace_with("BLANK()")])?;
+```
+
+```python
+from dax_parse.syntax import Call
+call = next(doc.root.walk(Call, name="DIVIDE"))
+fallback = call.arguments[2].expression
+assert fallback is not None
+doc.apply_edits([fallback.replace_with("BLANK()")])
+```
+
+```ts
+const [call] = doc.root.walk("CallExpression", { name: "DIVIDE" });
+const fallback = call?.arguments.at(2)?.expression;
+if (!fallback) throw new Error("Expected fallback");
+doc.applyEdits([fallback.replaceWith("BLANK()")]);
+```
+
+The comment stays in place. Replacement strings are raw DAX. Use the existing
+quoting helpers for names. A node or token proposal belongs to one owner and
+revision. Raw `Edit::raw`, Python `(start, length, replacement)` and TS
+`TextEdit` inputs refer to the current source. One batch is atomic; a stale
+or foreign proposal rejects the whole batch. Adjacent replacements and ordered
+insertions at edges are legal. Only empty insertions are ignored, after
+validation. A nonempty replacement still advances even for identical text.
+Unlike standalone text helpers, a document ignores a validated empty insertion
+inside a replacement. Syntax errors in the result commit as recoverable syntax.
+
+Call `splice(start, count, texts)` on arguments, lambda parameters or row/table
+elements. Submit the returned proposal to its document. Use one splice per list:
+other edits cannot touch its interior or delimiters. New items are comma-joined;
+retained regions keep their spelling and comments. The opt-in guard parses a
+candidate in context and rejects lost comments, broken lists, additional
+separators, or a row turning into parentheses. For precise manual control use
+ordinary ranges instead.
+
+For detached output pass **only raw edits** to `apply_edits_in_span` or
+`applyEditsInSpan` with original source, a span (Python pair, TS object),
+edits and `Neither`, `Start`, `End` or `Both`. This controls insertion ownership
+at selection edges; crossing ranges fail. Rust `BoundaryOwnership`, reusable
+buffers and `PatchMap` are unchanged.
+
+`StaleRevision`, `ForeignDocument` and TS `Disposed` mean reacquire the target.
+`InvalidInput`, `InvalidOptions`, `InvalidRange`, `LimitExceeded`, `Conflict`
+and `UnsupportedSplice` mean correct the input or transaction. Check `.code`
+on binding exceptions. Strict rejection uses `SyntaxRejected`.
+
 Keep `nodeAtUtf16` for a detached point record: it uses one native call,
 whereas `tokenAt(offset).parent` resolves the point, token and parent. Keep
 `syntaxFacts(offset)` for existing callers; the live equivalent is

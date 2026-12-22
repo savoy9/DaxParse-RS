@@ -43,6 +43,96 @@ fn slot_state_and_context() {
 }
 
 #[test]
+fn splice_matrix() {
+    for line in include_str!("../fixtures/splices.tsv").lines() {
+        let parts: Vec<_> = line.split('\t').collect();
+        let mut doc = Document::parse(parts[0].into(), Default::default()).unwrap();
+        let list = doc.root().walk::<Call>().next().unwrap().arguments();
+        let texts: Vec<_> = parts[3].split('|').filter(|t| !t.is_empty()).collect();
+        let edit = list.splice(parts[1].parse().unwrap(), parts[2].parse().unwrap(), &texts);
+        match edit {
+            Ok(edit) => {
+                doc.apply_edits(&[edit]).unwrap();
+                assert_eq!(doc.source(), parts[4], "{line}");
+            }
+            Err(e) => assert_eq!(format!("{e:?}"), parts[4], "{line}"),
+        }
+    }
+}
+
+#[test]
+fn transactions_keep_identity_and_original_coordinates() {
+    use dax_core::{DocumentError::*, Edit, TextSpan, syntax::RowConstructor};
+    let parse = |s: &str| Document::parse(s.into(), Default::default()).unwrap();
+    let mut doc = parse("DIVIDE([Net], [Units], /* keep */ 0)");
+    let fallback = doc
+        .root()
+        .walk::<Call>()
+        .next()
+        .unwrap()
+        .arguments()
+        .get(2)
+        .unwrap()
+        .expression()
+        .unwrap();
+    let edit = fallback.replace_with("BLANK()");
+    assert_eq!(
+        doc.snapshot().apply_edits(core::slice::from_ref(&edit)),
+        Err(ForeignDocument)
+    );
+    doc.apply_edits(core::slice::from_ref(&edit)).unwrap();
+    assert_eq!(doc.source(), "DIVIDE([Net], [Units], /* keep */ BLANK())");
+    let raw = |i, n, s: &str| {
+        Edit::raw(
+            TextSpan {
+                start: i,
+                length: n,
+            },
+            s,
+        )
+    };
+    assert_eq!(doc.apply_edits(&[raw(0, 1, ""), edit]), Err(StaleRevision));
+    assert_eq!(doc.revision(), 1);
+    let old = parse("1").root().replace_with("2");
+    assert_eq!(parse("1").apply_edits(&[old]), Err(ForeignDocument));
+    let mut doc = parse("F(1,,3)");
+    let slots = doc.root().walk::<Call>().next().unwrap().arguments();
+    let noop = slots.splice(0, 0, &[]).unwrap();
+    let conflict = [
+        slots.splice(0, 1, &[]).unwrap(),
+        slots.splice(2, 1, &[]).unwrap(),
+    ];
+    let copy = slots
+        .get(0)
+        .unwrap()
+        .replace_with(slots.get(2).unwrap().text());
+    assert_eq!(doc.apply_edits(&conflict), Err(Conflict));
+    assert_eq!(
+        doc.apply_edits(&[conflict[0].clone(), raw(1, 1, "")]),
+        Err(Conflict)
+    );
+    doc.apply_edits(&[noop.clone(), raw(2, 0, "")]).unwrap();
+    assert_eq!(doc.revision(), 0);
+    doc.apply_edits(&[copy, raw(2, 0, "+"), raw(2, 0, "-")])
+        .unwrap();
+    assert_eq!(doc.source(), "F(+-3,,3)");
+    assert_eq!(doc.apply_edits(&[noop]), Err(StaleRevision));
+    let row = parse("(1,2)");
+    assert!(matches!(
+        row.root()
+            .walk::<RowConstructor>()
+            .next()
+            .unwrap()
+            .elements()
+            .splice(0, 1, &[]),
+        Err(UnsupportedSplice)
+    ));
+    let edit = doc.root().replace_with("F(");
+    doc.apply_edits(&[edit]).unwrap();
+    assert_eq!(doc.diagnostics(), parse("F(").diagnostics());
+}
+
+#[test]
 fn direct_query_roles() {
     use dax_core::syntax::{Query as QueryView, RowConstructor, TableConstructor};
     let doc = Document::parse(

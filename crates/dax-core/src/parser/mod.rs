@@ -47,9 +47,16 @@ pub fn parse(source: &str, options: ParseOptions) -> ParseArena {
 /// Lex directly into the tree, retaining parser and recovery buffers for reuse.
 /// Uses the reference parser's fixed, default lexical limits.
 pub fn parse_into(source: &str, options: ParseOptions, tree: &mut ParseArena) -> NodeId {
+    #[cfg(test)]
+    PARSES.with(|n| n.set(n.get() + 1));
     lex_into(source, LexOptions::default(), tree);
     run::<true, false>(source, options, tree, None)
 }
+
+#[cfg(test)]
+extern crate std;
+#[cfg(test)]
+std::thread_local! {pub(crate) static PARSES: core::cell::Cell<usize> = const {core::cell::Cell::new(0)};}
 
 /// Apply original-source edits and replace `tree` with the parse of `out`.
 /// As with [`crate::TextEdit::node`], `tree` must be the unmodified parse of

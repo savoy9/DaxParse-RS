@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { init, DaxDocument, formatDiagnostics } from '@daxparse/wasm';
+import { init, DaxDocument, formatDiagnostics, applyEditsInSpan, parse } from '@daxparse/wasm';
 
 await init();
 
@@ -129,4 +129,48 @@ test('query clauses and constructor elements do not flatten nested syntax', () =
     assert.equal(b.table.elements.at(0).text, '{5}');
     assert.equal(b.orderBy, undefined);
     doc.free();
+});
+
+test('guarded splice matrix', () => {
+    const rows = readFileSync(new URL('../../../fixtures/splices.tsv', import.meta.url), 'utf8');
+    for (const line of rows.trim().split(/\r?\n/)) {
+        const [source, start, count, items, expected] = line.split('\t');
+        const doc = new DaxDocument(source);
+        const [call] = doc.root.walk('CallExpression');
+        const change = () => call.arguments.splice(+start, +count, items ? items.split('|') : []);
+        if (expected.startsWith('F(')) {
+            doc.applyEdits([change()]);
+            assert.equal(doc.source, expected);
+        } else assert.throws(change, {code: expected});
+        doc.free();
+    }
+});
+
+test('transaction identity, conflicts, no-ops and selected rendering', () => {
+    const doc = new DaxDocument('DIVIDE([Net], [Units], /* keep */ 0)');
+    const [call] = doc.root.walk('CallExpression');
+    const edit = call.arguments.at(2).expression.replaceWith('BLANK()');
+    const fork = doc.snapshot();
+    assert.throws(() => fork.applyEdits([edit]), {code:'ForeignDocument'});
+    fork.free();
+    doc.applyEdits([edit]);
+    assert.equal(doc.source, 'DIVIDE([Net], [Units], /* keep */ BLANK())');
+    const raw = (start, replacement) => ({start, length: 0, replacement});
+    assert.throws(() => doc.applyEdits([raw(0, '+'), edit]), {code:'StaleRevision'});
+    assert.equal(doc.revision, 1);
+    doc.update('F(1,,3)');
+    const [f] = doc.root.walk('CallExpression');
+    const a = f.arguments;
+    assert.throws(() => doc.applyEdits([a.splice(0, 1, []), a.splice(2, 1, [])]), {code:'Conflict'});
+    doc.applyEdits([a.splice(1, 0, []), raw(3, '')]);
+    doc.applyEdits([a.at(0).replaceWith(a.at(2).text), raw(2, '+'), raw(2, '-')]);
+    assert.equal(doc.source, 'F(+-3,,3)');
+    doc.applyEdits([doc.root.replaceWith('F(')]);
+    assert.equal(doc.valid(), false);
+    assert.deepEqual(doc.diagnostics(), parse('F(').diagnostics);
+    doc.free();
+    const edits = [raw(1, 'L'), raw(2, 'R')];
+    assert.deepEqual(['Neither', 'Start', 'End', 'Both'].map(p =>
+        applyEditsInSpan('abc', {start: 1, length: 1}, edits, p)), ['b', 'Lb', 'bR', 'LbR']);
+    assert.equal(applyEditsInSpan('abc', {start: 1, length: 0}, edits, 'Both'), 'L');
 });

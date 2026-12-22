@@ -1,7 +1,7 @@
 """DAX syntax operations for Python and Arrow string arrays."""
 
 from . import _native
-from .document import Document
+from .document import Document, apply_edits_in_span
 from .syntax import DocumentError
 from ._native import (
     apply_edits,

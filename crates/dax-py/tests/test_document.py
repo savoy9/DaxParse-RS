@@ -120,3 +120,46 @@ def test_direct_query_roles():
     assert next(next(axis.groups).expressions).text == "[a]"
     assert next(next(axis.totals).expressions).text == "[b]"
     assert shape.densify.expression.text == "[d]"
+
+
+def test_splice_matrix():
+    for line in (fixtures / "splices.tsv").read_text(encoding="utf8").splitlines():
+        source, start, count, items, expected = line.split("\t")
+        doc = dax.Document(source)
+        slots = next(doc.root.walk(Call)).arguments
+        try:
+            edit = slots.splice(int(start), int(count), items.split("|") if items else [])
+        except ValueError as exc:
+            assert exc.code == expected, line
+        else:
+            doc.apply_edits([edit])
+            assert doc.source == expected
+
+
+def test_transaction():
+    doc = dax.Document("DIVIDE([Net], [Units], /* keep */ 0)")
+    call = next(doc.root.walk(Call))
+    fallback = call.arguments[2].expression
+    edit = fallback.replace_with("BLANK()")
+    with pytest.raises(dax.DocumentError) as exc:
+        doc.snapshot().apply_edits([edit])
+    assert exc.value.code == "ForeignDocument"
+    doc.apply_edits([edit])
+    assert doc.source == "DIVIDE([Net], [Units], /* keep */ BLANK())"
+    with pytest.raises(dax.DocumentError) as exc:
+        doc.apply_edits([(0, 1, ""), edit])
+    assert exc.value.code == "StaleRevision" and doc.revision == 1
+    doc.update("F(1,,3)")
+    slots = next(doc.root.walk(Call)).arguments
+    with pytest.raises(ValueError) as exc:
+        doc.apply_edits([slots.splice(0, 1, []), slots.splice(2, 1, [])])
+    assert exc.value.code == "Conflict" and doc.source == "F(1,,3)"
+    doc.apply_edits([slots.splice(1, 0, []), (1, 0, "")])
+    doc.apply_edits([slots[0].replace_with(slots[2].text), (2, 0, "+"), (2, 0, "-")])
+    assert doc.source == "F(+-3,,3)"
+    doc.apply_edits([doc.root.replace_with("F(")])
+    assert not doc.is_valid and doc.diagnostics == dax.Document("F(").diagnostics
+    edits = [(1, 0, "L"), (2, 0, "R")]
+    for policy, expected in zip(["Neither", "Start", "End", "Both"], ["b", "Lb", "bR", "LbR"]):
+        assert dax.apply_edits_in_span("abc", (1, 1), edits, policy) == expected
+    assert dax.apply_edits_in_span("abc", (1, 0), edits, "Both") == "L"

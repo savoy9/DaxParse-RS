@@ -1,7 +1,7 @@
 """Live, revision-bound views. Iterate with walk() or ancestors()."""
 from __future__ import annotations
 
-from typing import Generic, Iterator, NamedTuple, Optional, Type, TypeVar, overload
+from typing import Generic, Iterator, NamedTuple, Optional, Sequence, Type, TypeVar, overload
 
 
 
@@ -14,6 +14,28 @@ class DocumentError(Exception):
 class Span(NamedTuple):
     start: int
     length: int
+
+
+class Edit:
+    """Opaque original-revision proposal created only by syntax views."""
+    __slots__ = ("__proposal",)
+
+    def __init__(self):
+        raise TypeError("create a proposal with replace_with or splice")
+
+    @classmethod
+    def _new(cls, owner, revision, edit, guard=None):
+        result = object.__new__(cls)
+        result.__proposal = (owner, revision, edit, guard)
+        return result
+
+    def _unpack(self, owner, revision):
+        original, issued, edit, guard = self.__proposal
+        if original is not owner:
+            raise DocumentError("ForeignDocument")
+        if issued != revision:
+            raise DocumentError("StaleRevision")
+        return edit, guard
 
 
 class _View:
@@ -59,7 +81,18 @@ class Trivia(_View):
         return _node(self._doc, self._data)
 
 
-class Token(_View):
+class _Editable(_View):
+    def replace_with(self, replacement: str) -> Edit:
+        from .document import _source, _native_error
+        handle = self._check()
+        try:
+            _source(replacement).encode("utf8")
+        except UnicodeError as exc:
+            raise _native_error(exc) from exc
+        return Edit._new(handle, self._revision, (*self._span, replacement))
+
+
+class Token(_Editable):
     @property
     def parent(self) -> NodeView:
         self._check()
@@ -95,7 +128,7 @@ class Token(_View):
 _T = TypeVar("_T", bound="NodeView")
 
 
-class NodeView(_View):
+class NodeView(_Editable):
     def _node(self, i):
         return _node(self._doc, self._check().child(self._id, i))
 
@@ -231,6 +264,21 @@ class Separated(Generic[_T]):
         for i in range(len(self)):
             yield self[i]
         self._list._check()
+
+    def splice(self, start: int, count: int, texts: Sequence[str]) -> Edit:
+        from .document import _range, _source, _error, _native_error
+        _range(start, count)
+        if start + count > len(self):
+            raise _error("InvalidRange", "splice outside list")
+        if isinstance(texts, str):
+            raise _error("InvalidInput", "expected a sequence of elements")
+        parts = [_source(t) for t in texts]
+        handle = self._list._check()
+        try:
+            span, replacement, guard = handle.splice(self._list._id, start, count, parts)
+        except (ValueError, OverflowError) as exc:
+            raise _native_error(exc) from exc
+        return Edit._new(handle, self._list._revision, (*span, replacement), guard)
 
 
 def _node(doc, key, reference=None):

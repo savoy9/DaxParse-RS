@@ -2,7 +2,7 @@
 from typing import NamedTuple
 
 from . import _native
-from .syntax import _node, _token
+from .syntax import _node, _token, DocumentError, Edit
 
 
 def _error(code, message, cls=ValueError):
@@ -17,6 +17,44 @@ def _source(value):
     return value
 
 
+def _range(start, length):
+    if (type(start) is not int or type(length) is not int or min(start, length) < 0
+            or start + length > 0xffffffff):
+        raise _error("InvalidRange", "expected a UTF-16 range")
+    return start, length
+
+
+def _raw(edit):
+    if not isinstance(edit, tuple) or len(edit) != 3:
+        raise _error("InvalidInput", "expected (start, length, replacement)")
+    start, length, replacement = edit
+    return (*_range(start, length), _source(replacement))
+
+
+def _native_error(exc):
+    if isinstance(exc, UnicodeError):
+        return _error("InvalidInput", "unpaired surrogate")
+    code = str(exc)
+    if code not in ("InvalidOptions", "Conflict", "LimitExceeded", "UnsupportedSplice"):
+        code = "InvalidRange"
+    return _error(code, str(exc))
+
+
+def apply_edits_in_span(source, span, edits, ownership):
+    """Render just the selected UTF-16 range with explicit insertion ownership."""
+    batch = [_raw(edit) for edit in edits]
+    if not isinstance(span, tuple) or len(span) != 2:
+        raise _error("InvalidRange", "expected (start, length)")
+    selection = _range(*span)
+    if ownership not in ("Neither", "Start", "End", "Both"):
+        raise _error("InvalidOptions", "invalid insertion ownership")
+    _source(source)
+    try:
+        return _native.apply_edits_in_span(source, selection, batch, ownership)
+    except (ValueError, OverflowError) as exc:
+        raise _native_error(exc) from exc
+
+
 class _Options(NamedTuple):
     source_kind: str
     allow_leading_equals: bool
@@ -29,6 +67,8 @@ class Document:
 
     def __init__(self, source, *, source_kind="Expression", allow_leading_equals=False,
                  max_depth=256, strict=False):
+        if hasattr(self, "_handle"):
+            raise _error("InvalidInput", "use update to replace an existing document")
         if (not isinstance(source_kind, str) or type(allow_leading_equals) is not bool
                 or type(strict) is not bool or type(max_depth) is not int or not 0 <= max_depth <= 256):
             raise _error("InvalidOptions", "invalid document options")
@@ -82,6 +122,29 @@ class Document:
 
     def references(self):
         return self._handle.references()
+
+    def apply_edits(self, edits):
+        revision = self.revision
+        batch, guards = [], []
+        for item in edits:
+            if isinstance(item, Edit):
+                edit, guard = item._unpack(self._handle, revision)
+                if guard and (edit[1] or edit[2]):
+                    guards.append((len(batch), guard))
+            else:
+                edit = _raw(item)
+            batch.append(edit)
+        if revision != self.revision:
+            raise DocumentError("StaleRevision")
+        for index, (left, width) in guards:
+            for i, (start, length, replacement) in enumerate(batch):
+                if (index != i and (length or replacement)
+                        and start < left + width and start + length > left):
+                    raise _error("Conflict", "another edit touches a spliced list")
+        try:
+            self._handle.apply(batch)
+        except (ValueError, OverflowError) as exc:
+            raise _native_error(exc) from exc
 
     def snapshot(self):
         other = object.__new__(Document)

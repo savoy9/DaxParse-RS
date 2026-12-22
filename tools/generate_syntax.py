@@ -8,13 +8,14 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("--check", action="store_true")
 args = parser.parse_args()
-fixture = root / "fixtures/documents.tsv"
-packaged = root / "crates/dax-core/fixtures/documents.tsv"
-if args.check:
-    if fixture.read_bytes() != packaged.read_bytes():
-        raise SystemExit("Stale document fixtures")
-else:
-    packaged.write_bytes(fixture.read_bytes())
+for file in ("documents.tsv", "splices.tsv"):
+    fixture = root / "fixtures" / file
+    packaged = root / "crates/dax-core/fixtures" / file
+    if args.check:
+        if fixture.read_bytes() != packaged.read_bytes():
+            raise SystemExit("Stale document fixtures")
+    else:
+        packaged.write_bytes(fixture.read_bytes())
 
 names = "IdentifierName QuotedName BracketedName QualifiedName DottedName".split()
 generic = """

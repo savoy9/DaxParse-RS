@@ -195,6 +195,21 @@ impl Wire {
         self.finish()
     }
 
+    pub(super) fn proposal(
+        &mut self,
+        text: Text<'_>,
+        span: TextSpan,
+        replacement: &str,
+        guard: TextSpan,
+    ) -> usize {
+        self.begin();
+        let (start, length) = text.span(span);
+        let (left, width) = text.span(guard);
+        self.words.extend([start, length, left, width]);
+        self.strings.push_str(replacement);
+        self.finish()
+    }
+
     pub(super) fn live_node(&mut self, arena: &ParseArena, text: Text<'_>, id: NodeId) -> usize {
         self.node(arena, text, id);
         self.words.extend([
