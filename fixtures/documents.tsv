@@ -12,3 +12,5 @@ Query	EVALUATE {1}	true
 VisualCalculation	= RUNNINGSUM([Sales])	true
 FormulaDefinition	MEASURE T[X] = 1	true
 Expression	/*😀*/F(1,	false
+Expression	1 garbage	false
+Expression	/*😀*/[A]]b]	true

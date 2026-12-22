@@ -68,7 +68,7 @@ def check_crate(path, release):
     base = ROOT / "crates/dax-core"
     sources = {file.relative_to(base).as_posix() for folder in ("src", "tests")
                for file in (base / folder).rglob("*.rs")}
-    fixtures = {"fixtures/messages.tsv", "fixtures/diagnostics.tsv", "fixtures/LICENSE"}
+    fixtures = {"fixtures/messages.tsv", "fixtures/diagnostics.tsv", "fixtures/documents.tsv", "fixtures/LICENSE"}
     require(files.keys() == sources | fixtures | {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md",
                                                   "LICENSE", ".cargo_vcs_info.json"}, "Unexpected crate contents")
     for name in fixtures:
@@ -92,7 +92,9 @@ def check_js(path, release):
 def check_wheel(path, release, platform):
     info = f"dax_parse-{release}.dist-info/"
     native = "dax_parse/_native" + (".pyd" if platform == "windows" else ".abi3.so")
-    expected = {"dax_parse/__init__.py", "dax_parse/__init__.pyi", "dax_parse/py.typed", native}
+    sources = {"dax_parse/__init__.py", "dax_parse/__init__.pyi", "dax_parse/py.typed",
+               "dax_parse/document.py", "dax_parse/syntax.py", "dax_parse/text.py"}
+    expected = sources | {native}
     expected.update(info + name for name in ("METADATA", "WHEEL", "RECORD", "licenses/LICENSE",
                                              "sboms/dax-py.cyclonedx.json"))
     with ZipFile(path) as wheel:
@@ -100,7 +102,7 @@ def check_wheel(path, release, platform):
         require(wheel.testzip() is None and all(wheel.getinfo(name).file_size for name in expected
                 if name != "dax_parse/py.typed"), f"Corrupt or empty wheel member: {path}")
         license_text(wheel.read(info + "licenses/LICENSE"))
-        for name in ("dax_parse/__init__.py", "dax_parse/__init__.pyi", "dax_parse/py.typed"):
+        for name in sources:
             source = ROOT / "crates/dax-py/python" / name
             require(wheel.read(name).splitlines() == source.read_bytes().splitlines(), f"Stale wheel file: {name}")
         header = {"linux": b"\x7fELF", "macos": b"\xcf\xfa\xed\xfe", "windows": b"MZ"}[platform]

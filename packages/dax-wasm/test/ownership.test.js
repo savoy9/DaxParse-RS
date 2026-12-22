@@ -10,6 +10,8 @@ test('independent revisions, detached diagnostics and strict construction', () =
     for (const row of rows.trim().split(/\r?\n/)) {
         const [sourceKind, source, expected] = row.split('\t');
         const doc = new DaxDocument(source, { sourceKind });
+        assert.equal([...doc.root.tokens()].flatMap(t => [...t.leadingTrivia, t, ...t.trailingTrivia])
+            .map(t => t.text).join(''), source);
         doc.update(source);
         const fork = doc.snapshot();
         assert.equal(doc.revision, 1);
@@ -35,4 +37,36 @@ test('independent revisions, detached diagnostics and strict construction', () =
         }
         assert.equal(formatDiagnostics(source, issues).length, issues.length);
     }
+});
+
+test('point lookup agrees with detached facts, including skipped text and EOF', () => {
+    for (const source of ['', '1 garbage', '/*😀*/[A]]b]\r\n', 'F(1,', 'A + B']) {
+        const doc = new DaxDocument(source);
+        for (let i = 0; i <= source.length; i++) {
+            if (i && source.codePointAt(i - 1) > 0xffff) {
+                assert.throws(() => doc.tokenAt(i), { code: 'InvalidRange' });
+                continue;
+            }
+            const token = doc.tokenAt(i), parent = token.parent, old = doc.nodeAtUtf16(i);
+            assert.deepEqual(token.facts, doc.syntaxFacts(i));
+            assert.deepEqual({ kind: parent.kind, ...parent.span, fullStart: parent.fullSpan.start,
+                fullLength: parent.fullSpan.length, containsDiagnostics: parent.containsDiagnostics,
+                containsRecovery: parent.containsRecovery }, old);
+        }
+        doc.free();
+    }
+    const doc = new DaxDocument('/*😀*/[A]]b]');
+    const [name] = doc.root.walk('Name', { name: 'a]B' });
+    const parent = doc.tokenAt(6).parent, it = name.ancestors();
+    assert.ok(it.next().value.sameNode(doc.root));
+    doc.update('1 garbage');
+    assert.ok(name.sameNode(parent));
+    assert.throws(() => it.next(), { code: 'StaleRevision' });
+    assert.throws(() => name.text, { code: 'StaleRevision' });
+    assert.equal(doc.tokenAt(2).parent.ownerToken.kind, 'EndOfFileToken');
+    const tokens = doc.root.tokens();
+    const root = doc.root;
+    for (const t of root.walk()) { doc.free(); break; }
+    assert.throws(() => tokens.next(), { code: 'Disposed' });
+    assert.throws(() => root.kind, { code: 'Disposed' });
 });

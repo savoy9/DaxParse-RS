@@ -1,6 +1,7 @@
 from typing import Literal, NamedTuple, Optional, Protocol, Sequence, TypedDict, overload
 
 import pyarrow as pa
+from .syntax import DocumentError as DocumentError, NodeView, Token
 
 class _Options(NamedTuple):
     source_kind: str
@@ -8,6 +9,9 @@ class _Options(NamedTuple):
     max_depth: int
 
 class Document:
+    @property
+    def root(self) -> NodeView: ...
+    def token_at(self, offset: int) -> Token: ...
     def __init__(self, source: str, *, source_kind: str = ..., allow_leading_equals: bool = ...,
                  max_depth: int = ..., strict: bool = ...) -> None: ...
     @property

@@ -20,6 +20,8 @@ type Column = PyArrowType<ArrayData>;
 
 mod report;
 mod rewrite;
+#[path = "../../binding_views.rs"]
+mod views;
 
 fn check_source(source: &str) -> PyResult<()> {
     if source.len() > u32::MAX as usize {

@@ -10,6 +10,8 @@ def test_document_lifetime():
     for row in (fixtures / "documents.tsv").read_text(encoding="utf8").splitlines():
         kind, source, expected = row.split("\t")
         doc = dax.Document(source, source_kind=kind)
+        assert "".join("".join(v.text for v in t.leading_trivia) + t.text +
+                       "".join(v.text for v in t.trailing_trivia) for t in doc.root.tokens()) == source
         doc.update(source)
         fork = doc.snapshot()
         assert doc.revision == 1 and fork.revision == 0
@@ -40,3 +42,28 @@ def test_document_errors():
         with pytest.raises(ValueError) as exc:
             dax.Document("", **opts)
         assert exc.value.code == "InvalidOptions"
+
+
+def test_live_syntax():
+    from dax_parse.syntax import Name
+    from dax_parse.text import to_index, to_utf16
+    doc = dax.Document("/*😀*/[A]]b]\r\n")
+    assert to_index(doc.source, 6) == 5 and to_utf16(doc.source, 5) == 6
+    with pytest.raises(ValueError):
+        to_index(doc.source, 3)
+    with pytest.raises(ValueError):
+        doc.token_at(3)
+    node = next(doc.root.walk(Name, name="a]B"))
+    assert node.text == "[A]]b]" and node == doc.token_at(6).parent
+    assert node != doc.snapshot().token_at(6).parent
+    it = node.ancestors()
+    assert next(it) == doc.root
+    doc.update("1 garbage")
+    with pytest.raises(dax.DocumentError):
+        next(it)
+    with pytest.raises(dax.DocumentError):
+        _ = node.span
+    eof = doc.token_at(9)
+    skipped = doc.token_at(2).parent
+    assert skipped.owner_token == eof and next(eof.leading_trivia).structure == skipped
+    assert dax.Document("1").root.text == "1"

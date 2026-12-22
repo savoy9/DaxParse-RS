@@ -6,6 +6,7 @@ use core::fmt;
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DocumentError {
+    InvalidRange,
     InvalidOptions,
     LimitExceeded,
     SyntaxRejected(Vec<Diagnostic>),
@@ -14,6 +15,7 @@ pub enum DocumentError {
 impl fmt::Display for DocumentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::InvalidRange => "invalid source position or range",
             Self::InvalidOptions => "document depth must be in 0..=256",
             Self::LimitExceeded => "document size or revision limit exceeded",
             Self::SyntaxRejected(_) => "DAX contains syntax errors",

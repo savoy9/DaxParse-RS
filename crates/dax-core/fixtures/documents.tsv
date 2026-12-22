@@ -1,0 +1,16 @@
+Expression	1 + 2	true
+Measure	= [Amount]	false
+CalculatedColumn	T[X]	true
+CalculatedTable	{1,2}	true
+CalculationItem	1	true
+FormatStringExpression	"0.00"	true
+RowLevelSecurity	1 = 1	true
+DetailRows	T	true
+DataCoverage	TRUE()	true
+UdfBody	(x: Mystery) => x	true
+Query	EVALUATE {1}	true
+VisualCalculation	= RUNNINGSUM([Sales])	true
+FormulaDefinition	MEASURE T[X] = 1	true
+Expression	/*😀*/F(1,	false
+Expression	1 garbage	false
+Expression	/*😀*/[A]]b]	true

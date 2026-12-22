@@ -2,6 +2,7 @@
 from typing import NamedTuple
 
 from . import _native
+from .syntax import _node, _token
 
 
 def _error(code, message, cls=ValueError):
@@ -66,6 +67,18 @@ class Document:
     @property
     def diagnostics(self):
         return self._handle.diagnostics
+
+    @property
+    def root(self):
+        return _node(self, self._handle.root())
+
+    def token_at(self, offset):
+        if type(offset) is not int:
+            raise _error("InvalidRange", "expected a UTF-16 offset")
+        try:
+            return _token(self, self._handle.token_at(offset))
+        except (OverflowError, ValueError) as exc:
+            raise _error("InvalidRange", "invalid UTF-16 offset") from exc
 
     def snapshot(self):
         other = object.__new__(Document)

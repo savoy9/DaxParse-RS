@@ -34,3 +34,20 @@ options are fixed: expression, leading equals off, depth 256 (allowed 0–256).
 Use `allow_leading_equals` and `max_depth` in Rust/Python or `allowLeadingEquals`
 and `maxDepth` in TypeScript. Existing TS `render()` remains usable; prefer
 `source`. No low-level Rust, scalar or Arrow migration is required.
+
+`root` is a live compilation unit. `walk` includes its starting node;
+`ancestors` starts at its parent. In Rust use `root.walk::<Name>().named("net")`
+with `dax_core::syntax::Name`, in Python `doc.root.walk(Name, name="net")`
+with `dax_parse.syntax.Name`, and in TS `doc.root.walk("Name", {name:"net"})`.
+Compare nodes with equality or TS `sameNode`, including after expiry. Reacquire
+views and iterators after updates. Python views keep their owner alive; dispose
+TS documents explicitly. `token_at` / `tokenAt` enters skipped runs; follow
+their `owner_token` / `ownerToken` back to the ordinary token stream. Use each
+token's leading trivia, spelling and trailing trivia once to reproduce the input.
+Offsets count bytes in Rust and UTF-16 units in both bindings. Python's
+`dax_parse.text.to_index` and `to_utf16` convert Python string indices.
+
+Keep `nodeAtUtf16` for a detached point record: it uses one native call,
+whereas `tokenAt(offset).parent` resolves the point, token and parent. Keep
+`syntaxFacts(offset)` for existing callers; the live equivalent is
+`tokenAt(offset).facts`. `precedingDirective` remains the TS editor adapter.

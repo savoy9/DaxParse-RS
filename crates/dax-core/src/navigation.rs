@@ -5,6 +5,45 @@ use alloc::{string::String, vec::Vec};
 use core::iter;
 
 impl ParseArena {
+    /// Reverse the structured trivia edge, without entering the ordinary child tree.
+    pub fn trivia_owner(&self, node: NodeId) -> Option<TokenId> {
+        if self.nodes[node.index()].kind != NodeKind::SkippedTokens {
+            return None;
+        }
+        let &(index, _) = self.skipped.iter().find(|&&(_, id)| id == node)?;
+        let i = self
+            .tokens
+            .partition_point(|t| t.leading_start <= index)
+            .checked_sub(1)?;
+        TokenId::new(i as u32)
+    }
+
+    /// Decode one name, joining dotted parts and omitting the qualifier of a column.
+    pub fn decoded_name<'a>(
+        &self,
+        id: NodeId,
+        source: &'a str,
+    ) -> Option<alloc::borrow::Cow<'a, str>> {
+        use NodeKind::*;
+        match self.nodes[id.index()].kind {
+            QualifiedName => self.decoded_name(self.qualified_name(id)?.1, source),
+            DottedName => {
+                let mut name = String::new();
+                for part in self.children(id).iter().filter_map(|c| c.node()) {
+                    if !name.is_empty() {
+                        name.push('.');
+                    }
+                    name.push_str(&self.decoded_name(part, source)?);
+                }
+                Some(name.into())
+            }
+            IdentifierName | QuotedName | BracketedName => {
+                Some(self.tokens[self.children(id).first()?.token()?.index()].value_text(source))
+            }
+            _ => None,
+        }
+    }
+
     pub fn token_parent(&self, token: TokenId) -> Option<NodeId> {
         self.token_parents.get(token.index()).copied().flatten()
     }

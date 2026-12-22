@@ -2,6 +2,7 @@
 
 from . import _native
 from .document import Document
+from .syntax import DocumentError
 from ._native import (
     apply_edits,
     diagnostic_catalog,

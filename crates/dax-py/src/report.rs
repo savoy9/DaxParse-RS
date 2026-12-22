@@ -150,7 +150,44 @@ pub(super) struct Issue {
 }
 
 #[pyclass(module = "dax_parse._native")]
-pub(super) struct Document(pub(super) dax_core::Document);
+pub(super) struct Document(
+    dax_core::Document,
+    std::sync::OnceLock<Option<LineIndex<'static>>>,
+);
+
+use super::views::{self, node, node_key, token, token_key};
+
+#[pyclass]
+struct Cursor(views::Cursor);
+
+impl Document {
+    fn mapper(&self) -> Option<&Utf16Mapper<'_>> {
+        self.1
+            .get_or_init(|| {
+                (!self.source().is_ascii()).then(|| LineIndex::from_string(self.source().into()))
+            })
+            .as_ref()
+            .map(LineIndex::mapper)
+    }
+    fn span(&self, span: TextSpan) -> (u32, u32) {
+        self.mapper().map_or((span.start, span.length), |m| {
+            m.span_to_utf16(span).unwrap()
+        })
+    }
+    fn byte(&self, pos: u32) -> PyResult<u32> {
+        match self.mapper() {
+            Some(m) => m.utf16_to_byte(pos),
+            None => (pos as usize <= self.source().len()).then_some(pos),
+        }
+        .ok_or_else(|| PyValueError::new_err("invalid UTF-16 offset"))
+    }
+    fn checked_node(&self, id: u32) -> PyResult<dax_core::NodeId> {
+        if id == 0 || id as usize > self.0.arena().nodes.len() {
+            return Err(PyValueError::new_err("invalid node"));
+        }
+        Ok(node(id))
+    }
+}
 
 #[pymethods]
 impl Document {
@@ -162,7 +199,7 @@ impl Document {
             ..options(kind)?
         };
         dax_core::Document::parse(source, opts)
-            .map(Self)
+            .map(|d| Self(d, Default::default()))
             .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))
     }
 
@@ -184,12 +221,11 @@ impl Document {
     }
     #[getter]
     fn diagnostics(&self) -> Vec<Issue> {
-        let utf16 = utf16_spans(self.source());
         self.0
             .diagnostics()
             .iter()
             .map(|d| {
-                let (start, length) = utf16(d.span);
+                let (start, length) = self.span(d.span);
                 Issue {
                     code: d.code.as_str(),
                     severity: severity_name(d.severity),
@@ -201,12 +237,105 @@ impl Document {
     }
 
     fn snapshot(&self) -> Self {
-        Self(self.0.snapshot())
+        Self(self.0.snapshot(), Default::default())
     }
     fn update(&mut self, source: String) -> PyResult<()> {
         self.0
             .update(source)
-            .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))
+            .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))?;
+        self.1.take();
+        Ok(())
+    }
+
+    fn root(&self) -> u32 {
+        node_key(self.0.arena().root().unwrap())
+    }
+    fn token_at(&self, pos: u32) -> PyResult<u32> {
+        let a = self.0.arena();
+        Ok(token_key(
+            a.find_token(a.root().unwrap(), self.byte(pos)?, true)
+                .unwrap(),
+        ))
+    }
+    fn cursor(&self, id: u32, mode: u32, kind: u32, name: Option<String>) -> PyResult<Cursor> {
+        Ok(Cursor(views::Cursor::new(
+            self.0.arena(),
+            self.checked_node(id)?,
+            mode,
+            kind,
+            name,
+        )))
+    }
+    fn advance(&self, mut cursor: PyRefMut<'_, Cursor>) -> u32 {
+        cursor.0.advance(self.0.arena(), self.source())
+    }
+    fn node_info(&self, id: u32) -> PyResult<Vec<u32>> {
+        let id = self.checked_node(id)?;
+        let a = self.0.arena();
+        let n = a.nodes[id.index()];
+        let (s, l) = self.span(a.trimmed_span(id));
+        let (fs, fl) = self.span(n.full_span);
+        Ok(vec![
+            n.kind as u32,
+            s,
+            l,
+            fs,
+            fl,
+            n.parent.map_or(0, node_key),
+            n.contains_diagnostics as u32,
+            n.contains_recovery as u32,
+            a.trivia_owner(id).map_or(0, token_key),
+            a.children(id).len() as u32,
+        ])
+    }
+    fn token_info(&self, id: u32) -> PyResult<(String, Vec<u32>, String)> {
+        let a = self.0.arena();
+        if id == 0 || id as usize > a.tokens.len() {
+            return Err(PyValueError::new_err("invalid token"));
+        }
+        let id = token(id);
+        let t = a.tokens[id.index()];
+        let (s, l) = self.span(t.span);
+        Ok((
+            format!("{:?}", t.kind),
+            vec![
+                s,
+                l,
+                a.token_parent(id).map_or(0, node_key),
+                (t.state == dax_core::TokenState::Missing) as u32,
+                t.leading_start,
+                t.trailing_start,
+                t.trailing_start + a.trivia(id).1.len() as u32,
+            ],
+            t.value_text(self.source()).into_owned(),
+        ))
+    }
+    fn trivia_info(&self, i: u32) -> PyResult<(String, u32, u32, u32)> {
+        let a = self.0.arena();
+        let t = a
+            .trivia
+            .get(i as usize)
+            .ok_or_else(|| PyValueError::new_err("invalid trivia"))?;
+        let (s, l) = self.span(t.span);
+        Ok((
+            format!("{:?}", t.kind),
+            s,
+            l,
+            a.structure(i).map_or(0, node_key),
+        ))
+    }
+    fn spelling(&self, start: u32, length: u32) -> PyResult<&str> {
+        let end = start
+            .checked_add(length)
+            .ok_or_else(|| PyValueError::new_err("invalid span"))?;
+        Ok(&self.source()[self.byte(start)? as usize..self.byte(end)? as usize])
+    }
+    fn decoded_name(&self, id: u32) -> PyResult<Option<String>> {
+        Ok(self
+            .0
+            .arena()
+            .decoded_name(self.checked_node(id)?, self.source())
+            .map(Cow::into_owned))
     }
 }
 

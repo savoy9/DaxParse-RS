@@ -14,6 +14,7 @@ mod parser;
 mod positions;
 mod references;
 mod rewrite;
+pub mod syntax;
 mod views;
 
 pub use arena::*;

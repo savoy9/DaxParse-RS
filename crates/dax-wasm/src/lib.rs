@@ -6,7 +6,10 @@ use dax_core::{
 use std::mem;
 use wasm_bindgen::prelude::*;
 
+#[path = "../../binding_views.rs"]
+mod views;
 mod wire;
+use views::{node, node_key, token, token_key};
 use wire::Wire;
 
 // The source has exactly one owner, even when editor coordinates are cached.
@@ -102,6 +105,9 @@ pub struct DaxDocument {
     scratch: String,
     wire: Wire,
 }
+
+#[wasm_bindgen]
+pub struct Cursor(views::Cursor);
 
 fn options(kind: u32, allow_leading_equals: bool, max_depth: i32) -> Result<ParseOptions, String> {
     use SourceKind::*;
@@ -247,6 +253,35 @@ impl DaxDocument {
 
     pub fn render(&self) -> String {
         self.buffer.source().to_owned()
+    }
+
+    pub fn root(&self) -> u32 {
+        node_key(self.arena.root().unwrap())
+    }
+    pub fn point(&mut self, offset: u32) -> Result<u32, String> {
+        token_at(&self.arena, self.buffer.text(), offset).map(token_key)
+    }
+    pub fn cursor(&self, id: u32, mode: u32, kind: u32, name: Option<String>) -> Cursor {
+        Cursor(views::Cursor::new(&self.arena, node(id), mode, kind, name))
+    }
+    pub fn advance(&self, cursor: &mut Cursor) -> u32 {
+        cursor.0.advance(&self.arena, self.buffer.source())
+    }
+    pub fn node_info(&mut self, id: u32) -> usize {
+        self.wire
+            .live_node(&self.arena, self.buffer.text(), node(id))
+    }
+    pub fn token_info(&mut self, id: u32) -> usize {
+        self.wire
+            .live_token(&self.arena, self.buffer.text(), token(id))
+    }
+    pub fn trivia_info(&mut self, i: u32) -> usize {
+        self.wire.trivia(&self.arena, self.buffer.text(), i)
+    }
+    pub fn decoded_name(&self, id: u32) -> Option<String> {
+        self.arena
+            .decoded_name(node(id), self.buffer.source())
+            .map(|n| n.into_owned())
     }
 
     pub fn valid(&self) -> bool {
