@@ -1,0 +1,61 @@
+name: Documentation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cookbook:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: >-
+            --no-progress --include-fragments
+            README.md 'docs/*.md' examples/cookbook/README.md
+            crates/dax-py/README.md packages/dax-wasm/README.md
+      - name: Download and verify v0.1.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.1 --repo savoy9/DaxParse-RS --dir target/cookbook
+          (cd target/cookbook && sha256sum --check SHA256SUMS)
+          tar -xzf target/cookbook/dax-core-0.1.1.crate -C target/cookbook
+      - name: Check binding declarations and Rust consumer
+        run: |
+          python3 docs/generate_signatures.py
+          git diff --exit-code -- docs/signatures.md
+          cargo doc --manifest-path examples/cookbook/Cargo.toml --locked -p dax-core
+          cargo run --manifest-path examples/cookbook/Cargo.toml --locked
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Run Node and launch the Vite bundle in Chrome
+        working-directory: examples/cookbook/web
+        run: |
+          npm ci
+          npm test
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run scalar, Arrow and local PySpark recipes
+        run: |
+          uv venv --python 3.12 target/cookbook/.venv
+          . target/cookbook/.venv/bin/activate
+          uv pip install target/cookbook/dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
+          python examples/cookbook/scalar.py
+          uv pip install pyarrow==20.0.0
+          python examples/cookbook/batches.py
+          uv pip install pyspark==4.0.1 pandas==2.3.3
+          PYSPARK_PYTHON="$(command -v python)" python examples/cookbook/spark.py

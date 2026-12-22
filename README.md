@@ -14,6 +14,12 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
 
+**Start here (v0.1.1):** [Choose an API](docs/api.md) ·
+[Run the cookbook](examples/cookbook/README.md) ·
+[Check C# syntax compatibility](docs/compatibility.md).
+The cookbook uses the release archives below, including the prebuilt WASM
+and wheel. No model or external dataset is required.
+
 ## Install v0.1.1
 
 Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.1.1),
