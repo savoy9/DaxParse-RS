@@ -43,6 +43,43 @@ fn slot_state_and_context() {
 }
 
 #[test]
+fn contextual_binding() {
+    use dax_core::syntax::{Function, Variable};
+    let doc = Document::parse("VAR x = 1 RETURN F(x)".into(), Default::default()).unwrap();
+    let x = doc.root().walk::<Variable>().named("X").next().unwrap();
+    let call = doc.root().walk::<Call>().next().unwrap();
+    assert_eq!(
+        call.walk::<ReferenceUse>()
+            .named("x")
+            .next()
+            .unwrap()
+            .declaration(),
+        Some(*x)
+    );
+    let doc = Document::parse(
+        "DEFINE FUNCTION My.F = (x: INT64 = 1) => x + @p EVALUATE My.F(2)".into(),
+        ParseOptions {
+            source_kind: Query,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let f = doc.root().walk::<Function>().named("my.f").next().unwrap();
+    let p = f.body().parameters().get(0).unwrap();
+    assert_eq!(p.hints().next().unwrap().text(), "INT64");
+    assert_eq!(p.default_value().unwrap().text(), "1");
+    assert_eq!(
+        f.body()
+            .walk::<ReferenceUse>()
+            .next()
+            .unwrap()
+            .declaration(),
+        Some(*p)
+    );
+    assert_eq!(doc.root().walk::<ReferenceUse>().named("My.F").count(), 1);
+}
+
+#[test]
 fn independent_revisions_and_strict_diagnostics() {
     let kinds = [
         Expression,

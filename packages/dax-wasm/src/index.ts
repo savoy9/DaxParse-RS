@@ -450,6 +450,20 @@ class LiveNode extends LiveView {
         this.#data = w.slice(7, 14);
     }
     sameNode(other: NodeView): boolean { return this.same(other); }
+    protected direct(kind: number): IterableIterator<NodeView> {
+        this.check();
+        return this.#iterate(2, nodeView, kind);
+    }
+    protected *nested(nodes: Iterable<NodeView>): IterableIterator<NodeView> {
+        for (const node of nodes) yield* node.children;
+    }
+    protected cast<T extends NodeView>(node: NodeView, type: new (...args: never[]) => T): T {
+        if (!(node instanceof type)) throw new Error('Unexpected syntax relation');
+        return node;
+    }
+    protected *typed<T extends NodeView>(nodes: Iterable<NodeView>, type: new (...args: never[]) => T): IterableIterator<T> {
+        for (const node of nodes) yield this.cast(node, type);
+    }
     protected node(index: number, parent: LiveNode = this): NodeView {
         parent.check();
         return nodeView(parent.doc, native(parent.doc).child(parent.id, index));
@@ -557,6 +571,55 @@ class Separated<T> implements Iterable<T> {
 }
 
 // BEGIN generated syntax
+class Variables extends LiveNode {
+    get declarations(): IterableIterator<Variable> { return this.typed(this.direct(2401), Variable); }
+    get returnClause(): Return { return this.cast(this.node(-1), Return); }
+}
+
+class Variable extends LiveNode {
+    get name(): TokenView { return this.token(1); }
+    get initializer(): NodeView { return this.node(3); }
+}
+
+class QueryVariable extends LiveNode {
+    get name(): TokenView { return this.token(1); }
+    get initializer(): NodeView { return this.node(3); }
+}
+
+class Return extends LiveNode {
+    get expression(): NodeView { return this.node(1); }
+}
+
+class Lambda extends LiveNode {
+    get open(): TokenView { return this.token(0, this.node(0)); }
+    get parameters(): Separated<Parameter> { return this.separated(n => { if (!(n instanceof Parameter)) throw new Error('Expected Parameter'); return n; }, this.node(0)); }
+    get close(): TokenView { return this.token(-1, this.node(0)); }
+    get body(): NodeView { return this.node(2); }
+}
+
+class Parameter extends LiveNode {
+    get name(): TokenView { return this.token(0); }
+    get hints(): IterableIterator<NodeView> { return this.nested(this.direct(2603)); }
+    get defaultValue(): NodeView | undefined { return this.nested(this.direct(2607)).next().value; }
+}
+
+class Measure extends LiveNode {
+    get name(): LiveName { return asName(this.node(1)); }
+    get initializer(): NodeView { return this.node(3); }
+    get annotations(): IterableIterator<Annotation> { return this.typed(this.direct(3207), Annotation); }
+}
+
+class Function extends LiveNode {
+    get name(): LiveName { return asName(this.node(1)); }
+    get body(): Lambda { return this.cast(this.node(3), Lambda); }
+    get annotations(): IterableIterator<Annotation> { return this.typed(this.direct(3207), Annotation); }
+}
+
+class Annotation extends LiveNode {
+    get name(): TokenView { return this.token(0); }
+    get value(): NodeView { return this.node(2); }
+}
+
 class Call extends LiveNode {
     get callee(): LiveName { return asName(this.node(0)); }
     get open(): TokenView { return this.token(0, this.node(1)); }
@@ -615,14 +678,14 @@ interface SyntaxMap {
     ArgumentList: NodeView;
     Argument: Argument;
     OmittedArgument: Argument;
-    VariableExpression: NodeView;
-    VariableDeclaration: NodeView;
-    ReturnClause: NodeView;
+    VariableExpression: Variables;
+    VariableDeclaration: Variable;
+    ReturnClause: Return;
     TableConstructorExpression: NodeView;
     RowConstructorExpression: NodeView;
-    LambdaExpression: NodeView;
+    LambdaExpression: Lambda;
     ParameterList: NodeView;
-    Parameter: NodeView;
+    Parameter: Parameter;
     ParameterTypeClause: NodeView;
     TypeHint: NodeView;
     SubtypeHint: NodeView;
@@ -638,14 +701,14 @@ interface SyntaxMap {
     OrderByItem: NodeView;
     StartAtClause: NodeView;
     DefineSection: NodeView;
-    MeasureDefinition: NodeView;
+    MeasureDefinition: Measure;
     ColumnDefinition: NodeView;
     TableDefinition: NodeView;
-    QueryVariableDefinition: NodeView;
-    FunctionDefinition: NodeView;
+    QueryVariableDefinition: QueryVariable;
+    FunctionDefinition: Function;
     MParameterDefinition: NodeView;
     EntityDefinition: NodeView;
-    DefinitionAnnotation: NodeView;
+    DefinitionAnnotation: Annotation;
     VisualShapeClause: NodeView;
     VisualAxisClause: NodeView;
     VisualGroupClause: NodeView;
@@ -713,6 +776,15 @@ const filters = new Map<string, number>([
     ['UnknownStatement', 4002],
 ]);
 const constructors = new Map<string, typeof LiveNode>([
+    ['VariableExpression', Variables],
+    ['VariableDeclaration', Variable],
+    ['QueryVariableDefinition', QueryVariable],
+    ['ReturnClause', Return],
+    ['LambdaExpression', Lambda],
+    ['Parameter', Parameter],
+    ['MeasureDefinition', Measure],
+    ['FunctionDefinition', Function],
+    ['DefinitionAnnotation', Annotation],
     ['CallExpression', Call],
     ['LiteralExpression', Literal],
     ['VariationExpression', Variation],
@@ -728,8 +800,8 @@ const constructors = new Map<string, typeof LiveNode>([
     ['Argument', Argument],
     ['OmittedArgument', Argument],
 ]);
-type NamedKind = 'Name' | 'ReferenceUse' | 'CallExpression' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName';
-const namedKinds = new Set<string>(['Name', 'ReferenceUse', 'CallExpression', 'IdentifierName', 'QuotedName', 'BracketedName', 'QualifiedName', 'DottedName']);
+type NamedKind = 'Name' | 'ReferenceUse' | 'CallExpression' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName' | 'VariableDeclaration' | 'QueryVariableDefinition' | 'Parameter' | 'MeasureDefinition' | 'FunctionDefinition' | 'DefinitionAnnotation';
+const namedKinds = new Set<string>(['Name', 'ReferenceUse', 'CallExpression', 'IdentifierName', 'QuotedName', 'BracketedName', 'QualifiedName', 'DottedName', 'VariableDeclaration', 'QueryVariableDefinition', 'Parameter', 'MeasureDefinition', 'FunctionDefinition', 'DefinitionAnnotation']);
 // END generated syntax
 
 export function parse(source: string, options?: ParseOptions): ParseResult {

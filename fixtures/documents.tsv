@@ -21,3 +21,7 @@ Expression	F(1+,2)	false
 Expression	DIVIDE([Net], [Units])	true
 Expression	T[X].[Date]	true
 Expression	-1 + 2 * 3 IN {5}	true
+Expression	VAR x = 1 RETURN F(x)	true
+Expression	3 * VAR x = 4 RETURN x + 1	true
+Query	DEFINE VAR x = 1 EVALUATE F(2 * VAR x = x RETURN x + 1, x)	true
+Query	DEFINE FUNCTION My.F = (x: INT64 = 1) => x + @p EVALUATE My.F(2)	true

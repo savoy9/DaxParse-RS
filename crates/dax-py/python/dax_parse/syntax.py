@@ -127,14 +127,17 @@ class NodeView(_View):
         self._check()
         return _token(self._doc, self._data[8])
 
-    def _iterate(self, mode, view=None, name=None):
+    def _direct(self, kind):
+        return self._iterate(2, kind=kind)
+
+    def _iterate(self, mode, view=None, name=None, kind=None):
         native = self._check()
         if view is None:
             view = NodeView
         if view not in _filters or (name is not None and (view not in _named or not isinstance(name, str))):
             from .document import _error
             raise _error("InvalidOptions", "invalid syntax filter")
-        cursor = native.cursor(self._id, mode, _filters[view], name)
+        cursor = native.cursor(self._id, mode, _filters[view] if kind is None else kind, name)
 
         def matches():
             while key := self._check().advance(cursor):
@@ -251,6 +254,112 @@ def _token(doc, key):
 
 
 # BEGIN generated syntax
+class Variables(NodeView):
+    @property
+    def declarations(self) -> Iterator[Variable]:
+        return self._direct(2401)
+
+    @property
+    def return_clause(self) -> Return:
+        return self._node(-1)
+
+
+class Variable(NodeView):
+    @property
+    def name(self) -> Token:
+        return self._token(1)
+
+    @property
+    def initializer(self) -> NodeView:
+        return self._node(3)
+
+
+class QueryVariable(NodeView):
+    @property
+    def name(self) -> Token:
+        return self._token(1)
+
+    @property
+    def initializer(self) -> NodeView:
+        return self._node(3)
+
+
+class Return(NodeView):
+    @property
+    def expression(self) -> NodeView:
+        return self._node(1)
+
+
+class Lambda(NodeView):
+    @property
+    def open(self) -> Token:
+        return self._node(0)._token(0)
+
+    @property
+    def parameters(self) -> Separated[Parameter]:
+        return Separated(self._node(0))
+
+    @property
+    def close(self) -> Token:
+        return self._node(0)._token(-1)
+
+    @property
+    def body(self) -> NodeView:
+        return self._node(2)
+
+
+class Parameter(NodeView):
+    @property
+    def name(self) -> Token:
+        return self._token(0)
+
+    @property
+    def hints(self) -> Iterator[NodeView]:
+        return (v for n in self._direct(2603) for v in n.children)
+
+    @property
+    def default_value(self) -> Optional[NodeView]:
+        return next((n._node(1) for n in self._direct(2607)), None)
+
+
+class Measure(NodeView):
+    @property
+    def name(self) -> Name:
+        return self._node(1)
+
+    @property
+    def initializer(self) -> NodeView:
+        return self._node(3)
+
+    @property
+    def annotations(self) -> Iterator[Annotation]:
+        return self._direct(3207)
+
+
+class Function(NodeView):
+    @property
+    def name(self) -> Name:
+        return self._node(1)
+
+    @property
+    def body(self) -> Lambda:
+        return self._node(3)
+
+    @property
+    def annotations(self) -> Iterator[Annotation]:
+        return self._direct(3207)
+
+
+class Annotation(NodeView):
+    @property
+    def name(self) -> Token:
+        return self._token(0)
+
+    @property
+    def value(self) -> NodeView:
+        return self._node(2)
+
+
 class Call(NodeView):
     @property
     def callee(self) -> Name:
@@ -342,6 +451,15 @@ class Membership(NodeView):
 
 
 _filters = {NodeView: 0, Name: 1, ReferenceUse: 2, Argument: 3,
+            Variables: 2400,
+            Variable: 2401,
+            QueryVariable: 3203,
+            Return: 2402,
+            Lambda: 2600,
+            Parameter: 2602,
+            Measure: 3200,
+            Function: 3204,
+            Annotation: 3207,
             Call: 2004,
             Literal: 2005,
             Variation: 2006,
@@ -350,7 +468,7 @@ _filters = {NodeView: 0, Name: 1, ReferenceUse: 2, Argument: 3,
             Binary: 2002,
             Membership: 2003,
             }
-_named = {Name, ReferenceUse, Call}
+_named = {Name, ReferenceUse, Call, Variable, QueryVariable, Parameter, Measure, Function, Annotation}
 _kinds = {
     2000: ("ParenthesizedExpression", Parentheses),
     2001: ("PrefixUnaryExpression", Unary),
@@ -367,14 +485,14 @@ _kinds = {
     2300: ("ArgumentList", NodeView),
     2301: ("Argument", Argument),
     2302: ("OmittedArgument", Argument),
-    2400: ("VariableExpression", NodeView),
-    2401: ("VariableDeclaration", NodeView),
-    2402: ("ReturnClause", NodeView),
+    2400: ("VariableExpression", Variables),
+    2401: ("VariableDeclaration", Variable),
+    2402: ("ReturnClause", Return),
     2500: ("TableConstructorExpression", NodeView),
     2501: ("RowConstructorExpression", NodeView),
-    2600: ("LambdaExpression", NodeView),
+    2600: ("LambdaExpression", Lambda),
     2601: ("ParameterList", NodeView),
-    2602: ("Parameter", NodeView),
+    2602: ("Parameter", Parameter),
     2603: ("ParameterTypeClause", NodeView),
     2604: ("TypeHint", NodeView),
     2605: ("SubtypeHint", NodeView),
@@ -390,14 +508,14 @@ _kinds = {
     3102: ("OrderByItem", NodeView),
     3103: ("StartAtClause", NodeView),
     3104: ("DefineSection", NodeView),
-    3200: ("MeasureDefinition", NodeView),
+    3200: ("MeasureDefinition", Measure),
     3201: ("ColumnDefinition", NodeView),
     3202: ("TableDefinition", NodeView),
-    3203: ("QueryVariableDefinition", NodeView),
-    3204: ("FunctionDefinition", NodeView),
+    3203: ("QueryVariableDefinition", QueryVariable),
+    3204: ("FunctionDefinition", Function),
     3205: ("MParameterDefinition", NodeView),
     3206: ("EntityDefinition", NodeView),
-    3207: ("DefinitionAnnotation", NodeView),
+    3207: ("DefinitionAnnotation", Annotation),
     3300: ("VisualShapeClause", NodeView),
     3301: ("VisualAxisClause", NodeView),
     3302: ("VisualGroupClause", NodeView),

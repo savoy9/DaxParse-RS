@@ -56,6 +56,13 @@ Walk `Call` (`"CallExpression"` in TS) and index `arguments` with Rust
 has a single use: `T[X]`, with qualifier `T` and member `[X]`. Neither part
 nor the suffix is another use. `references()` returns detached records.
 
+In `VAR x = 1 RETURN F(x)`, walking the call for uses still resolves `x` to
+the enclosing `Variable` declaration, visible after its initializer. A local
+parameter is a `Variable` use; `@p` is an external `Parameter` use. A dotted
+call is a function candidate, not a resolved dependency. Walk `Function`
+(`"FunctionDefinition"` in TS) and inspect `body.parameters`, parameter
+hints, defaults, and the lambda body without reparsing fragments.
+
 Keep `nodeAtUtf16` for a detached point record: it uses one native call,
 whereas `tokenAt(offset).parent` resolves the point, token and parent. Keep
 `syntaxFacts(offset)` for existing callers; the live equivalent is

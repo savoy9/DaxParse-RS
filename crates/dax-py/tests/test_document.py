@@ -89,3 +89,19 @@ def test_typed_operands():
     expr = next(dax.Document("-1 + 2 * 3 IN {5}").root.walk(Membership))
     assert expr.operator.text == "IN" and isinstance(expr.left, Binary)
     assert expr.left.right.operator.text == "*"
+
+
+def test_contextual_binding():
+    from dax_parse.syntax import Variable, Function
+    doc = dax.Document("VAR x = 1 RETURN F(x)")
+    x, = doc.root.walk(Variable, name="X")
+    use, = next(doc.root.walk(Call)).walk(ReferenceUse, name="x")
+    assert use.declaration == x
+    doc = dax.Document("DEFINE FUNCTION My.F = (x: INT64 = 1) => x + @p EVALUATE My.F(2)", source_kind="Query")
+    f, = doc.root.walk(Function, name="my.f")
+    p = f.body.parameters[0]
+    assert next(p.hints).text == "INT64" and p.default_value.text == "1"
+    x, external, call = doc.root.walk(ReferenceUse)
+    assert x.declaration == p and x.reference_kind == "Variable"
+    assert external.reference_kind == "Parameter" and external.member.text == "p"
+    assert call.name == "My.F" and call.declaration is None

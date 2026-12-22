@@ -96,3 +96,23 @@ test('typed call slots preserve recovery, names and contextual references', () =
     assert.equal(expr.left.right.operator.text, '*');
     doc.free();
 });
+
+test('declarations retain lexical context, and dotted calls are not bound', () => {
+    const doc = new DaxDocument('DEFINE VAR x = 1 EVALUATE F(2 * VAR x = x RETURN x + 1, x)', {sourceKind: 'Query'});
+    const [call] = doc.root.walk('CallExpression');
+    const refs = [...call.walk('ReferenceUse', {name: 'X'})];
+    assert.equal(refs.length, 3);
+    assert.ok(refs[0].declaration.sameNode(refs[2].declaration));
+    assert.ok(!refs[0].declaration.sameNode(refs[1].declaration));
+    doc.update('DEFINE FUNCTION My.F = (x: INT64 = 1) => x + @p EVALUATE My.F(2)');
+    const [f] = doc.root.walk('FunctionDefinition', {name: 'my.f'});
+    const p = f.body.parameters.at(0);
+    assert.equal(p.defaultValue.text, '1');
+    assert.equal([...p.hints][0].text, 'INT64');
+    const [x, external, fn] = doc.root.walk('ReferenceUse');
+    assert.ok(x.declaration.sameNode(p));
+    assert.equal(external.referenceKind, 'Parameter');
+    assert.equal(fn.name, 'My.F');
+    assert.equal(fn.declaration, undefined);
+    doc.free();
+});

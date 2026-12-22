@@ -123,6 +123,24 @@ impl Cursor {
             };
             if matches
                 && self.name.as_ref().is_none_or(|name| {
+                    if let Some(decl) = tree.declaration(id) {
+                        if let Some(t) = decl.name.token() {
+                            return tree.tokens[t.index()]
+                                .value_text(source)
+                                .eq_ignore_ascii_case(name);
+                        }
+                        return decl
+                            .name
+                            .node()
+                            .and_then(|n| tree.decoded_name(n, source))
+                            .is_some_and(|v| v.eq_ignore_ascii_case(name));
+                    }
+                    if n.kind == N::DefinitionAnnotation {
+                        let token = tree.children(id)[0].token().unwrap();
+                        return tree.tokens[token.index()]
+                            .value_text(source)
+                            .eq_ignore_ascii_case(name);
+                    }
                     let target = tree.callee(id).unwrap_or(id);
                     tree.decoded_name(target, source)
                         .is_some_and(|v| v.eq_ignore_ascii_case(name))
