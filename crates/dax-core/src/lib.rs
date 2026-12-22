@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod arena;
+mod document;
 mod documentation;
 mod facts;
 mod kinds;
@@ -16,6 +17,7 @@ mod rewrite;
 mod views;
 
 pub use arena::*;
+pub use document::{Document, DocumentError};
 pub use documentation::*;
 pub use facts::*;
 pub use kinds::*;

@@ -1,6 +1,7 @@
 """DAX syntax operations for Python and Arrow string arrays."""
 
 from . import _native
+from .document import Document
 from ._native import (
     apply_edits,
     diagnostic_catalog,

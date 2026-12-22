@@ -1,6 +1,27 @@
-from typing import Literal, Optional, Protocol, Sequence, TypedDict, overload
+from typing import Literal, NamedTuple, Optional, Protocol, Sequence, TypedDict, overload
 
 import pyarrow as pa
+
+class _Options(NamedTuple):
+    source_kind: str
+    allow_leading_equals: bool
+    max_depth: int
+
+class Document:
+    def __init__(self, source: str, *, source_kind: str = ..., allow_leading_equals: bool = ...,
+                 max_depth: int = ..., strict: bool = ...) -> None: ...
+    @property
+    def source(self) -> str: ...
+    @property
+    def revision(self) -> int: ...
+    @property
+    def options(self) -> _Options: ...
+    @property
+    def diagnostics(self) -> list[_Issue]: ...
+    @property
+    def is_valid(self) -> bool: ...
+    def snapshot(self) -> Document: ...
+    def update(self, source: str) -> None: ...
 
 class _Span(TypedDict):
     start: int

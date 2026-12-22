@@ -339,6 +339,8 @@ fn strip_comments(source: String) -> PyResult<String> {
 #[pymodule]
 mod _native {
     #[pymodule_export]
+    use super::report::Document;
+    #[pymodule_export]
     use super::report::{
         diagnostic_catalog, diagnostic_locations, extract_references, extract_references_arrow,
         validate, validate_arrow,

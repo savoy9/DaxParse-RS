@@ -142,11 +142,72 @@ pub(super) fn diagnostic_locations(
 }
 
 #[derive(IntoPyObject)]
-struct Issue {
+pub(super) struct Issue {
     code: &'static str,
     severity: &'static str,
     start: u32,
     length: u32,
+}
+
+#[pyclass(module = "dax_parse._native")]
+pub(super) struct Document(pub(super) dax_core::Document);
+
+#[pymethods]
+impl Document {
+    #[new]
+    fn new(source: String, kind: &str, equals: bool, depth: i32) -> PyResult<Self> {
+        let opts = ParseOptions {
+            allow_leading_equals: equals,
+            max_depth: depth,
+            ..options(kind)?
+        };
+        dax_core::Document::parse(source, opts)
+            .map(Self)
+            .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))
+    }
+
+    #[getter]
+    fn source(&self) -> &str {
+        self.0.source()
+    }
+    #[getter]
+    fn source_kind(&self) -> String {
+        format!("{:?}", self.0.options().source_kind)
+    }
+    #[getter]
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+    #[getter]
+    fn is_valid(&self) -> bool {
+        self.0.is_valid()
+    }
+    #[getter]
+    fn diagnostics(&self) -> Vec<Issue> {
+        let utf16 = utf16_spans(self.source());
+        self.0
+            .diagnostics()
+            .iter()
+            .map(|d| {
+                let (start, length) = utf16(d.span);
+                Issue {
+                    code: d.code.as_str(),
+                    severity: severity_name(d.severity),
+                    start,
+                    length,
+                }
+            })
+            .collect()
+    }
+
+    fn snapshot(&self) -> Self {
+        Self(self.0.snapshot())
+    }
+    fn update(&mut self, source: String) -> PyResult<()> {
+        self.0
+            .update(source)
+            .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))
+    }
 }
 
 #[derive(IntoPyObject)]

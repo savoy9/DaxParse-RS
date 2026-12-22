@@ -186,14 +186,19 @@ function text(value: string): string {
     if (!memory) throw new Error('Call await init() before using DAX');
     // TextEncoder silently replaces lone surrogates, breaking lossless editing.
     if (typeof value !== 'string' || !wellFormed(value)) {
-        throw new TypeError('Expected a well-formed UTF-16 string');
+        throw coded(new TypeError('Expected a well-formed UTF-16 string'), 'InvalidInput');
     }
+
     return value;
+}
+
+function coded(error: Error, code: string): Error {
+    return Object.assign(error, { code });
 }
 
 function unit(value: number): number {
     if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
-        throw new RangeError('Expected an unsigned 32-bit UTF-16 offset or length');
+        throw coded(new RangeError('Expected an unsigned 32-bit UTF-16 offset or length'), 'InvalidRange');
     }
     return value;
 }
@@ -201,7 +206,8 @@ function unit(value: number): number {
 // wasm-bindgen throws Rust Result::Err(String) as a JS string.
 function checked<T>(operation: () => T): T {
     try { return operation(); } catch (error) {
-        if (typeof error === 'string') throw new RangeError(error);
+        if (typeof error === 'string') throw coded(new RangeError(error),
+            error === 'overlapping edits' ? 'Conflict' : 'InvalidRange');
         throw error;
     }
 }
@@ -230,11 +236,11 @@ function parseArgs(source: string, {
     sourceKind = 'Expression', allowLeadingEquals = false, maxDepth = 256,
 }: ParseOptions = {}) {
     const kind = kinds.indexOf(sourceKind);
-    if (kind < 0) throw new RangeError('Unknown DAX source kind');
+    if (kind < 0) throw coded(new RangeError('Unknown DAX source kind'), 'InvalidOptions');
     if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 256) {
-        throw new RangeError('maxDepth must be an integer in 0..256');
+        throw coded(new RangeError('maxDepth must be an integer in 0..256'), 'InvalidOptions');
     }
-    if (typeof allowLeadingEquals !== 'boolean') throw new TypeError('Expected a boolean');
+    if (typeof allowLeadingEquals !== 'boolean') throw coded(new TypeError('Expected a boolean'), 'InvalidOptions');
     return [text(source), kind, allowLeadingEquals, maxDepth] as const;
 }
 
@@ -242,15 +248,40 @@ export class DaxDocument {
     #handle?: wasm.DaxDocument;
     #singleEdit?: Uint32Array;
     #source?: string;
+    #revision = 0;
+    readonly #options: Readonly<Required<ParseOptions>>;
 
-    constructor(source: string, options?: ParseOptions) {
-        this.#handle = new wasm.DaxDocument(...parseArgs(source, options));
+    constructor(source: string, options: ParseOptions & { strict?: boolean } = {}) {
+        if (!options || typeof options !== 'object' || Array.isArray(options)) {
+            throw coded(new TypeError('Expected document options'), 'InvalidOptions');
+        }
+        const { strict = false } = options;
+        if (typeof strict !== 'boolean') throw coded(new TypeError('Expected a boolean'), 'InvalidOptions');
+        const args = parseArgs(source, options);
+        this.#options = Object.freeze({ sourceKind: kinds[args[1]], allowLeadingEquals: args[2], maxDepth: args[3] });
+        this.#handle = new wasm.DaxDocument(...args);
         this.#source = source;
+        if (strict && !this.#handle.valid()) {
+            try {
+                throw Object.assign(new SyntaxError('DAX contains syntax errors'), {
+                    code: 'SyntaxRejected', diagnostics: this.diagnostics(),
+                });
+            } finally { this.free(); }
+        }
     }
 
     get #doc(): wasm.DaxDocument {
-        if (!this.#handle) throw new Error('DaxDocument has been freed');
+        if (!this.#handle) throw coded(new Error('DaxDocument has been freed'), 'Disposed');
         return this.#handle;
+    }
+    get revision(): number { this.#doc; return this.#revision; }
+    get options(): Readonly<Required<ParseOptions>> { this.#doc; return this.#options; }
+    get source(): string { return this.#source ??= this.#doc.render(); }
+    snapshot(): DaxDocument { return new DaxDocument(this.source, this.#options); }
+    #checkRevision(): void {
+        if (this.#revision === Number.MAX_SAFE_INTEGER) {
+            throw coded(new RangeError('Revision limit exceeded'), 'LimitExceeded');
+        }
     }
     free(): void {
         this.#handle?.free();
@@ -258,13 +289,28 @@ export class DaxDocument {
         this.#source = undefined;
     }
     update(source: string): void {
+        this.#checkRevision();
         this.#doc.update(text(source));
         this.#source = source;
+        this.#revision++;
     }
     applyEdits(edits: readonly TextEdit[]): void {
         const [ranges, replacements] = pack(edits, this.#singleEdit);
+        if (!replacements.length && (ranges.length === 3 ? !ranges[1] :
+            !ranges.some((n, i) => i % 3 === 1 && n !== 0))) {
+            const source = this.source;
+            for (let i = 0; i < ranges.length; i += 3) {
+                const p = ranges[i];
+                if (p > source.length || (p && source.codePointAt(p - 1)! > 0xffff)) {
+                    throw coded(new RangeError('Invalid UTF-16 position'), 'InvalidRange');
+                }
+            }
+            return;
+        }
+        this.#checkRevision();
         if (ranges.length === 3) this.#singleEdit = ranges;
         checked(() => this.#doc.apply_edits(ranges, replacements));
+        this.#revision++;
         // Use only validated, packed values. Let Rust resolve batch ordering.
         const source = this.#source;
         this.#source = undefined;
