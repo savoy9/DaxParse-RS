@@ -1,0 +1,188 @@
+name: Distribution
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: 'Dry run unless you type the exact selected tag (vX.Y.Z) to approve a GitHub Release'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          APPROVAL: ${{ inputs.publish_tag }}
+        run: |
+          tag=''
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          version=$(python3 tools/release/verify.py --tag "$tag")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ -n "$APPROVAL" ]]; then
+            if [[ "$APPROVAL" != "$tag" ]]; then
+              echo "::error::Approval requires the exact selected release tag"
+              exit 1
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  parity:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Compare public fixtures and seeded fuzz cases to the pinned oracle
+        run: |
+          sh oracle/setup-oracle.sh
+          dotnet build oracle/dax-oracle
+          for kind in lex parse; do
+            stream="$RUNNER_TEMP/$kind.bin"
+            dotnet run --no-build --project oracle/dax-oracle -- "$kind-stream" --fixtures fixtures --output "$stream"
+            cargo run --locked --release -p lex-parity -- "$stream"
+          done
+
+  package:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: macos-15
+            platform: macos
+          - os: windows-2025
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Test workspace and package Rust
+        run: |
+          export PYO3_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          cargo test --locked --workspace
+          cargo package --locked -p dax-core
+          mkdir assets
+          cp target/package/dax-core-*.crate assets/
+      - name: Build WASM and test the downstream Rust project
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version '=0.2.130' --locked --bin wasm-bindgen
+          sh examples/downstream-wasm/build.sh
+          node --test examples/downstream-wasm/smoke.cjs
+      - name: Pack and test JavaScript bindings
+        working-directory: packages/dax-wasm
+        run: |
+          npm ci
+          npm pack --pack-destination ../../assets
+          node --test test/*.test.js
+      - name: Build stable-ABI wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        with:
+          maturin-version: v1.12.6
+          manylinux: '2_28'
+          args: >-
+            --manifest-path crates/dax-py/Cargo.toml --release --locked --out assets
+            -i ${{ matrix.platform == 'linux' && '/opt/python/cp313-cp313/bin/python' || 'python' }}
+      - name: Inspect packages and install them outside the checkout
+        run: |
+          python tools/release/verify.py --platform "${{ matrix.platform }}" assets
+          bash tools/release/smoke.sh assets
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-${{ matrix.platform }}
+          # Only Linux supplies the platform-independent archives.
+          path: ${{ matrix.platform == 'linux' && 'assets/*' || 'assets/*.whl' }}
+          if-no-files-found: error
+
+  assemble:
+    needs: [version, parity, package]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: assets
+      - name: Verify complete inventory and generate checksums
+        run: |
+          python3 tools/release/verify.py assets
+          cd assets
+          sha256sum --strict --check SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-v${{ needs.version.outputs.version }}
+          path: assets/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && needs.version.outputs.publish == 'true'
+    needs: [version, assemble]
+    runs-on: ubuntu-24.04
+    environment: github-release
+    concurrency: github-release-${{ github.ref }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: release-v${{ needs.version.outputs.version }}
+          path: assets
+      - name: Create a new GitHub Release only
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --strict --check SHA256SUMS
+          tag="$GITHUB_REF_NAME"
+          remote=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/tags/$tag" "refs/tags/$tag^{}")
+          if [[ "$(echo "$remote" | tail -1 | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag moved after this run started"
+            exit 1
+          fi
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$tags"; then
+            echo "::error::Release or draft already exists for $tag"
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ./*

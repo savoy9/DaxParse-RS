@@ -6,7 +6,8 @@ build-backend = "maturin"
 name = "dax-parse"
 requires-python = ">=3.9"
 description = "Lossless DAX syntax and vectorized Arrow operations for PySpark"
-license = { file = "../../LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 dynamic = ["version"]
 
