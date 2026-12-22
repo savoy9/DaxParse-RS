@@ -23,7 +23,11 @@ def format_diagnostics(source, diagnostics, *, include_excerpt=False):
             raise ValueError("unknown diagnostic code or severity")
         entries.append(entry)
         spans.append((issue["start"], issue["length"]))
-    locations = _native.diagnostic_locations(source, spans, include_excerpt)
+    try:
+        locations = _native.diagnostic_locations(source, spans, include_excerpt)
+    except OverflowError as error:
+        # PyO3 rejects integers outside u32 before Rust can validate the range.
+        raise ValueError("invalid UTF-16 diagnostic range") from error
     return [
         dict(entry, start=start, length=length, **location)
         for entry, (start, length), location in zip(entries, spans, locations)

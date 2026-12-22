@@ -125,7 +125,7 @@ highlight marks an insertion point, including at EOF. The unmodified text
 can span lines: up to 40 units before the start and 120 from the start
 (at most 40 after the end), without splitting a surrogate pair. Only the
 highlight is clipped, never the original `start` and `length`. Invalid
-spans and unknown code/severity pairs are rejected.
+spans and unknown code/severity pairs raise `ValueError`.
 
 ## PySpark
 

@@ -74,6 +74,7 @@ def test_bounded_excerpt_rounds_both_cuts_inward_without_truncating_original_spa
 
 
 @pytest.mark.parametrize("override", [
+    dict(start=-1), dict(length=-1), dict(start=2**32), dict(length=2**32),
     dict(start=1, length=0), dict(length=1), dict(length=3), dict(start=1, length=0xffffffff),
     dict(code="unknown"), dict(severity="Warning"),
 ])
