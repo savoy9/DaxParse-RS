@@ -209,12 +209,19 @@ def test_stripping_cannot_fuse_tokens(source):
     ("Table", "DEFINE TABLE A = {1} EVALUATE A"),
     ("Table", "DEFINE MEASURE 'a'[m] = 1 EVALUATE {A[m]}"),
     ("Column", "DEFINE COLUMN T[a] = 1 EVALUATE {T[a]}"),
-    ("Column", "DEFINE MEASURE [a] = 1 EVALUATE {T[a]}"),
-    ("Column", "DEFINE COLUMN [b] = 1 EVALUATE {T[a]}"),
+    ("Column", "DEFINE MEASURE T[a] = 1 EVALUATE {T[a]}"),
+    ("Column", "DEFINE COLUMN T[b] = 1 EVALUATE {T[a]}"),
 ])
 def test_rename_rejects_conflicts_with_local_definitions(kind, source):
     with pytest.raises(ValueError, match="query-local"):
         dax.rename_references_arrow(pa.array([source]), kind, "a", "b", "Query")
+
+
+@pytest.mark.parametrize("target", ["MEASURE [a]", "COLUMN [b]"])
+def test_rename_rejects_unqualified_targets_before_checking_conflicts(target):
+    source = f"DEFINE {target} = 1 EVALUATE {{T[a]}}"
+    with pytest.raises(ValueError, match="DAXP1207"):
+        dax.rename_references_arrow(pa.array([source]), "Column", "a", "b", "Query")
 
 
 @pytest.mark.parametrize("qualifier", [None, "t"])

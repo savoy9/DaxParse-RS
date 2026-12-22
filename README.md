@@ -186,7 +186,9 @@ initializers; `return_expression` unwraps a VAR block. `order_by_items` and
 `order_by_item` expose expression and optional direction separately from trivia.
 `tree.variation(id)` splits `Table[Column].[Name]` into the qualified column
 and bracketed variation name. Only the base column appears in references.
-Variation suffixes and unparenthesized `VAR` operands are
+Query `DEFINE` requires table-qualified `MEASURE` and `COLUMN` names
+such as `'Sales'[Revenue]`. Query target checks, variation suffixes and
+unparenthesized `VAR` operands are
 [extensions to the pinned grammar](docs/v1.0.1-spec.md#rust-grammar-extensions).
 `DiagCode::default_message()` returns static English text, without formatting.
 
@@ -291,6 +293,7 @@ Join each ordered `code:start:length` entry to the catalog by code. All 44
 v1.0.1 defaults are literal: the oracle triggers the eight lexer diagnostics
 and calls `DaxParserDiagnosticCodes` for all parser defaults, even reserved
 codes not emitted in normal parses. `verify.ps1` checks both files.
+The Rust and binding catalogs append three query target errors (DAXP1207-1209).
 
 ## Lexer and parser parity
 
@@ -312,7 +315,7 @@ UTF-16 spans and lossless byte tiling for 66,981 fixtures, 41,811 representable
 fuzz inputs and two supplementary-character limit cases. Parser replay compares
 canonical trees, ordered diagnostics and reconstruction for the same fixtures,
 14,052 representable parser fuzz inputs and three depth/lexer-limit cases.
-The [19 VAR operand cases](docs/v1.0.1-spec.md#reproducible-fuzz-streams)
+The [19 VAR operand and six DEFINE cases](docs/v1.0.1-spec.md#reproducible-fuzz-streams)
 have explicit tree and diagnostic expectations instead of exact v1.0.1 parity.
 Both streams also check `validate_into` against `parse_into` for exact byte
 spans, codes, severities and diagnostic order.

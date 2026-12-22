@@ -229,6 +229,48 @@ fn check_var_operand(id: &str, source: &str, tree: &ParseArena, stream: &mut Str
     assert_eq!(actual.collect::<Vec<_>>(), expected, "{id}");
 }
 
+// Only these pinned queries gain errors. Specify the exact zero-based render
+// lines gaining DIAGNOSTICS and the inserted (ordinal, UTF-16 start, length).
+fn check_define_targets(
+    id: &str,
+    expected: &str,
+    actual: &str,
+    tree: &ParseArena,
+    units: &Utf16Mapper<'_>,
+    stream: &mut Stream<'_>,
+) -> bool {
+    let (flags, added): (&[usize], &[(usize, i32, i32)]) = match id {
+        "ParserPr2-0057" => (&[0, 1, 40, 42], &[(0, 123, 6)]),
+        "ParserPr2-0068" => (&[10], &[(4, 23, 3)]),
+        "ParserPr2-0079" => (&[5], &[(0, 15, 7)]),
+        "ParserPr2-0143" => (&[5], &[(0, 15, 3)]),
+        "ParserPr2-0144" => (&[1, 3, 5, 10, 12], &[(0, 15, 3), (1, 30, 3)]),
+        "ParserPr2-0145" => (&[0, 1, 3, 5], &[(0, 15, 3)]),
+        _ => return false,
+    };
+    let mut adjusted = String::new();
+    for (i, line) in expected.lines().enumerate() {
+        adjusted.push_str(line);
+        if flags.contains(&i) {
+            adjusted.push_str(" DIAGNOSTICS");
+        }
+        adjusted.push('\n');
+    }
+    assert_eq!(actual, adjusted, "{id}: tree");
+    let mut diagnostics = (0..stream.int())
+        .map(|_| (stream.text(), stream.byte(), stream.int(), stream.int()))
+        .collect::<Vec<_>>();
+    for &(index, start, len) in added {
+        diagnostics.insert(index, ("DAXP1207", 3, start, len));
+    }
+    let actual = tree.diagnostics().map(|d| {
+        let (start, len) = units.span_to_utf16(d.span).unwrap();
+        (d.code.as_str(), d.severity as u8, start as i32, len as i32)
+    });
+    assert_eq!(actual.collect::<Vec<_>>(), diagnostics, "{id}: diagnostics");
+    true
+}
+
 pub(super) fn compare(
     stream: &mut Stream<'_>,
     id: &str,
@@ -253,10 +295,11 @@ pub(super) fn compare(
         "{id}: root"
     );
     let actual = render(tree, &units);
-    let extended = var_operand_fixture(source, options);
-    if extended {
+    let var_operand = var_operand_fixture(source, options);
+    let define_target = check_define_targets(id, expected, &actual, tree, &units, stream);
+    if var_operand {
         check_var_operand(id, source, tree, stream);
-    } else if actual != expected {
+    } else if !define_target && actual != expected {
         let mismatch = actual
             .lines()
             .zip(expected.lines())
@@ -269,7 +312,7 @@ pub(super) fn compare(
             expected.lines().nth(mismatch),
             source.chars().take(200).collect::<String>()
         );
-    } else {
+    } else if !define_target {
         stream.diagnostics(id, tree, &units);
     }
     let diagnostics = tree.diagnostics.clone();
@@ -308,5 +351,5 @@ pub(super) fn compare(
             baseline = Some(snapshot);
         }
     }
-    extended
+    var_operand || define_target
 }
