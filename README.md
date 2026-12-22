@@ -14,14 +14,14 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
 
-## Install v0.1.1
+## Install v0.2.0
 
-Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.1.1),
+Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.2.0),
 not crates.io, npm or PyPI. To download and verify all four packages in a
 fresh directory with GitHub CLI and GNU coreutils:
 
 ```sh
-gh release download v0.1.1 --repo savoy9/DaxParse-RS
+gh release download v0.2.0 --repo savoy9/DaxParse-RS
 sha256sum --check SHA256SUMS
 ```
 
@@ -29,31 +29,33 @@ sha256sum --check SHA256SUMS
 
 ```toml
 [dependencies]
-dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.1.1" }
+dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.2.0" }
 ```
 
 Commit the consumer's `Cargo.lock` to pin the resolved commit and build with
-`--locked`. Alternatively, extract `tar -xzf dax-core-0.1.1.crate` beside
-`Cargo.toml` and use `dax-core = { path = "dax-core-0.1.1" }` instead.
+`--locked`. Alternatively, extract `tar -xzf dax-core-0.2.0.crate` beside
+`Cargo.toml` and use `dax-core = { path = "dax-core-0.2.0" }` instead.
+When upgrading from v0.1.1, add `NodeKind::VariationExpression` to
+exhaustive matches. Existing node IDs are unchanged.
 
 **JavaScript / TypeScript** (Node 22 or browser ESM): install the tarball
 in your project. It includes the WASM binary, loaders and type declarations.
 Call `await init()` before parsing; see the [binding examples](packages/dax-wasm/README.md).
 
 ```sh
-npm install ./daxparse-wasm-0.1.1.tgz
+npm install ./daxparse-wasm-0.2.0.tgz
 ```
 
 **Python** (standard CPython 3.9+, x86-64): in a virtual environment, install
 one wheel matching your system. For macOS, ARM, musl or older glibc, follow
-the [source build instructions](crates/dax-py/README.md) at tag `v0.1.1`.
+the [source build instructions](crates/dax-py/README.md) at tag `v0.2.0`.
 Only column operations need PyArrow 16+.
 
 ```sh
 # Linux (glibc 2.34+)
-uv pip install ./dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
+uv pip install ./dax_parse-0.2.0-cp39-abi3-manylinux_2_34_x86_64.whl
 # Windows x64
-uv pip install ./dax_parse-0.1.1-cp39-abi3-win_amd64.whl
+uv pip install ./dax_parse-0.2.0-cp39-abi3-win_amd64.whl
 ```
 
 ## Measured results

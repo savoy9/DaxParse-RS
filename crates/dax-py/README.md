@@ -1,18 +1,18 @@
 # dax-parse
 
 Python 3.9+ bindings to `dax-core`. Download the matching `cp39-abi3` wheel
-from [v0.1.1](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.1.1)
+from [v0.2.0](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.2.0)
 for standard CPython on Linux x86-64 (glibc 2.34+) or Windows x64.
 In a virtual environment, run the command for your platform:
 
 ```sh
 # Linux
-uv pip install ./dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
+uv pip install ./dax_parse-0.2.0-cp39-abi3-manylinux_2_34_x86_64.whl
 # Windows
-uv pip install ./dax_parse-0.1.1-cp39-abi3-win_amd64.whl
+uv pip install ./dax_parse-0.2.0-cp39-abi3-win_amd64.whl
 ```
 
-To build from source, check out `v0.1.1` and build from `crates/dax-py` with Rust,
+To build from source, check out `v0.2.0` and build from `crates/dax-py` with Rust,
 `uv` and maturin. For example, on Linux:
 
 ```sh
