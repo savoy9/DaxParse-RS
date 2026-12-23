@@ -6,8 +6,9 @@ from dax_parse.syntax import Call, Evaluate
 
 
 def scalar():
-    source = "DEFINE VAR a=1 VAR b=a+a EVALUATE TOPN(3, {b}) EVALUATE {a}"
+    source = "/* totals */ DEFINE VAR a=1 VAR b=a+a EVALUATE TOPN(3, {b}) EVALUATE {a}"
     doc = dax.Document(source, source_kind="Query")
+    assert next(next(doc.root.tokens()).leading_trivia).text == "/* totals */"
     analysis = doc.analysis()
     assert analysis is not None
     top = next(doc.root.walk(Call, name="TOPN"))
