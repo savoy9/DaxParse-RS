@@ -147,6 +147,12 @@ fn shared_ownership_cases() {
             .collect::<Vec<_>>()
             .join(" ");
         assert_eq!(actual, expected, "{source}");
+        if source.contains('😀') {
+            let column = &a.occurrences()[0];
+            assert_eq!(column.span.start, 9);
+            assert_eq!(column.span.text(source), "'O''Brien'[a]]b]");
+            assert_eq!(column.name, "a]b");
+        }
         let mut reduced = dax_core::ReducedReferences::default();
         let mut scratch = dax_core::ParseArena::default();
         assert!(

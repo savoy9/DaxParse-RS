@@ -5,7 +5,7 @@ use dax_core::{
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let source = "DEFINE VAR a=1 VAR b=a+a EVALUATE TOPN(3, {b}) EVALUATE {a}";
+    let source = "/* totals */ DEFINE VAR a=1 VAR b=a+a EVALUATE TOPN(3, {b}) EVALUATE {a}";
     let doc = Document::parse(
         source.into(),
         ParseOptions {
@@ -13,6 +13,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         },
     )?;
+    let first_token = doc.root().tokens().next().unwrap();
+    assert_eq!(
+        first_token.leading_trivia().next().unwrap().text(),
+        "/* totals */"
+    );
     let analysis = Analysis::new(&doc).map_err(|e| e.to_string())?;
     let top = doc.root().walk::<Call>().named("TOPN").next().unwrap();
     let first = doc.root().walk::<Evaluate>().next().unwrap();

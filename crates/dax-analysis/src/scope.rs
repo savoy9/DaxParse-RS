@@ -3,7 +3,7 @@ use dax_core::{
     NodeId, NodeKind as N, ParseArena, ReferenceKind as R, TextSpan,
     syntax::bindings::ReferenceCursor,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// The name span includes its qualifier, delimiters and original escaping.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,46 +36,47 @@ pub(super) struct Scope {
     visibility: Vec<Option<TextSpan>>,
 }
 
-#[derive(Default)]
-struct Definitions {
-    functions: BTreeMap<String, Option<u32>>,
-    variables: BTreeMap<String, Option<u32>>,
-    tables: BTreeSet<String>,
-    members: BTreeSet<String>,
-    qualified: BTreeSet<(String, String)>,
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Name {
+    Function(String),
+    Variable(String),
+    Table(String),
+    Member(String),
+    Qualified(String, String),
 }
+
+#[derive(Default)]
+struct Definitions(BTreeMap<Name, Option<u32>>);
 
 impl Definitions {
     fn register(&mut self, d: &Declaration) {
-        match d.kind {
-            N::FunctionDefinition | N::QueryVariableDefinition => {
-                let map = if d.kind == N::FunctionDefinition {
-                    &mut self.functions
-                } else {
-                    &mut self.variables
-                };
-                map.entry(d.name.to_ascii_lowercase())
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(d.id));
-            }
-            N::TableDefinition => {
-                self.tables.insert(d.name.to_lowercase());
-            }
+        let name = match d.kind {
+            N::FunctionDefinition => Name::Function(d.name.to_ascii_lowercase()),
+            N::QueryVariableDefinition => Name::Variable(d.name.to_ascii_lowercase()),
+            N::TableDefinition => Name::Table(d.name.to_lowercase()),
             N::MeasureDefinition | N::ColumnDefinition => {
-                self.members.insert(d.name.to_lowercase());
-                self.qualified.insert((
+                self.0.insert(Name::Member(d.name.to_lowercase()), None);
+                Name::Qualified(
                     d.qualifier.as_ref().unwrap().to_lowercase(),
                     d.name.to_lowercase(),
-                ));
+                )
             }
-            _ => {}
-        }
+            _ => return,
+        };
+        self.0
+            .entry(name)
+            .and_modify(|v| *v = None)
+            .or_insert(Some(d.id));
+    }
+
+    fn unique_variable(&self, name: &str) -> bool {
+        self.0[&Name::Variable(name.to_ascii_lowercase())].is_some()
     }
 
     fn resolve(&self, tree: &ParseArena, r: &dax_core::Reference<'_>) -> (Option<u32>, bool) {
         if let Some(id) = r.declaration {
             if tree.nodes[id.index()].kind == N::QueryVariableDefinition
-                && self.variables[&r.name.to_ascii_lowercase()].is_none()
+                && !self.unique_variable(&r.name)
             {
                 return (None, true);
             }
@@ -83,26 +84,24 @@ impl Definitions {
         }
         // A matching DEFINE member alone can't establish model identity,
         // even if exactly one definition has that spelling.
-        let ambiguous = match r.kind {
-            R::Function if !self.functions.is_empty() => {
-                match self.functions.get(&r.name.to_ascii_lowercase()) {
-                    Some(Some(id)) => return (Some(*id), false),
-                    Some(None) => true,
-                    None => false,
-                }
-            }
-            R::Table => !self.tables.is_empty() && self.tables.contains(&r.name.to_lowercase()),
-            R::Measure => !self.members.is_empty() && self.members.contains(&r.name.to_lowercase()),
-            R::Column => {
-                !self.qualified.is_empty()
-                    && self.qualified.contains(&(
-                        r.qualifier.as_ref().unwrap().to_lowercase(),
-                        r.name.to_lowercase(),
-                    ))
-            }
-            _ => false,
+        if self.0.is_empty() {
+            return (None, false);
+        }
+        let name = match r.kind {
+            R::Function => Name::Function(r.name.to_ascii_lowercase()),
+            R::Table => Name::Table(r.name.to_lowercase()),
+            R::Measure => Name::Member(r.name.to_lowercase()),
+            R::Column => Name::Qualified(
+                r.qualifier.as_ref().unwrap().to_lowercase(),
+                r.name.to_lowercase(),
+            ),
+            _ => return (None, false),
         };
-        (None, ambiguous)
+        match self.0.get(&name) {
+            Some(Some(id)) if r.kind == R::Function => (Some(*id), false),
+            Some(_) => (None, true),
+            None => (None, false),
+        }
     }
 }
 
@@ -168,7 +167,7 @@ impl Scope {
         let mut visibility = vec![None; declarations.len()];
         for (i, d) in declarations.iter().enumerate() {
             if d.kind == N::FunctionDefinition
-                && definitions.functions[&d.name.to_ascii_lowercase()].is_some()
+                && definitions.0[&Name::Function(d.name.to_ascii_lowercase())].is_some()
             {
                 visibility[i] = Some(tree.nodes[root.index()].full_span);
             }
@@ -178,12 +177,15 @@ impl Scope {
         while let Some(r) = cursor.advance_with::<true>(tree, source, |id, shadowed, range| {
             let pos = positions[id.index()].unwrap();
             let d = &mut declarations[pos];
-            if d.kind != N::QueryVariableDefinition
-                || definitions.variables[&d.name.to_ascii_lowercase()].is_some()
-            {
+            if d.kind != N::QueryVariableDefinition || definitions.unique_variable(&d.name) {
                 visibility[pos] = Some(range);
             }
-            d.shadowed = shadowed.map(key);
+            d.shadowed = shadowed
+                .filter(|id| {
+                    tree.nodes[id.index()].kind != N::QueryVariableDefinition
+                        || definitions.unique_variable(&d.name)
+                })
+                .map(key);
         }) {
             let (target, ambiguous) = definitions.resolve(tree, &r);
             occurrences.push(Occurrence {
@@ -227,9 +229,10 @@ impl Cache {
                     .is_some_and(|r| r.start <= pos && pos < r.end())
                     .then_some(d)
             });
-        let hidden: BTreeSet<_> = active.clone().filter_map(|d| d.shadowed).collect();
+        let mut hidden: Vec<_> = active.clone().filter_map(|d| d.shadowed).collect();
+        hidden.sort_unstable();
         active
-            .filter_map(|d| (!hidden.contains(&d.id)).then_some(d.id))
+            .filter_map(|d| hidden.binary_search(&d.id).is_err().then_some(d.id))
             .collect()
     }
 }

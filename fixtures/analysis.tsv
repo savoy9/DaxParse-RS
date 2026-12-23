@@ -6,9 +6,12 @@ Expression	VAR x=1 RETURN x+x+x	0:1 0:1 0:1
 Expression	VAR a=1 VAR b=a RETURN 42	2:1
 Expression	/*😀*/ 'O''Brien'[a]]b] + @p	0:- 0:-
 UdfBody	(x, y=x) => x+y	2:1 0:1 0:2
+UdfBody	(x: mystery) => x	0:1
 Query	DEFINE VAR a=b VAR b=3 EVALUATE {a}	1:2 0:1
 Query	DEFINE MEASURE T[Units]=11 EVALUATE {SUMX(Dispatch,[Units])}	0:- 0:- 0:?
 Query	DEFINE MEASURE 'Été'[Coût]=1 EVALUATE {'ÉTÉ'[COÛT], [coût], T[Coût]}	0:? 0:? 0:-
 Query	DEFINE FUNCTION Demo.F=(x)=>x+1 EVALUATE {demo.f(3)}	1:2 0:1
 Query	DEFINE FUNCTION F=()=>1 FUNCTION f=()=>2 EVALUATE {f()}	0:?
 Query	DEFINE VAR a=b VAR b=a EVALUATE {a}	1:2 2:1 0:1
+Query	DEFINE VAR a=1 VAR b=a VAR A=3 EVALUATE {VAR a=a RETURN a}	2:? 4:? 0:4
+Query	DEFINE TABLE 'Été'={1} EVALUATE 'ÉTÉ'	0:?

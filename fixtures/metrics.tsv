@@ -6,5 +6,6 @@ Expression	VAR a=1 VAR b=a VAR c=b RETURN c	0 0 1 0 0 0 3 3 1
 Expression	VAR a=VAR b=VAR c=1 RETURN c RETURN b RETURN a	0 0 1 0 0 0 3 3 3
 Expression	-F() + (1 IN {1, 2})	1 1 3 0 0 0 1 0 0
 Query	DEFINE VAR a=1 MEASURE T[X]=T[Y] EVALUATE {a}	0 0 1 0 0 0 2 1 1
+Query	DEFINE VAR a=1 EVALUATE {VAR b=a RETURN b}	0 0 1 0 0 0 2 2 2
 Query	DEFINE FUNCTION Demo.F=(x)=>x EVALUATE {Demo.F(3)}	1 1 2 1 1 0 2 0 0
 Expression	T[X].[Year]	0 0 1 0 0 0 1 0 0

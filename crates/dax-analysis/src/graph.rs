@@ -1,6 +1,5 @@
 use super::{Cache, Occurrence, key};
 use dax_core::{NodeId, ParseArena};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -28,21 +27,18 @@ pub struct Graph {
 }
 
 fn edges(uses: &[Occurrence]) -> Vec<Edge> {
-    let mut pairs = BTreeMap::new();
-    for (i, u) in uses.iter().enumerate() {
-        if let Some(target) = u.target {
-            pairs
-                .entry((u.owner, target))
-                .or_insert_with(Vec::new)
-                .push(i as u32);
-        }
-    }
-    pairs
-        .into_iter()
-        .map(|((owner, target), sites)| Edge {
-            owner,
-            target,
-            sites,
+    let mut sites: Vec<_> = uses
+        .iter()
+        .enumerate()
+        .filter_map(|(i, u)| Some((u.owner, u.target?, i as u32)))
+        .collect();
+    sites.sort_unstable();
+    sites
+        .chunk_by(|a, b| a.0 == b.0 && a.1 == b.1)
+        .map(|group| Edge {
+            owner: group[0].0,
+            target: group[0].1,
+            sites: group.iter().map(|s| s.2).collect(),
         })
         .collect()
 }
@@ -67,6 +63,7 @@ fn visit(links: &[Vec<usize>], starts: &[usize], direct: bool) -> Vec<bool> {
 
 struct Links {
     ids: Vec<u32>,
+    positions: Vec<usize>,
     parents: Vec<Vec<usize>>,
     children: Vec<Vec<usize>>,
     declarations: usize,
@@ -74,21 +71,20 @@ struct Links {
 
 impl Links {
     fn new(ids: Vec<u32>, declarations: usize, edges: &[Edge]) -> Self {
-        let positions: BTreeMap<_, _> = ids
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(i, id)| (id, i))
-            .collect();
+        let mut positions = vec![usize::MAX; ids.iter().copied().max().unwrap_or(0) as usize + 1];
+        for (i, &id) in ids.iter().enumerate() {
+            positions[id as usize] = i;
+        }
         let mut parents = vec![Vec::new(); ids.len()];
         let mut children = vec![Vec::new(); ids.len()];
         for e in edges {
-            let (i, j) = (positions[&e.owner], positions[&e.target]);
+            let (i, j) = (positions[e.owner as usize], positions[e.target as usize]);
             parents[i].push(j);
             children[j].push(i);
         }
         Self {
             ids,
+            positions,
             parents,
             children,
             declarations,
@@ -178,13 +174,7 @@ impl Links {
         (cycles.into_iter().map(|i| self.ids[i]).collect(), chain)
     }
 
-    fn report(
-        &self,
-        edges: &[Edge],
-        roots: &[usize],
-        direction: Direction,
-        document: bool,
-    ) -> Graph {
+    fn report(&self, edges: &[Edge], roots: &[usize], direction: Direction) -> Graph {
         let selected = self.select(roots, direction);
         let reachable: Vec<_> = self
             .ids
@@ -192,20 +182,20 @@ impl Links {
             .enumerate()
             .filter_map(|(i, &id)| selected[i].then_some(id))
             .collect();
-        let keep: std::collections::BTreeSet<_> = reachable.iter().copied().collect();
+        let keep = |id: u32| selected[self.positions[id as usize]];
         let edges = edges
             .iter()
             .filter(|e| match direction {
                 Direction::Parents => roots.iter().any(|&i| self.ids[i] == e.owner),
                 Direction::Children => roots.iter().any(|&i| self.ids[i] == e.target),
-                _ => keep.contains(&e.owner) && keep.contains(&e.target),
+                _ => keep(e.owner) && keep(e.target),
             })
             .cloned()
             .collect::<Vec<_>>();
         let (cycles, max_chain) = if matches!(direction, Direction::Parents | Direction::Children) {
-            Links::new(self.ids.clone(), self.declarations, &edges).measure(&selected, document)
+            Links::new(self.ids.clone(), self.declarations, &edges).measure(&selected, false)
         } else {
-            self.measure(&selected, document)
+            self.measure(&selected, false)
         };
         Graph {
             edges,
@@ -265,12 +255,14 @@ impl Cache {
     ) -> Graph {
         let Index { links, graph } = self.graph_index(tree, source);
         let root = key(node);
-        if let Some(i) = links.ids.iter().position(|&id| id == root) {
-            return links.report(&graph.edges, &[i], direction, false);
+        if let Some(&i) = links.positions.get(root as usize)
+            && i != usize::MAX
+        {
+            return links.report(&graph.edges, &[i], direction);
         }
         if Some(node) == tree.root() {
             let roots: Vec<_> = (links.declarations..links.ids.len()).collect();
-            return links.report(&graph.edges, &roots, direction, false);
+            return links.report(&graph.edges, &roots, direction);
         }
         // An expression is a temporary output. Include only direct uses
         // in this selection, not the initializers of nested declarations.
@@ -306,6 +298,6 @@ impl Cache {
         let mut ids = links.ids.clone();
         let i = ids.len();
         ids.push(root);
-        Links::new(ids, links.declarations, &edges).report(&edges, &[i], direction, false)
+        Links::new(ids, links.declarations, &edges).report(&edges, &[i], direction)
     }
 }

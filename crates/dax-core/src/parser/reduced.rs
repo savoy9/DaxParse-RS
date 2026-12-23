@@ -8,6 +8,7 @@ use alloc::{borrow::Cow, string::String};
 #[derive(Default)]
 pub struct ReducedReferences {
     scope: Scope,
+    query_vars: Vec<(TextSpan, NodeId)>,
     levels: Vec<usize>,
     pub(super) names: Vec<Option<TextSpan>>,
     pub(super) skipping: bool,
@@ -74,7 +75,13 @@ impl ReducedReferences {
     pub(super) fn reduce(&mut self, source: &str, kind: N) {
         self.nodes += 1;
         match kind {
-            N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
+            N::QueryVariableDefinition => {
+                if let Some(span) = self.names.pop().unwrap() {
+                    self.query_vars
+                        .push((span, NodeId::new(self.nodes - 1).unwrap()));
+                }
+            }
+            N::VariableDeclaration | N::Parameter => {
                 if let Some(span) = self.names.pop().unwrap() {
                     self.scope
                         .bind(span, source, NodeId::new(self.nodes - 1).unwrap());
@@ -83,9 +90,12 @@ impl ReducedReferences {
             N::LambdaExpression | N::VariableExpression => {
                 self.scope.truncate(self.levels.pop().unwrap())
             }
-            N::DefineSection if self.scope.len != 0 => {
-                // A streaming reduction first knows the whole DEFINE group
-                // here. Only unresolved names can acquire a forward binding.
+            N::DefineSection if !self.query_vars.is_empty() => {
+                // Bind the whole group at once, after nested blocks have
+                // resolved their own uses. This also handles repeated names.
+                for (span, id) in self.query_vars.drain(..) {
+                    self.scope.bind(span, source, id);
+                }
                 for r in &mut self.records {
                     if r.kind == ReferenceKind::Table {
                         let name = match r.name {

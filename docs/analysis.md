@@ -108,7 +108,7 @@ Python and Arrow names; TypeScript uses camelCase.
 | `max_expression_depth` | Literal or reference 1; call or operator adds 1 above its deepest operand. A callee is not another depth. Parentheses, list wrappers and omissions do not add depth. `SUMX(Sales, ABS(Sales[Amount] + 1))` gives 4 and call depth 2. |
 | `argument_slots`, `supplied`, `omitted` | `RANKX(Sales, [Revenue], , DESC, DENSE)` gives 5, 4, 1. |
 | `references` | Syntax occurrences including callees, not distinct names or declaration targets. |
-| `variables`, `max_scope_depth` | Count VARs, then nested VAR blocks (including a DEFINE group with VARs). Three sequential VARs have depth 1. |
+| `variables`, `max_scope_depth` | Count VARs, then nested VAR blocks. Three sequential VARs have depth 1. A DEFINE group with VARs encloses all EVALUATE statements, so a VAR block inside one of them has depth 2. |
 
 `dax.analyze_arrow(array, ["calls", "max_call_depth"], source_kind="Expression")`
 returns a struct array or chunked struct column. It always includes `status`

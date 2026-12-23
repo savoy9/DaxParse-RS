@@ -44,15 +44,13 @@ fn measure(tree: &ParseArena) -> Metrics {
             }
             N::Argument => m.supplied += 1,
             N::OmittedArgument => m.omitted += 1,
-            N::VariableDeclaration | N::QueryVariableDefinition => m.variables += 1,
-            N::VariableExpression => depth.scopes += 1,
-            N::DefineSection
-                if tree
-                    .declarations(id)
-                    .any(|d| tree.nodes[d.index()].kind == N::QueryVariableDefinition) =>
-            {
-                depth.scopes += 1
+            N::VariableDeclaration => m.variables += 1,
+            N::QueryVariableDefinition => {
+                m.variables += 1;
+                // The DEFINE group encloses every EVALUATE, not just its own children.
+                m.max_scope_depth = 1;
             }
+            N::VariableExpression => depth.scopes += 1,
             N::PrefixUnaryExpression | N::BinaryExpression | N::MembershipExpression => {
                 depth.expression += 1
             }
@@ -97,7 +95,7 @@ fn measure(tree: &ParseArena) -> Metrics {
     let depth = depths[tree.root().unwrap().index()];
     m.max_call_depth = depth.calls;
     m.max_expression_depth = depth.expression;
-    m.max_scope_depth = depth.scopes;
+    m.max_scope_depth += depth.scopes;
     m.argument_slots = m.supplied + m.omitted;
     m
 }
