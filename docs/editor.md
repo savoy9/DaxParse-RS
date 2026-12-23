@@ -47,8 +47,10 @@ TypeScript, call them on the cursor). They return source-ordered spans, not
 reusable declaration IDs. A definition is local, external to the lexical
 scope, ambiguous or unknown. A partial inventory is suitable for display only.
 Skipped material in the declaration's scope can make the reference list
-partial even when an individual use is proven. Damage in another statement
-does not affect an ordinary VAR confined to this one.
+partial even when an individual use is proven. At a skipped result after
+a missing `RETURN`, the completed declaration is visible but locals inside
+its initializer have expired. Damage in another statement does not affect
+an ordinary VAR confined to this one.
 Select the spelling at its start, or use the final gap of a name at EOF.
 The scope index shares declaration and reference rules with [analysis](analysis.md);
 strict analysis still rejects broken syntax. First visibility on
@@ -146,4 +148,4 @@ Across three shorter 61-pair rounds, large-query lossless deltas were
 these small differences are not evidence of a speedup. Ordinary
 entry points statically disable the observer and keep reusable buffers.
 The WASM package includes the editor: `wasm-release` plus bindgen and the
-package's Binaryen flags grew from 201,448 to 286,220 bytes (+42.1%).
+package's Binaryen flags grew from 201,448 to 287,175 bytes (+42.6%).

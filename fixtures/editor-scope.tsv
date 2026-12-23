@@ -10,8 +10,14 @@ Expression	VAR abc=ab|	-	External	0	Unavailable
 Expression	VAR a=1 VAR b=a|	a	Local	1	Partial
 Expression	F(VAR b=a|)	-	Unknown	0	Unavailable
 Expression	VAR x=1 F(|x)	x	Unknown	0	Unavailable
+Expression	VAR x=1 VAR z=VAR x=2 RETURN x F(|x)	x,z	Unknown	0	Unavailable
+Expression	VAR x=1 VAR z=VAR y=2 RETURN y F(|x)	x,z	Unknown	0	Unavailable
+Expression	VAR x=1 RETURN (VAR y=x|, 2)	x	Unknown	0	Unavailable
 Query	DEFINE VAR b=|a VAR a=1 EVALUATE {b}	b,a	Local	1	Complete
 Query	DEFINE VAR b=|a VAR x=G(1 VAR a=1 EVALUATE b	b	Unknown	0	Unavailable
+Query	DEFINE VAR b=|a VAR x=G(1 2 VAR a=1) EVALUATE b	b	External	0	Unavailable
+Query	DEFINE VAR b=a VAR x=G(1 2 VAR a=1,3) EVALUATE |a	b	External	0	Unavailable
+Query	DEFINE VAR b=|a VAR x={1 2 VAR a=1} EVALUATE b	b	External	0	Unavailable
 Query	DEFINE VAR b=|a EVALUATE G(1 VAR a=1 EVALUATE b	b	External	0	Unavailable
 Query	DEFINE VAR b=|a VAR a=1 VAR A=2 EVALUATE {b}	b	Ambiguous	0	Unavailable
 Query	DEFINE FUNCTION Foo=() => 1 EVALUATE {|Foo()}	Foo	Local	1	Complete

@@ -61,6 +61,35 @@ impl Scope<'_> {
             .filter(|id| tree.nodes[id.index()].kind == N::DefineSection)
     }
 
+    fn enclosing_close(&self, run: NodeId) -> Option<TextSpan> {
+        let tree = self.tree;
+        // In G(1 FUNCTION F=() recovery can reuse F's ')' for G.
+        if tree
+            .children(run)
+            .iter()
+            .filter_map(|c| c.token())
+            .any(|id| {
+                matches!(
+                    tree.tokens[id.index()].kind,
+                    K::OpenParenToken | K::OpenBraceToken | K::CloseParenToken | K::CloseBraceToken
+                )
+            })
+        {
+            return None;
+        }
+        let span = tree.nodes[run.index()].full_span;
+        let parent = tree.token_parent(tree.trivia_owner(run)?)?;
+        tree.ancestors_and_self(parent)
+            .filter_map(|id| tree.delimiters(id))
+            .find(|(open, close)| {
+                open.length != 0
+                    && close.length != 0
+                    && open.end() <= span.start
+                    && span.end() <= close.start
+            })
+            .map(|(_, close)| close)
+    }
+
     fn rejected_target(&self, kind: ReferenceKind, name: Option<&str>) -> bool {
         let tree = self.tree;
         if tree.diagnostics.is_empty() {
@@ -103,7 +132,7 @@ impl Scope<'_> {
                     ) => true,
                     _ => false,
                 }
-            })
+            }) && self.enclosing_close(run).is_none()
         }) {
             return true;
         }
@@ -202,6 +231,12 @@ impl Scope<'_> {
             if !has_var {
                 return false;
             }
+            // A real pair proves this is not a forward query declaration.
+            if let Some(close) = self.enclosing_close(run)
+                && (pos < span.start || pos >= close.end())
+            {
+                return false;
+            }
             if let Some(parent) = tree.trivia_owner(run).and_then(|id| tree.token_parent(id))
                 && let Some(block) = tree.ancestors_and_self(parent).find(|p| {
                     matches!(
@@ -217,15 +252,40 @@ impl Scope<'_> {
         })
     }
 
+    fn skipped_result(&self, run: NodeId) -> Option<NodeId> {
+        let tree = self.tree;
+        let first = tree.children(run).first()?.token()?;
+        if matches!(
+            tree.tokens[first.index()].kind,
+            K::CommaToken | K::CloseParenToken | K::CloseBraceToken
+        ) {
+            return None;
+        }
+        let start = tree.nodes[run.index()].full_span.start;
+        tree.diagnostic_owners
+            .iter()
+            .enumerate()
+            .find_map(|(i, owner)| {
+                let DiagnosticOwner::Token(token) = *owner else {
+                    return None;
+                };
+                let t = tree.tokens[token.index()];
+                if t.span.start != start || t.kind != K::ReturnKeyword {
+                    return None;
+                }
+                explain::result_gap(tree, i)
+                    .filter(|gap| gap.skipped == run)
+                    .map(|gap| gap.block)
+            })
+    }
+
     fn visible(&self, pos: u32) -> Fact<Vec<TextSpan>> {
         // Skipped text can extend beyond a synthetic RETURN and therefore
         // beyond its block. Only trust locals already active at the run.
-        let skipped = self
-            .tree
-            .skipped
-            .iter()
-            .map(|(_, id)| self.tree.nodes[id.index()].full_span)
-            .find(|r| r.start <= pos && pos <= r.end());
+        let skipped = self.tree.skipped.iter().map(|&(_, id)| id).find(|id| {
+            let r = self.tree.nodes[id.index()].full_span;
+            r.start <= pos && pos <= r.end()
+        });
         let [left, right] = neighbors(self.tree, pos);
         // At a delimiter the gap can still extend the preceding result.
         // At RETURN or the next VAR it belongs to the newly active scope.
@@ -245,15 +305,19 @@ impl Scope<'_> {
                 )
             });
         let gap = if let Some(run) = skipped {
-            run.start
+            self.tree.nodes[run.index()].full_span.start
         } else if extend {
             pos.min(anchor)
         } else {
             pos
         };
-        let active =
-            self.cache
-                .visible_at(self.tree, self.source, gap, extend || skipped.is_some());
+        let active = self.cache.visible_at(
+            self.tree,
+            self.source,
+            gap,
+            extend || skipped.is_some(),
+            skipped.and_then(|run| self.skipped_result(run)),
+        );
         let uncertain = self.uncertain_name(gap, None);
         let rejected_function = self.rejected_target(ReferenceKind::Function, None);
         let mut value = Vec::new();

@@ -233,7 +233,7 @@ impl Cache {
     }
     pub fn visible(&self, tree: &ParseArena, source: &str, at: NodeId) -> Vec<u32> {
         let pos = tree.nodes[at.index()].full_span.start;
-        self.visible_at(tree, source, pos, false)
+        self.visible_at(tree, source, pos, false, None)
     }
     pub fn visible_at(
         &self,
@@ -241,6 +241,7 @@ impl Cache {
         source: &str,
         pos: u32,
         include_end: bool,
+        result_block: Option<NodeId>,
     ) -> Vec<u32> {
         let s = self.scope(tree, source);
         let active = s
@@ -250,15 +251,21 @@ impl Cache {
             .filter_map(|(d, interval)| {
                 interval
                     .is_some_and(|r| {
+                        if let Some(block) = result_block
+                            && d.kind == N::VariableDeclaration
+                            && pos == r.end()
+                        {
+                            // At a synthetic RETURN the initializer's nested
+                            // blocks have expired, even at the same byte.
+                            let parent = tree.nodes[(d.id - 1) as usize].parent;
+                            return parent == Some(block)
+                                || r.start < pos
+                                    && tree.ancestors(block).any(|n| Some(n) == parent);
+                        }
                         // Extending an initializer or default precedes activation.
-                        // A skipped result can instead start at a synthetic RETURN.
                         let initializing = include_end
                             && pos == r.start
-                            && (d.kind == N::Parameter
-                                || d.kind == N::VariableDeclaration
-                                    && !tree.skipped.iter().any(|&(_, run)| {
-                                        tree.nodes[run.index()].full_span.start == pos
-                                    }));
+                            && matches!(d.kind, N::Parameter | N::VariableDeclaration);
                         !initializing
                             && r.start <= pos
                             && (pos < r.end() || include_end && pos == r.end())

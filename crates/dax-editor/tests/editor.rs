@@ -83,6 +83,20 @@ fn recovered_gaps_keep_scope_and_confidence() {
     let visible = e.visible(&d, &c).unwrap();
     assert_eq!(visible.value.len(), 1);
     assert_eq!(visible.value[0].start, 4);
+    for (source, names) in [
+        ("VAR x=1 VAR z=VAR x=2 RETURN x F(|x)", vec![4, 12]),
+        ("VAR x=1 RETURN (VAR x=x|, 2)", vec![4]),
+    ] {
+        let d = doc(&source.replace('|', ""));
+        let mut e = Editor::new(&d);
+        let c = e.cursor(&d, source.find('|').unwrap() as u32).unwrap();
+        let visible = e.visible(&d, &c).unwrap();
+        assert_eq!(visible.confidence, Confidence::Partial);
+        assert_eq!(
+            visible.value.iter().map(|s| s.start).collect::<Vec<_>>(),
+            names
+        );
+    }
     let d = doc("VAR 'x'=1 RETURN x");
     let mut e = Editor::new(&d);
     let c = e.cursor(&d, 17).unwrap();
