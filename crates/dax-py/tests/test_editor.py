@@ -36,8 +36,10 @@ def test_gaps():
 
 
 def test_grammar():
-    for kind, marked, end, required, excluded in cases("grammar"):
-        doc = Document(marked.replace("|", ""), source_kind=kind)
+    for kind, marked, end, required, excluded, *options in cases("grammar"):
+        doc = Document(marked.replace("|", ""), source_kind=kind,
+                       max_depth=int(options[0]) if options else 256,
+                       allow_leading_equals=options[1:] == ["true"])
         fact = doc.cursor(to_utf16(doc.source, marked.index("|"))).expectations().value
         choices = {item.spelling or item.role for item in fact.items}
         assert fact.can_terminate == (end == "1")

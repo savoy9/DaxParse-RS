@@ -45,7 +45,17 @@ pub fn correction(
             let Some(gap) = result_gap(tree, i) else {
                 return refuse(Reason::AmbiguousPlacement);
             };
+            // A lone word in ORDER BY can be a direction on an earlier
+            // result, not the start of a result expression.
+            let direction = tree
+                .ancestors(gap.block)
+                .any(|n| tree.nodes[n.index()].kind == N::OrderByClause)
+                && tree.children(gap.skipped).len() == 1
+                && tree.children(gap.skipped)[0]
+                    .token()
+                    .is_some_and(|id| tree.tokens[id.index()].kind == K::IdentifierToken);
             if gap.retained_return
+                || direction
                 || tree
                     .declarations(gap.block)
                     .any(|n| tree.nodes[n.index()].contains_recovery)
@@ -63,6 +73,14 @@ pub fn correction(
             let Some(parent) = tree.token_parent(id) else {
                 return refuse(Reason::Unverified);
             };
+            // A run attached to the following token is outside the list's
+            // descendants even when it lies before the diagnostic insertion.
+            if tree.skipped.iter().any(|&(_, run)| {
+                let span = tree.nodes[run.index()].full_span;
+                span.start < d.span.start && span.end() > t.span.start
+            }) {
+                return refuse(Reason::AmbiguousPlacement);
+            }
             let list = tree.children(parent);
             if tree.nodes[parent.index()].kind == N::ArgumentList
                 && let [.., comma, arg, _] = list

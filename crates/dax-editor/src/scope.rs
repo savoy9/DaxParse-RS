@@ -49,6 +49,46 @@ impl Scope<'_> {
                 .is_some_and(|t| self.tree.tokens[t.index()].state == TokenState::Terminated)
     }
 
+    fn rejected_target(&self, kind: ReferenceKind, name: Option<&str>) -> bool {
+        let tree = self.tree;
+        if tree.diagnostics.is_empty()
+            || tree.nodes[tree.root().unwrap().index()].kind != N::QueryCompilationUnit
+        {
+            return false;
+        }
+        let Some(section) = tree
+            .children(tree.root().unwrap())
+            .first()
+            .and_then(|c| c.node())
+            .filter(|id| tree.nodes[id.index()].kind == N::DefineSection)
+        else {
+            return false;
+        };
+        tree.declarations(section).any(|id| {
+            let relevant = match tree.nodes[id.index()].kind {
+                N::FunctionDefinition => kind == ReferenceKind::Function,
+                N::MeasureDefinition | N::ColumnDefinition => {
+                    matches!(kind, ReferenceKind::Measure | ReferenceKind::Column)
+                }
+                N::TableDefinition => kind == ReferenceKind::Table,
+                _ => false,
+            };
+            if !relevant {
+                return false;
+            }
+            let Some(target) = tree.declaration(id).and_then(|d| d.name.node()) else {
+                return true;
+            };
+            let node = tree.nodes[target.index()];
+            node.contains_recovery
+                || node.contains_diagnostics
+                    && name.is_none_or(|s| {
+                        tree.decoded_name(target, self.source)
+                            .is_none_or(|text| text.to_lowercase() == s.to_lowercase())
+                    })
+        })
+    }
+
     // A skipped or rejected declaration never enters the index. Its absence
     // does not prove a later spelling is external or belongs to an outer VAR.
     fn uncertain_name(&self, pos: u32, name: Option<&str>) -> bool {
@@ -138,16 +178,40 @@ impl Scope<'_> {
             .iter()
             .map(|(_, id)| self.tree.nodes[id.index()].full_span)
             .find(|r| r.start <= pos && pos <= r.end());
-        let gap = skipped.map_or(pos, |r| r.start);
-        let active = self.cache.visible_at(self.tree, self.source, gap, true);
+        let [left, right] = neighbors(self.tree, pos);
+        // At a delimiter the gap can still extend the preceding result.
+        // At RETURN or the next VAR it belongs to the newly active scope.
+        let extend = right.is_none_or(|t| {
+            matches!(
+                self.tree.tokens[t.index()].kind,
+                K::CommaToken | K::CloseParenToken | K::CloseBraceToken
+            )
+        });
+        let gap = if let Some(run) = skipped {
+            run.start
+        } else if extend && let Some(t) = left {
+            pos.min(self.tree.token_full_span(t).end())
+        } else {
+            pos
+        };
+        let active =
+            self.cache
+                .visible_at(self.tree, self.source, gap, extend || skipped.is_some());
         let uncertain = self.uncertain_name(gap, None);
+        let rejected_function = self.rejected_target(ReferenceKind::Function, None);
         let mut value = Vec::new();
         let mut ids = active.into_iter().peekable();
         let mut confidence = Confidence::Complete;
         for d in self.declarations() {
             if ids.peek() == Some(&d.id) {
                 ids.next();
-                if self.established(d) && !(uncertain && self.uncertain_name(gap, Some(&d.name))) {
+                let rejected = if d.kind == N::FunctionDefinition {
+                    rejected_function
+                        && self.rejected_target(ReferenceKind::Function, Some(&d.name))
+                } else {
+                    uncertain && self.uncertain_name(gap, Some(&d.name))
+                };
+                if self.established(d) && !rejected {
                     value.push(d.span)
                 } else {
                     confidence = Confidence::Partial
@@ -155,6 +219,7 @@ impl Scope<'_> {
             }
         }
         if uncertain
+            || rejected_function
             || skipped.is_some()
             || self.tree.nodes.iter().any(|n| {
                 local(n.kind)
@@ -184,8 +249,9 @@ impl Scope<'_> {
             .iter()
             .find(|r| contains(r.span))
         {
-            result = if matches!(r.kind, ReferenceKind::Variable | ReferenceKind::Table)
-                && self.uncertain_name(r.span.start, Some(&r.name))
+            result = if self.rejected_target(r.kind, Some(&r.name))
+                || matches!(r.kind, ReferenceKind::Variable | ReferenceKind::Table)
+                    && self.uncertain_name(r.span.start, Some(&r.name))
             {
                 Definition::Unknown
             } else if r.ambiguous {
@@ -195,14 +261,6 @@ impl Scope<'_> {
                     .iter()
                     .find(|d| d.id == target && self.established(d))
                     .map_or(Definition::Unknown, |d| Definition::Local(d.span))
-            } else if matches!(r.kind, ReferenceKind::Function | ReferenceKind::Table)
-                && self
-                    .tree
-                    .nodes
-                    .iter()
-                    .any(|n| n.kind == N::DefineSection && n.contains_recovery)
-            {
-                Definition::Unknown
             } else {
                 Definition::External
             };
@@ -231,8 +289,27 @@ impl Scope<'_> {
             .find(|(_, d)| d.span == span)
             .unwrap();
         let interval = self.cache.visibility(self.tree, self.source, ordinal);
-        let in_scope = |p| interval.is_some_and(|s| s.start <= p && p <= s.end());
+        let in_scope = |p| {
+            let contains = |s: TextSpan| s.start <= p && p <= s.end();
+            interval.is_some_and(contains)
+                && !self.declarations().iter().enumerate().any(|(i, shadow)| {
+                    shadow.shadowed == Some(d.id)
+                        && self.established(shadow)
+                        && self
+                            .cache
+                            .visibility(self.tree, self.source, i)
+                            .is_some_and(contains)
+                })
+        };
         let uses = self.cache.occurrences(self.tree, self.source);
+        if d.kind == N::FunctionDefinition
+            && self.rejected_target(ReferenceKind::Function, Some(&d.name))
+        {
+            return Fact {
+                confidence: Confidence::Partial,
+                value: Vec::new(),
+            };
+        }
         let mut confidence = Confidence::Complete;
         if interval.is_none()
             || uses.iter().any(|r| {

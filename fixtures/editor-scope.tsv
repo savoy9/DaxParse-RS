@@ -19,3 +19,15 @@ Expression	VAR x=1 RETURN (VAR 'x'=2 RETURN |x)	-	Unknown	0	Unavailable
 UdfBody	('x','y')=>|x	-	Unknown	0	Unavailable
 Expression	VAR a=(1 VAR z=2 RETURN |z	-	Unknown	0	Unavailable
 Query	EVALUATE VAR x=1 RETURN |x EVALUATE F(	x	Local	1	Complete
+Expression	VAR x=VAR x=1 RETURN x |RETURN x	x	Unknown	0	Unavailable
+Expression	VAR x=VAR y=1 RETURN y |RETURN x	x	Unknown	0	Unavailable
+Expression	VAR |x=1 RETURN x + (VAR x=2 RETURN F(	-	Local	1	Complete
+Expression	VAR |x=1 RETURN (VAR x=2 RETURN F(	-	Local	0	Complete
+Expression	VAR |x=1 RETURN (VAR x=F( RETURN x)	-	Local	0	Partial
+Query	DEFINE FUNCTION 'F'=()=>1 EVALUATE {|F()}	-	Unknown	0	Unavailable
+Query	DEFINE FUNCTION [F]=()=>1 EVALUATE {|F()}	-	Unknown	0	Unavailable
+Query	DEFINE FUNCTION [F]=()=>1 EVALUATE {|G()}	-	External	0	Unavailable
+Query	DEFINE FUNCTION F=()=>1 FUNCTION [F]=()=>2 EVALUATE {|F()}	-	Unknown	0	Unavailable
+Query	DEFINE MEASURE [M]=1 EVALUATE {|[M]}	-	Unknown	0	Unavailable
+Query	DEFINE MEASURE [M]=1 EVALUATE {|T[M]}	-	Unknown	0	Unavailable
+Query	DEFINE MEASURE T[M]=1 EVALUATE {|[M]}	-	Ambiguous	0	Unavailable

@@ -26,7 +26,8 @@ fn prefix_decisions() {
         .unwrap();
         let options = ParseOptions {
             source_kind,
-            ..Default::default()
+            max_depth: f.get(5).map_or(256, |v| v.parse().unwrap()),
+            allow_leading_equals: f.get(6) == Some(&"true"),
         };
         let d = Document::parse(f[1].replace('|', ""), options).unwrap();
         let mut editor = Editor::new(&d);
@@ -76,6 +77,17 @@ fn recovered_gaps_keep_scope_and_confidence() {
     let d = doc("VAR 'x'=1 RETURN x");
     let mut e = Editor::new(&d);
     let c = e.cursor(&d, 17).unwrap();
+    assert_eq!(e.visible(&d, &c).unwrap().confidence, Confidence::Partial);
+    let d = Document::parse(
+        "DEFINE FUNCTION [F]=()=>1 EVALUATE F()".into(),
+        dax_core::ParseOptions {
+            source_kind: dax_core::SourceKind::Query,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut e = Editor::new(&d);
+    let c = e.cursor(&d, 0).unwrap();
     assert_eq!(e.visible(&d, &c).unwrap().confidence, Confidence::Partial);
     let d = doc("VAR x=1 F(x)");
     let c = Editor::new(&d).cursor(&d, 10).unwrap();

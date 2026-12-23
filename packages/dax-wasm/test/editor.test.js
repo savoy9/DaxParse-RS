@@ -61,8 +61,8 @@ test('local navigation', () => {
     }
 });
 test('grammar', () => {
-    for (const [sourceKind, marked, end, required, excluded] of cases('grammar')) {
-        const doc = new DaxDocument(marked.replace('|', ''), {sourceKind});
+    for (const [sourceKind, marked, end, required, excluded, depth = '256', equals] of cases('grammar')) {
+        const doc = new DaxDocument(marked.replace('|', ''), {sourceKind, maxDepth: Number(depth), allowLeadingEquals: equals === 'true'});
         try {
             const fact = doc.cursor(marked.indexOf('|')).expectations().value;
             const choices = fact.items.map(e => e.spelling ?? e.role);

@@ -5,6 +5,9 @@ Expression	F(-1	0	-
 Expression	F(1,+	1	-
 Query	EVALUATE T ORDER BY F(1,2	0	-
 Query	EVALUATE T START AT F(1,2	0	-
+Expression	VAR x=(1 VAR y=2 RETURN y	1	-
+Query	EVALUATE T ORDER BY VAR x=[A] [B] ASC	0	-
+Query	EVALUATE T ORDER BY VAR x=T [B] DESC	0	-
 Expression	F(1 /*😀*/	0	F(1) /*😀*/
 Expression	{1,2	0	{1,2}
 Expression	SUM(Sales[Amount] + 1	0	-

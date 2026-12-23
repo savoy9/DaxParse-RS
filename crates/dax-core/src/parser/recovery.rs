@@ -201,6 +201,10 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     #[cold]
     #[inline(never)]
     fn depth_exceeded(&mut self, call: bool) {
+        if O::ACTIVE {
+            self.observer.stop(false);
+            self.observer.stop(true);
+        }
         self.skip((!call).then_some(D::MaximumNestingDepthExceeded));
         while !self.resynced() {
             self.skip(None);

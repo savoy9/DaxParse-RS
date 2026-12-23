@@ -106,7 +106,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             if self.kind() == AtToken {
                 self.lookahead("ParameterReference");
             }
-            if self.kind() == VarKeyword && max != EXPR {
+            if self.kind() == VarKeyword && max != EXPR && self.depth < self.options.max_depth {
                 self.lookahead("VariableName");
                 if self.index + 2 == self.eof
                     && matches!(self.peek(1), IdentifierToken | TotalKeyword)
@@ -139,6 +139,9 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
 
     #[inline]
     fn power(&mut self, mark: Mark, budget: u8) {
+        if O::ACTIVE && self.index == self.eof && self.depth >= self.options.max_depth {
+            return;
+        }
         while self.eat_if(CaretToken) {
             if !self.open(false) {
                 self.missing_expr();

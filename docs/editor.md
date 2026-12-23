@@ -32,7 +32,7 @@ Never split a scalar. A detached result describes only the source that produced
 it. Use live tokens for spelling, syntax facts and replacement spans. A snapshot
 is a different owner even if it still has identical text.
 
-`expectations()` observes one non-tree grammar pass over the prefix (1.01 us
+`expectations()` observes one non-tree grammar pass over the prefix (880 ns
 for `SUM(` here). `can_terminate` / `canTerminate` refers to the whole prefix.
 Each item has a role and, for fixed or contextual words and punctuation, a
 spelling. A role without a spelling denotes an open category. Read `confidence`
@@ -52,7 +52,7 @@ does not affect an ordinary VAR confined to this one.
 Select the spelling at its start, or use the final gap of a name at EOF.
 The scope index shares declaration and reference rules with [analysis](analysis.md);
 strict analysis still rejects broken syntax. First visibility on
-`VAR x = 1 RETURN F(x, ` measured 1.17 us, repeated lookup 150 ns.
+`VAR x = 1 RETURN F(x, ` measured 862 ns, repeated lookup 138 ns.
 
 Ask `explain` for a zero-based index into the **current** raw diagnostics.
 Use the existing [formatters](api.md) for the default message and excerpt.
@@ -60,9 +60,9 @@ The detached explanation separates observed and related ranges, a hint and
 the same prefix expectations. With grouping enabled, `grouped` gives other
 raw indices connected by recovery evidence, not replacements for those rows.
 Two nested missing closers at one gap remain separate. Grouped explanation
-of the missing RETURN in `VAR x=1\r\nF(x)` took 971 ns here.
+of the missing RETURN in `VAR x=1\r\nF(x)` took 763 ns here.
 
-`correction(index)` separately verifies one candidate (1.69 us for the
+`correction(index)` separately verifies one candidate (1.25 us for the
 same input). Inspect `changes` (Rust `changes()`) and accept with `apply(doc)`
 only after confirmation. Applying the immutable batch twice or to a snapshot
 is a caller error. A `Refusal` instead describes a safety decision with a
@@ -79,7 +79,7 @@ Only syntax-valid VARs and parameters qualify. The candidate inventory maps
 all declarations and occurrences by edited spans and source order; a change
 to a previously external binding also refuses the rename. Quoted local uses
 retain their quotes. The same preview/acceptance contract applies. Renaming
-`x` to `amount` in `VAR x=1 RETURN F(x,'x')` took 3.74 us including reparse.
+`x` to `amount` in `VAR x=1 RETURN F(x,'x')` took 2.23 us including reparse.
 
 ## Structural consumers
 
@@ -94,7 +94,7 @@ delimiters nor zero-width missing tokens are offered as real pairs. These
 policies are consumer choices and need no new public tree operations.
 
 On 100 repetitions of `EVALUATE {1,2,3}\n`, a cursor + calls query at byte
-1200 took 48 ns. Traversing all token lengths took 11.76 us in Rust, 1.19 ms
+1200 took 43 ns. Traversing all token lengths took 7.37 us in Rust, 1.19 ms
 in CPython and 0.72 ms in Node (100 iterations, warmed). These binding costs
 include creation of live views, not just native traversal.
 
@@ -111,8 +111,8 @@ See the [Rust](../crates/dax-editor/examples/editor.rs),
 Windows x64, Ryzen 9 5950X, rustc 1.100.1 release, `SUM(Sales[Amount])`.
 `cargo run --locked --release -p dax-editor --example cost` (median of 15
 timed batches, pinned to logical processor 6): warmed reusable lossless
-parse 227 ns, cold document 1,088 ns, cursor + both neighbors + calls 118 ns,
-update + calls 399 ns. The separate 1 us warm parse and local lookup goals
+parse 191 ns, cold document 848 ns, cursor + both neighbors + calls 102 ns,
+update + calls 294 ns. The separate 1 us warm parse and local lookup goals
 are engineering targets, not release gates or end-to-end application latency.
 
 Binding medians in microseconds (11 batches of 3,000, same inputs as above,
@@ -137,12 +137,12 @@ workload. Median paired changes over 61 pairs (positive is slower):
 
 | Input | Lossless | Validation | Reduced references |
 | --- | ---: | ---: | ---: |
-| Short expression above | +0.74% | -1.01% | +0.74% |
-| 100-statement query above | +1.57% | -2.52% | -0.99% |
+| Short expression above | -1.53% | -8.42% | 0.00% |
+| 100-statement query above | +1.98% | -4.66% | -2.32% |
 
 An initial large-parse slowdown above 2% did not reproduce with separately
 built revisions: two further 31-pair rounds gave +1.20% and -1.90%. Host
 load varied; these small differences are not evidence of a speedup. Ordinary
 entry points statically disable the observer and keep reusable buffers.
 The WASM package includes the editor: `wasm-release` plus bindgen and the
-package's Binaryen flags grew from 201,448 to 283,011 bytes (+40.5%).
+package's Binaryen flags grew from 201,448 to 285,009 bytes (+41.5%).
