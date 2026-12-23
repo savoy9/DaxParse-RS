@@ -1,6 +1,6 @@
 use super::{Cache, key};
 use dax_core::{
-    NodeId, NodeKind as N, ParseArena, ReferenceKind as R, TextSpan, TokenState,
+    DiagnosticOwner, NodeId, NodeKind as N, ParseArena, ReferenceKind as R, TextSpan, TokenState,
     syntax::bindings::ReferenceCursor,
 };
 use std::collections::BTreeMap;
@@ -96,6 +96,30 @@ impl Definitions {
     }
 }
 
+fn damaged_name(tree: &ParseArena, id: NodeId) -> bool {
+    let node = tree.nodes[id.index()];
+    if node.contains_recovery || !node.contains_diagnostics {
+        return node.contains_recovery;
+    }
+    // A trailing unterminated comment marks its token and all ancestors.
+    // Only syntax diagnostics within the name itself invalidate the binding.
+    if !tree
+        .trivia
+        .last()
+        .is_some_and(|t| t.owns_diagnostics && t.span.end() == node.full_span.end())
+    {
+        return true;
+    }
+    tree.diagnostic_owners.iter().any(|owner| {
+        let owner = match *owner {
+            DiagnosticOwner::Node(n) => Some(n),
+            DiagnosticOwner::Token(t) => tree.token_parent(t),
+            DiagnosticOwner::Trivia(_) => None,
+        };
+        owner.is_some_and(|n| tree.ancestors_and_self(n).any(|a| a == id))
+    })
+}
+
 impl Scope {
     fn build(tree: &ParseArena, source: &str) -> Self {
         let root = tree.root().unwrap();
@@ -141,9 +165,7 @@ impl Scope {
                 let Some(name) = decl.name.node() else {
                     continue;
                 };
-                if tree.nodes[name.index()].contains_recovery
-                    || tree.nodes[name.index()].contains_diagnostics
-                {
+                if damaged_name(tree, name) {
                     continue;
                 }
                 let qualifier = if let Some((q, _)) = tree.qualified_name(name) {
@@ -188,9 +210,7 @@ impl Scope {
             visibility[pos] = Some(range);
             declarations[pos].shadowed = shadowed.map(key);
         }) {
-            if tree.nodes[r.node.index()].contains_recovery
-                || tree.nodes[r.node.index()].contains_diagnostics
-            {
+            if damaged_name(tree, r.node) {
                 continue;
             }
             let (target, ambiguous) = definitions.resolve(&r);

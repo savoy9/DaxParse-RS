@@ -93,22 +93,14 @@ impl Cursor {
 fn neighbors(tree: &ParseArena, byte: u32) -> [Option<TokenId>; 2] {
     let at = |i: usize| TokenId::new(i as u32);
     let tokens = &tree.tokens;
-    if !tree.skipped.is_empty() {
-        // Synthetic tokens can straddle the retained run in storage.
-        let real = tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.span.length != 0);
-        return [
-            real.clone()
-                .rfind(|(_, t)| t.span.start < byte)
-                .and_then(|(i, _)| at(i)),
-            real.into_iter()
-                .find(|(_, t)| t.span.end() > byte)
-                .and_then(|(i, _)| at(i)),
-        ];
-    }
-    let i = tokens.partition_point(|t| t.span.start < byte);
+    let i = if tree.skipped.is_empty() {
+        tokens.partition_point(|t| t.span.start < byte)
+    } else {
+        // Missing tokens can straddle a skipped run in storage. The tree
+        // already indexes both the run and its real spellings in source order.
+        let id = tree.find_token(tree.root().unwrap(), byte, true).unwrap();
+        id.index() + usize::from(tokens[id.index()].span.start < byte)
+    };
     let left = tokens[..i]
         .iter()
         .rposition(|t| t.span.length != 0)
@@ -133,10 +125,10 @@ fn calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
         return result;
     };
     let mut parent = tree.token_parent(left);
-    if !tree.skipped.is_empty()
-        || parent.is_some_and(|p| tree.nodes[p.index()].kind == N::UnknownStatement)
+    if parent.is_some_and(|p| tree.nodes[p.index()].kind == N::UnknownStatement)
+        || !tree.skipped.is_empty() && !in_intact_statement(tree, left, byte)
     {
-        return recovered_calls(tree, byte);
+        return recovered_calls(tree, byte, left);
     }
     while let Some(id) = parent {
         let node = tree.nodes[id.index()];
@@ -158,6 +150,20 @@ fn calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
     result
 }
 
+fn in_intact_statement(tree: &ParseArena, left: TokenId, byte: u32) -> bool {
+    // EVALUATE restarts delimiter balancing only once the keyword is complete.
+    let token = tree.tokens[left.index()];
+    if token.kind == K::EvaluateKeyword && token.span.end() > byte {
+        return false;
+    }
+    tree.token_parent(left).is_some_and(|p| {
+        tree.ancestors_and_self(p).any(|id| {
+            let node = tree.nodes[id.index()];
+            node.kind == N::EvaluateStatement && !node.contains_recovery
+        })
+    })
+}
+
 fn call(tree: &ParseArena, list: dax_core::NodeId, position: usize) -> ActiveCall {
     let parent = tree.nodes[list.index()].parent.unwrap();
     ActiveCall {
@@ -173,7 +179,7 @@ fn call(tree: &ParseArena, list: dax_core::NodeId, position: usize) -> ActiveCal
 
 // A skipped run may have no syntax ancestors. Balance only retained delimiters;
 // never attach the synthetic list/argument identities of a guessed call.
-fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
+fn recovered_calls(tree: &ParseArena, byte: u32, left: TokenId) -> Fact<Vec<ActiveCall>> {
     let unavailable = || Fact {
         confidence: Confidence::Unavailable,
         value: vec![],
@@ -182,7 +188,7 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
     let mut start = 0;
     let mut confidence = Confidence::Complete;
     if tree.nodes[tree.root().unwrap().index()].kind == N::QueryCompilationUnit
-        && let Some(i) = tree.tokens.iter().rposition(|t| {
+        && let Some(i) = tree.tokens[..=left.index()].iter().rposition(|t| {
             t.span.end() <= byte
                 && t.span.length != 0
                 && matches!(t.kind, K::EvaluateKeyword | K::DefineKeyword)

@@ -123,9 +123,15 @@ impl Scope<'_> {
                             .map(|t| tree.tokens[t.index()]);
                         name.is_none_or(|s| {
                             next.is_none_or(|t| {
-                                !t.kind.is_identifier()
-                                    || t.value_text(self.source)
-                                        .eq_ignore_ascii_case(s.split('.').next().unwrap_or(s))
+                                if !t.kind.is_identifier() {
+                                    return true;
+                                }
+                                let text = t.value_text(self.source);
+                                if kind == ReferenceKind::Table {
+                                    text.to_lowercase() == s.to_lowercase()
+                                } else {
+                                    text.eq_ignore_ascii_case(s.split('.').next().unwrap_or(s))
+                                }
                             })
                         })
                     }

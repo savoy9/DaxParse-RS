@@ -117,6 +117,12 @@ parse 125 ns, cold document 657 ns, cursor + both neighbors + calls 82 ns,
 update + calls 259 ns. The separate 1 us warm parse and local lookup goals
 are engineering targets, not release gates or end-to-end application latency.
 
+With a malformed `EVALUATE G(1 2)` before and after a run of intact
+`EVALUATE F(1,2)` statements, cursor + neighbors + calls in the last intact
+statement took 357 ns for 10 statements and 432 ns for 5,000 (separate
+unpinned run). The tree indexes skipped runs. Inside a damaged statement,
+delimiter recovery can still walk back to the preceding query keyword.
+
 Binding medians in microseconds (11 batches of 3,000, same inputs as above,
 including conversion and cursor creation where applicable; optimized WASM):
 
@@ -148,4 +154,4 @@ Across three shorter 61-pair rounds, large-query lossless deltas were
 these small differences are not evidence of a speedup. Ordinary
 entry points statically disable the observer and keep reusable buffers.
 The WASM package includes the editor: `wasm-release` plus bindgen and the
-package's Binaryen flags grew from 201,448 to 288,213 bytes (+43.1%).
+package's Binaryen flags grew from 201,448 to 288,700 bytes (+43.3%).

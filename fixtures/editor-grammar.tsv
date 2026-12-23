@@ -44,3 +44,4 @@ Query	DEFINE MEASURE T[X]=1 DESCRIPTION="a" DISPLAY_FOLDER |	0	=	VAR
 Expression	1 + VAR x |	0	=	Expression
 UdfBody	(x: |	0	SCALAR ANYVAL	Expression
 UdfBody	(x) |	0	=>	Expression
+Expression	F('x\r\n, |	0	) Expression	RETURN	256	false	Partial

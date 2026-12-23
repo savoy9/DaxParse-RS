@@ -120,10 +120,15 @@ fn explain(
             if let Owner::Token(t) = tree.diagnostic_owners[i] {
                 related = tree
                     .token_parent(t)
-                    .and_then(|p| tree.children(p).first()?.token())
-                    .map(|open| tree.tokens[open.index()].span);
+                    .and_then(|p| tree.delimiters(p))
+                    .map(|(open, _)| open)
+                    .filter(|span| span.length != 0);
             }
-            "The opening delimiter has no matching closer. Check where this expression should end."
+            if related.is_some() {
+                "The opening delimiter has no matching closer. Check where this expression should end."
+            } else {
+                "Check for a missing opening delimiter as well as the expected closer."
+            }
         }
         D::UnterminatedQuotedIdentifier | D::UnterminatedBracketedIdentifier => {
             "The name has no closing delimiter. Check whether it swallowed following syntax."

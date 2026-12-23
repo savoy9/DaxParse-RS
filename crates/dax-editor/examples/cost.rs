@@ -67,4 +67,26 @@ fn main() {
     time("large token traversal", 500, || {
         q.root().tokens().map(|t| t.span().length).sum::<u32>()
     });
+    for count in [10, 5000] {
+        let statements = "EVALUATE F(1,2)\n".repeat(count);
+        let q = Document::parse(
+            format!("EVALUATE G(1 2)\n{statements}EVALUATE G(1 2)"),
+            dax_core::ParseOptions {
+                source_kind: dax_core::SourceKind::Query,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut editor = Editor::new(&q);
+        let byte = q.source().rfind(",2").unwrap() as u32 + 1;
+        time(
+            &format!("intact call among {count} statements with recovery"),
+            100,
+            || {
+                let c = editor.cursor(&q, black_box(byte)).unwrap();
+                black_box(c.neighbors(&q).unwrap());
+                c.calls(&q).unwrap()
+            },
+        );
+    }
 }

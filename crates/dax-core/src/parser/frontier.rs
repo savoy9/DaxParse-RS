@@ -77,6 +77,10 @@ impl Observer for &mut Frontier {
 pub fn frontier(prefix: &str, options: ParseOptions) -> (Vec<Expected>, bool, bool) {
     let mut tree = ParseArena::default();
     crate::lexer::lex_for_parse(prefix, LexOptions::default(), &mut tree, false);
+    let lexical_error = tree
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == crate::Severity::Error);
     let mut out = Frontier::default();
     run::<false, false>(prefix, options, &mut tree, None, &mut out);
     let valid = !tree
@@ -86,7 +90,7 @@ pub fn frontier(prefix: &str, options: ParseOptions) -> (Vec<Expected>, bool, bo
     (
         out.items,
         valid,
-        out.damaged || !tree.diagnostics.is_empty() && !out.sealed && !valid,
+        lexical_error || out.damaged || !out.sealed && !valid,
     )
 }
 

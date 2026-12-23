@@ -57,3 +57,8 @@ Query	DEFINE FUNCTION F = (a) =>\r\n |\r\nEVALUATE {1}	F,a	Unknown	0	Unavailable
 Query	DEFINE VAR x=G(1 FUNCTION F=()=>1 EVALUATE {|F()}	-	Unknown	0	Unavailable
 Query	DEFINE FUNCTION G=()=>(1 FUNCTION F=()=>1 EVALUATE {|F()}	G	Unknown	0	Unavailable
 Query	DEFINE TABLE U={1 2 TABLE T={1} EVALUATE |T	-	Unknown	0	Unavailable
+Query	DEFINE TABLE U={1 2 TABLE 'Sales.Data'={1} EVALUATE |'Sales.Data'	-	Unknown	0	Unavailable
+Query	DEFINE TABLE U={1 2 TABLE 'Ä'={1} EVALUATE |'ä'	-	Unknown	0	Unavailable
+Query	DEFINE TABLE U={1 2 TABLE Sales={1} EVALUATE |'Sales.Data'	-	External	0	Unavailable
+Expression	VAR x=1 RETURN |x /*	x	Local	1	Complete
+Expression	VAR |x=1 RETURN x /*	-	Local	1	Complete

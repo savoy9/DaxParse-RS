@@ -5,6 +5,7 @@ use dax_editor::Editor;
 fn prefix_decisions() {
     use dax_core::{ParseOptions, SourceKind::*};
     for line in include_str!("../../../fixtures/editor-grammar.tsv").lines() {
+        let line = line.replace("\\r\\n", "\r\n");
         let f: Vec<_> = line.split('\t').collect();
         let source_kind = [
             Expression,
@@ -201,6 +202,21 @@ fn explicit_corrections() {
 }
 
 #[test]
+fn missing_parameter_opener_is_not_source_evidence() {
+    let d = Document::parse(
+        "x => 1".into(),
+        dax_core::ParseOptions {
+            source_kind: dax_core::SourceKind::UdfBody,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let detail = Editor::new(&d).explain(&d, 1, false).unwrap();
+    assert_eq!(detail.related, None);
+    assert!(detail.hint.contains("opening delimiter"));
+}
+
+#[test]
 fn recovery_evidence() {
     for line in include_str!("../../../fixtures/editor-explain.tsv").lines() {
         let f: Vec<_> = line.split('\t').collect();
@@ -338,8 +354,22 @@ fn gaps() {
             assert_eq!(cursor.is_ok(), d.source().is_char_boundary(pos));
             if let Ok(c) = cursor {
                 let [left, right] = c.neighbors(d).unwrap();
-                assert!(left.is_none_or(|t| t.span().start < pos as u32));
-                assert!(right.is_none_or(|t| t.span().end() > pos as u32));
+                let mut real = d
+                    .arena()
+                    .tokens
+                    .iter()
+                    .map(|t| t.span)
+                    .filter(|s| s.length != 0);
+                assert_eq!(
+                    left.map(|t| t.span()),
+                    real.clone().rfind(|s| s.start < pos as u32),
+                    "{line} at {pos}"
+                );
+                assert_eq!(
+                    right.map(|t| t.span()),
+                    real.find(|s| s.end() > pos as u32),
+                    "{line} at {pos}"
+                );
                 c.calls(d).unwrap();
             }
         }
