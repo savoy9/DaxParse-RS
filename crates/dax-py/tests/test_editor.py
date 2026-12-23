@@ -78,3 +78,17 @@ def test_corrections():
             assert d.source == expected
             with pytest.raises(DocumentError, match="StaleRevision"):
                 p.apply(d)
+
+
+def test_rename():
+    for kind, marked, name, expected in cases("rename"):
+        d = Document(marked.replace("|", ""), source_kind=kind)
+        c = d.cursor(to_utf16(d.source, marked.index("|")))
+        result = c.rename(name)
+        if expected.startswith("!"):
+            assert result.reason == expected[1:]
+        else:
+            result.apply(d)
+            assert d.source == expected
+            with pytest.raises(DocumentError, match="StaleRevision"):
+                result.apply(d)

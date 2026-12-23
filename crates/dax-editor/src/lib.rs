@@ -2,6 +2,7 @@
 mod correction;
 mod explain;
 mod proposal;
+mod rename;
 pub use proposal::{Change, Decision, Proposal, Reason, Refusal};
 mod grammar;
 pub use explain::Explanation;
@@ -243,6 +244,7 @@ pub mod bindings {
     pub use super::correction::correction;
     pub use super::explain::evidence;
     pub use super::proposal::pack;
+    pub use super::rename::rename;
     pub use super::scope::navigation;
     use super::*;
 

@@ -27,4 +27,9 @@ try {
         console.log(repair.changes);
         repair.apply(doc);
     }
+    const rename = doc.cursor(4).rename('amount');
+    if ('changes' in rename) {
+        console.log(rename.changes);
+        rename.apply(doc);
+    }
 } finally { doc.free(); }

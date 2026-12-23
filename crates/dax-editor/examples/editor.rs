@@ -27,5 +27,10 @@ fn main() -> Result<(), dax_core::DocumentError> {
         println!("{:?}", p.changes());
         p.apply(&mut doc)?;
     }
+    let c = editor.cursor(&doc, 4)?;
+    if let dax_editor::Decision::Proposed(p) = editor.rename(&doc, &c, "amount")? {
+        println!("{:?}", p.changes());
+        p.apply(&mut doc)?;
+    }
     Ok(())
 }

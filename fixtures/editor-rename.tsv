@@ -1,0 +1,16 @@
+Expression	VAR x=1 RETURN (VAR |y=x RETURN y)	x	VAR x=1 RETURN (VAR x=x RETURN x)
+Expression	VAR x=1 RETURN (VAR |y=2 RETURN x+y)	x	!Capture
+Expression	VAR |x=1 RETURN (VAR y=2 RETURN x+y)	y	!Capture
+Expression	VAR |x=1 RETURN Sales+x	Sales	!Capture
+Expression	VAR |x=1 RETURN 'Sales'+x	Sales	!Capture
+Expression	VAR |x=1 RETURN Sales[Amount]+x	Sales	VAR Sales=1 RETURN Sales[Amount]+Sales
+Expression	VAR x=1 RETURN |'x'+"😀x"+x/*x*/	LongName	VAR LongName=1 RETURN 'LongName'+"😀x"+LongName/*x*/
+Expression	VAR |x=1 RETURN X	X	VAR X=1 RETURN X
+Expression	VAR |x=1 VAR y=2 RETURN x+y	Y	!Duplicate
+Expression	VAR |x=1 RETURN x+	z	!InvalidDocument
+Expression	VAR |x=1 RETURN x	RETURN	!InvalidIdentifier
+Expression	|Sales	z	!NotLocal
+Query	DEFINE VAR b=|a VAR a=1 EVALUATE {b}	amount	DEFINE VAR b=amount VAR amount=1 EVALUATE {b}
+Query	DEFINE FUNCTION Foo=(|x)=>x EVALUATE {Foo(1)}	arg	DEFINE FUNCTION Foo=(arg)=>arg EVALUATE {Foo(1)}
+UdfBody	(|x, y=x) => x+y	arg	(arg, y=arg) => arg+y
+UdfBody	(|x, y=x) => x+y	y	!Duplicate

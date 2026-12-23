@@ -65,6 +65,49 @@ fn doc(source: &str) -> Document {
 }
 
 #[test]
+fn rename_proof() {
+    use dax_core::{ParseOptions, SourceKind};
+    for line in include_str!("../../../fixtures/editor-rename.tsv").lines() {
+        let f: Vec<_> = line.split('\t').collect();
+        let source_kind = match f[0] {
+            "Query" => SourceKind::Query,
+            "UdfBody" => SourceKind::UdfBody,
+            _ => SourceKind::Expression,
+        };
+        let mut d = Document::parse(
+            f[1].replace('|', ""),
+            ParseOptions {
+                source_kind,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut e = Editor::new(&d);
+        let c = e.cursor(&d, f[1].find('|').unwrap() as u32).unwrap();
+        let decision = e.rename(&d, &c, f[2]).unwrap();
+        assert_eq!(d.revision(), 0);
+        match decision {
+            dax_editor::Decision::Refused(r) => {
+                assert_eq!(format!("!{:?}", r.reason), f[3], "{line}")
+            }
+            dax_editor::Decision::Proposed(p) => {
+                assert_eq!(
+                    p.apply(&mut d.snapshot()),
+                    Err(DocumentError::ForeignDocument)
+                );
+                p.apply(&mut d).unwrap();
+                assert_eq!(d.source(), f[3], "{line}");
+                assert_eq!(p.apply(&mut d), Err(DocumentError::StaleRevision));
+                assert!(matches!(
+                    e.rename(&d, &c, f[2]),
+                    Err(DocumentError::StaleRevision)
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn explicit_corrections() {
     use dax_core::{ParseOptions, SourceKind};
     for line in include_str!("../../../fixtures/editor-corrections.tsv").lines() {

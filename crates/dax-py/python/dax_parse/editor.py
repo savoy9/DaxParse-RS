@@ -1,7 +1,7 @@
 """Live caret questions and detached UTF-16 results."""
 from __future__ import annotations
 
-from typing import Generic, NamedTuple, Optional, TypeVar
+from typing import Generic, NamedTuple, Optional, TypeVar, Union
 from .syntax import DocumentError, Edit, Span, Token, _token
 
 T = TypeVar("T")
@@ -130,3 +130,11 @@ class Cursor:
 
     def references(self) -> Fact[list[Span]]:
         return self._spans(2)
+
+    def rename(self, name: str) -> Union[Proposal, Refusal]:
+        from .document import _source, _native_error
+        try:
+            w = self._check().rename(self._revision, self._offset, _source(name))
+        except UnicodeError as exc:
+            raise _native_error(exc) from exc
+        return Proposal._read(self._doc, self._revision, w)

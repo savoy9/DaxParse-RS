@@ -22,3 +22,7 @@ repair = doc.correction(0)
 if isinstance(repair, Proposal):
     print(repair.changes)
     repair.apply(doc)
+rename = doc.cursor(4).rename("amount")
+if isinstance(rename, Proposal):
+    print(rename.changes)
+    rename.apply(doc)

@@ -316,6 +316,19 @@ impl DaxDocument {
         .map_err(|e| e.to_string())?;
         Ok(dax_editor::bindings::pack(decision, |s| text.span(s)))
     }
+    pub fn rename(&mut self, offset: u32, name: &str) -> Result<Vec<String>, String> {
+        let text = self.buffer.text();
+        let decision = dax_editor::bindings::rename(
+            self.analysis.get_or_init(Default::default),
+            &self.arena,
+            text.source,
+            self.options,
+            text.byte_at(offset)?,
+            name,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(dax_editor::bindings::pack(decision, |s| text.span(s)))
+    }
     pub fn navigation(&mut self, offset: u32, question: u32) -> Result<Vec<u32>, String> {
         let text = self.buffer.text();
         Ok(dax_editor::bindings::navigation(

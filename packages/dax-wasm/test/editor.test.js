@@ -4,6 +4,20 @@ import assert from 'node:assert/strict';
 import {init, DaxDocument} from '@daxparse/wasm';
 
 await init();
+test('rename inventory', () => {
+    for (const [sourceKind, marked, name, expected] of cases('rename')) {
+        const d = new DaxDocument(marked.replace('|',''), {sourceKind});
+        try {
+            const result = d.cursor(marked.indexOf('|')).rename(name);
+            if (expected.startsWith('!')) assert.equal(result.reason, expected.slice(1));
+            else {
+                result.apply(d);
+                assert.equal(d.source, expected);
+                assert.throws(() => result.apply(d), {code: 'StaleRevision'});
+            }
+        } finally { d.free(); }
+    }
+});
 test('verified corrections', () => {
     for (const [sourceKind, source, i, expected] of cases('corrections')) {
         const d = new DaxDocument(source, {sourceKind});

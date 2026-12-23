@@ -531,6 +531,9 @@ class Cursor {
             span: w[1] === 0 ? {start: w[2], length: w[3]} : undefined}};
     }
     references(): Fact<Span[]> { return this.#spans(2); }
+    rename(name: string): Proposal | Refusal {
+        return decision(this.#doc, checked(() => this.#handle().rename(this.#offset, text(name))));
+    }
 }
 export type { Cursor };
 

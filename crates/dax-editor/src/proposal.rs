@@ -5,6 +5,12 @@ pub enum Reason {
     Unsupported,
     AmbiguousPlacement,
     Unverified,
+    InvalidDocument,
+    InvalidIdentifier,
+    NotLocal,
+    Duplicate,
+    Capture,
+    AmbiguousBinding,
 }
 
 #[derive(Debug)]

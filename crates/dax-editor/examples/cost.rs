@@ -49,4 +49,7 @@ fn main() {
         editor.explain(&d, 0, true).unwrap()
     });
     time("correction", 5000, || editor.correction(&d, 0).unwrap());
+    d.update("VAR x=1 RETURN F(x,'x')".into()).unwrap();
+    let c = editor.cursor(&d, 4).unwrap();
+    time("rename", 5000, || editor.rename(&d, &c, "amount").unwrap());
 }
