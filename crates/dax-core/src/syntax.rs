@@ -33,7 +33,10 @@ mod splice;
 pub mod bindings {
     pub use super::expressions::argument_state;
     pub use super::splice::splice_list;
-    pub use crate::document::guarded_edit;
+    pub use crate::document::{Revision, guarded_edit};
+    pub fn token_view(doc: &crate::Document, id: crate::TokenId) -> super::TokenView<'_> {
+        super::TokenView { doc, id }
+    }
     pub use crate::references::ReferenceCursor;
 
     pub fn checked_id(

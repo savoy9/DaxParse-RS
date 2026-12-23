@@ -1,0 +1,15 @@
+|	Complete	-
+  \r\n|	Complete	-
+F(|)	Complete	F:0:-
+F(1|,2)	Complete	F:0:Present
+F(1,|2)	Complete	F:1:Present
+F(,|)	Complete	F:1:Omitted
+F(1, |	Complete	F:1:Missing
+F(1)|	Complete	-
+F(1|)	Complete	F:0:Present
+F(a |b)	Complete	F:0:Recovered
+CALCULATE([Revenue], FILTER(Sales, Sales[Amount] > 100), |)	Complete	CALCULATE:2:Omitted
+F({(1,2),(3,4)}, G("😀,|",3), 4)	Complete	G:0:Present,F:1:Present
+F(G(1,2), /* ,| */ 3)	Complete	F:1:Present
+VAR x = 1 DIVIDE(x, |)	Partial	DIVIDE:1:-
+VAR x = 1 DIVIDE({x), |	Unavailable	-

@@ -1,0 +1,15 @@
+import { init, DaxDocument } from '@daxparse/wasm';
+
+await init();
+const doc = new DaxDocument('F(1, ');
+try {
+    const caret = doc.cursor(doc.source.length);
+    console.log(caret.calls(), doc.cursor(2).neighbors()[0]?.text);
+    doc.update('F(1, 2)');
+    try {
+        caret.calls();
+        throw new Error('Expected an expired cursor');
+    } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'StaleRevision')) throw error;
+    }
+} finally { doc.free(); }

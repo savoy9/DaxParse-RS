@@ -275,6 +275,15 @@ impl DaxDocument {
     pub fn point(&mut self, offset: u32) -> Result<u32, String> {
         token_at(&self.arena, self.buffer.text(), offset).map(token_key)
     }
+    pub fn caret(&mut self, offset: u32, calls: bool) -> Result<Vec<u32>, String> {
+        let text = self.buffer.text();
+        let byte = text.byte_at(offset)?;
+        Ok(if calls {
+            dax_editor::bindings::arguments(&self.arena, byte, |s| text.span(s))
+        } else {
+            dax_editor::bindings::adjacent(&self.arena, byte)
+        })
+    }
     pub fn cursor(&self, id: u32, mode: u32, kind: u32, name: Option<String>) -> Cursor {
         Cursor(views::Cursor::new(&self.arena, node(id), mode, kind, name))
     }

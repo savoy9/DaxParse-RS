@@ -360,6 +360,10 @@ export class DaxDocument {
     tokenAt(offset: number): TokenView {
         return tokenView(this, checked(() => this.#doc.point(unit(offset))));
     }
+    cursor(offset: number): Cursor {
+        checkPosition(this.source, unit(offset));
+        return new Cursor(this, offset);
+    }
     snapshot(): DaxDocument { return new DaxDocument(this.source, this.#options); }
     #checkRevision(): void {
         if (this.#revision === Number.MAX_SAFE_INTEGER) {
@@ -433,6 +437,40 @@ export class DaxDocument {
 
 export interface DaxDocument extends Disposable {}
 if (Symbol.dispose) DaxDocument.prototype[Symbol.dispose] = DaxDocument.prototype.free;
+
+const confidence = ['Complete', 'Partial', 'Unavailable'] as const;
+const slots = [undefined, 'Present', 'Omitted', 'Missing', 'Recovered'] as const;
+export interface Fact<T> { confidence: typeof confidence[number]; value: T }
+export interface ActiveCall { callee: Span; position: number; slot?: typeof slots[number] }
+
+class Cursor {
+    readonly #doc: DaxDocument;
+    readonly #revision: number;
+    readonly #offset: number;
+    /** @internal */
+    constructor(doc: DaxDocument, offset: number) {
+        this.#doc = doc;
+        this.#revision = doc.revision;
+        this.#offset = offset;
+    }
+    #handle(): wasm.DaxDocument {
+        if (this.#revision !== this.#doc.revision) throw coded(new Error('Stale cursor'), 'StaleRevision');
+        return native(this.#doc);
+    }
+    neighbors(): [TokenView | undefined, TokenView | undefined] {
+        const [left, right] = this.#handle().caret(this.#offset, false);
+        return [left ? tokenView(this.#doc, left) : undefined, right ? tokenView(this.#doc, right) : undefined];
+    }
+    calls(): Fact<ActiveCall[]> {
+        const w = this.#handle().caret(this.#offset, true);
+        const value: ActiveCall[] = [];
+        for (let i = 1; i < w.length; i += 4) {
+            value.push({callee: {start: w[i], length: w[i+1]}, position: w[i+2], slot: slots[w[i+3]]});
+        }
+        return {confidence: confidence[w[0]], value};
+    }
+}
+export type { Cursor };
 
 export interface Declaration extends Span {
     id: number;

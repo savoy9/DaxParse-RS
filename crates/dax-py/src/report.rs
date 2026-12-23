@@ -328,6 +328,15 @@ impl Document {
     fn snapshot(&self) -> Self {
         Self(self.0.snapshot(), Default::default(), Default::default())
     }
+    fn caret(&self, revision: u64, pos: u32, calls: bool) -> PyResult<Vec<u32>> {
+        self.check_revision(revision)?;
+        let byte = self.byte(pos)?;
+        Ok(if calls {
+            dax_editor::bindings::arguments(self.0.arena(), byte, |s| self.span(s))
+        } else {
+            dax_editor::bindings::adjacent(self.0.arena(), byte)
+        })
+    }
     fn update(&mut self, source: String) -> PyResult<()> {
         self.0
             .update(source)

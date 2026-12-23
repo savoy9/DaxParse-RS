@@ -132,6 +132,14 @@ class Document:
     def references(self):
         return self._handle.references()
 
+    def cursor(self, offset):
+        from .editor import Cursor
+        _range(offset, 0)
+        try:
+            return Cursor(self, offset)
+        except (OverflowError, ValueError) as exc:
+            raise _error("InvalidRange", "invalid UTF-16 offset") from exc
+
     def analysis(self):
         """Open lazy analysis of this revision, or return None for trivia alone."""
         status, revision, diagnostics = self._handle.analysis_status()

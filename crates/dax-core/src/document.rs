@@ -99,6 +99,27 @@ pub struct Document {
     revision: u64,
 }
 
+#[cfg(feature = "_bindings")]
+#[derive(Clone, Debug)]
+pub struct Revision(Shared<()>, u64);
+
+#[cfg(feature = "_bindings")]
+impl Revision {
+    pub fn of(doc: &Document) -> Self {
+        Self(doc.identity.clone(), doc.revision)
+    }
+
+    pub fn check(&self, doc: &Document) -> Result<(), DocumentError> {
+        if !Shared::ptr_eq(&self.0, &doc.identity) {
+            Err(DocumentError::ForeignDocument)
+        } else if self.1 != doc.revision {
+            Err(DocumentError::StaleRevision)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 impl Document {
     pub fn parse(source: String, options: ParseOptions) -> Result<Self, DocumentError> {
         if !(0..=MAX_NESTING_DEPTH as i32).contains(&options.max_depth) {
