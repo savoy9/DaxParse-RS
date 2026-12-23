@@ -38,4 +38,10 @@ fn main() {
     });
     let c = editor.cursor(&d, 4).unwrap();
     time("grammar", 5000, || c.expectations(&d).unwrap());
+    d.update("VAR x = 1 RETURN F(x, ".into()).unwrap();
+    let c = editor.cursor(&d, d.source().len() as u32).unwrap();
+    time("cold scope", 5000, || {
+        Editor::new(&d).visible(&d, &c).unwrap()
+    });
+    time("warm scope", 5000, || editor.visible(&d, &c).unwrap());
 }

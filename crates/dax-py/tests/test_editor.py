@@ -41,3 +41,12 @@ def test_grammar():
         choices = {item.spelling or item.role for item in fact.items}
         assert fact.can_terminate == (end == "1")
         assert set(required.split()) - {"-"} <= choices and excluded not in choices
+
+
+def test_scope():
+    for kind, marked, names, resolution, count, status in cases("scope"):
+        d = Document(marked.replace("|", ""), source_kind=kind)
+        c = d.cursor(to_utf16(d.source, marked.index("|")))
+        assert ",".join(d.source[s:s+n] for s, n in c.visible().value) == names.strip("-")
+        assert c.definition().value.kind == resolution
+        assert (len(c.references().value), c.references().confidence) == (int(count), status)

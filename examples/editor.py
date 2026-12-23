@@ -11,3 +11,6 @@ except DocumentError as exc:
     assert exc.code == "StaleRevision"
 else:
     raise AssertionError("Expected an expired cursor")
+
+doc.update("VAR x=1 RETURN F(x, ")
+print(doc.cursor(17).definition().value, doc.cursor(20).visible().value)

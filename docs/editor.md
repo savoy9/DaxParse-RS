@@ -42,6 +42,15 @@ its whole span, not the prefix of the token. At `rev|` both interpretations
 remain available. Comments and literals suppress ordinary gap completions;
 delimited names expose a name role. No catalog or intent ranking is involved.
 
+`visible`, `definition` and `references` take a live cursor (in Python and
+TypeScript, call them on the cursor). They return source-ordered spans, not
+reusable declaration IDs. A definition is local, external to the lexical
+scope, ambiguous or unknown. A partial inventory is suitable for display only.
+Select the spelling at its start, or use the final gap of a name at EOF.
+The scope index shares declaration and reference rules with [analysis](analysis.md);
+strict analysis still rejects broken syntax. First visibility on
+`VAR x = 1 RETURN F(x, ` measured 1.04 us, repeated lookup 152 ns.
+
 `neighbors()` returns the nearest nonempty spelling on each side (the same
 token twice inside it); `calls()` reports callee spans, zero-based positions
 and slot states, innermost first. A missing slot value in `F()` is not a

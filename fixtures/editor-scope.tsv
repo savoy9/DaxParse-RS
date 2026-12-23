@@ -1,0 +1,12 @@
+Expression	VAR revenue = SUM(Sales[Amount]) RETURN DIVIDE(|revenue, 	revenue	Local	1	Partial
+Expression	VAR revenue = SUM(Sales[Amount]) RETURN DIVIDE(revenue, |	revenue	Unknown	0	Unavailable
+Expression	VAR a = 1 VAR b = SUM( RETURN |	a	Unknown	0	Unavailable
+Expression	VAR x=1 RETURN (VAR y=|x RETURN y)	x	Local	1	Complete
+Expression	VAR x=1 RETURN (VAR x=x RETURN |x)	x	Local	1	Complete
+Expression	VAR x=1 RETURN |'x' + x[C]	x	Local	1	Complete
+Expression	VAR x=1 RETURN |x[C]	x	External	0	Unavailable
+Expression	VAR |x=1 RETURN 2	-	Local	0	Complete
+Query	DEFINE VAR b=|a VAR a=1 EVALUATE {b}	b,a	Local	1	Complete
+Query	DEFINE VAR b=|a VAR a=1 VAR A=2 EVALUATE {b}	b	Ambiguous	0	Unavailable
+Query	DEFINE FUNCTION Foo=() => 1 EVALUATE {|Foo()}	Foo	Local	1	Complete
+UdfBody	(x,y=|x) => x+y	x	Local	2	Complete

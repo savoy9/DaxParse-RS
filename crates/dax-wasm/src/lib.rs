@@ -293,6 +293,17 @@ impl DaxDocument {
             text.byte_at(offset)?,
         ))
     }
+    pub fn navigation(&mut self, offset: u32, question: u32) -> Result<Vec<u32>, String> {
+        let text = self.buffer.text();
+        Ok(dax_editor::bindings::navigation(
+            self.analysis.get_or_init(Default::default),
+            &self.arena,
+            text.source,
+            text.byte_at(offset)?,
+            question,
+            |s| text.span(s),
+        ))
+    }
     pub fn cursor(&self, id: u32, mode: u32, kind: u32, name: Option<String>) -> Cursor {
         Cursor(views::Cursor::new(&self.arena, node(id), mode, kind, name))
     }

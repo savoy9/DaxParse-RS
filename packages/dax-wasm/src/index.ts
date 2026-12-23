@@ -444,6 +444,8 @@ export interface Fact<T> { confidence: typeof confidence[number]; value: T }
 export interface ActiveCall { callee: Span; position: number; slot?: typeof slots[number] }
 export interface Expected { role: string; spelling?: string }
 export interface Expectations { canTerminate: boolean; items: Expected[] }
+const resolutions = ['Local', 'External', 'Ambiguous', 'Unknown'] as const;
+export interface Definition { kind: typeof resolutions[number]; span?: Span }
 
 class Cursor {
     readonly #doc: DaxDocument;
@@ -477,6 +479,19 @@ class Cursor {
         for (let i = 2; i < w.length; i += 2) items.push({role: w[i], spelling: w[i+1] || undefined});
         return {confidence: w[0] as Fact<Expectations>['confidence'], value: {canTerminate: w[1] === 'true', items}};
     }
+    #spans(question: number): Fact<Span[]> {
+        const w = this.#handle().navigation(this.#offset, question);
+        const value: Span[] = [];
+        for (let i = 1; i < w.length; i += 2) value.push({start: w[i], length: w[i+1]});
+        return {confidence: confidence[w[0]], value};
+    }
+    visible(): Fact<Span[]> { return this.#spans(0); }
+    definition(): Fact<Definition> {
+        const w = this.#handle().navigation(this.#offset, 1);
+        return {confidence: confidence[w[0]], value: {kind: resolutions[w[1]],
+            span: w[1] === 0 ? {start: w[2], length: w[3]} : undefined}};
+    }
+    references(): Fact<Span[]> { return this.#spans(2); }
 }
 export type { Cursor };
 

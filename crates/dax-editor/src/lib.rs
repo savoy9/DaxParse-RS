@@ -1,5 +1,7 @@
 //! Independent, on-demand questions about one lossless DAX document.
 mod grammar;
+mod scope;
+use dax_analysis::bindings::Cache;
 use dax_core::syntax::{
     SlotState, TokenView,
     bindings::{Revision, argument_state, token_view},
@@ -9,6 +11,7 @@ use dax_core::{
     TokenState,
 };
 pub use grammar::{Expectations, Expected};
+pub use scope::Definition;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confidence {
@@ -33,12 +36,14 @@ pub struct ActiveCall {
 
 pub struct Editor {
     revision: Revision,
+    cache: Cache,
 }
 
 impl Editor {
     pub fn new(doc: &Document) -> Self {
         Self {
             revision: Revision::of(doc),
+            cache: Cache::default(),
         }
     }
 
@@ -230,6 +235,7 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
 #[doc(hidden)]
 #[cfg(feature = "_bindings")]
 pub mod bindings {
+    pub use super::scope::navigation;
     use super::*;
 
     pub fn expectations(

@@ -65,6 +65,55 @@ fn doc(source: &str) -> Document {
 }
 
 #[test]
+fn local_navigation() {
+    use dax_core::{ParseOptions, SourceKind};
+    for line in include_str!("../../../fixtures/editor-scope.tsv").lines() {
+        let f: Vec<_> = line.split('\t').collect();
+        let source_kind = match f[0] {
+            "Query" => SourceKind::Query,
+            "UdfBody" => SourceKind::UdfBody,
+            _ => SourceKind::Expression,
+        };
+        let d = Document::parse(
+            f[1].replace('|', ""),
+            ParseOptions {
+                source_kind,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut e = Editor::new(&d);
+        let c = e.cursor(&d, f[1].find('|').unwrap() as u32).unwrap();
+        let visible = e.visible(&d, &c).unwrap();
+        let names = visible
+            .value
+            .iter()
+            .map(|s| s.text(d.source()))
+            .collect::<Vec<_>>();
+        assert_eq!(names.join(","), f[2].trim_matches('-'), "{line}");
+        assert!(
+            format!("{:?}", e.definition(&d, &c).unwrap().value).starts_with(f[3]),
+            "{line}"
+        );
+        let sites = e.references(&d, &c).unwrap();
+        assert_eq!(sites.value.len().to_string(), f[4], "{line}");
+        assert_eq!(format!("{:?}", sites.confidence), f[5], "{line}");
+        if let Ok(a) = dax_analysis::Analysis::new(&d) {
+            for u in a.occurrences() {
+                let c = e.cursor(&d, u.span.start).unwrap();
+                if let Some(id) = u.target {
+                    let dcl = a.declarations().iter().find(|d| d.id == id).unwrap();
+                    assert_eq!(
+                        e.definition(&d, &c).unwrap().value,
+                        dax_editor::Definition::Local(dcl.span)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn gaps() {
     let mut d = doc("");
     let mut editor = Editor::new(&d);

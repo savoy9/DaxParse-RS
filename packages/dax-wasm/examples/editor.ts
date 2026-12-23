@@ -18,4 +18,6 @@ try {
     } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'StaleRevision')) throw error;
     }
+    doc.update('VAR x=1 RETURN F(x, ');
+    console.log(doc.cursor(17).definition(), doc.cursor(doc.source.length).visible());
 } finally { doc.free(); }

@@ -201,6 +201,7 @@ dependencies = [
 name = "dax-editor"
 version = "0.1.1"
 dependencies = [
+ "dax-analysis",
  "dax-core",
 ]
 

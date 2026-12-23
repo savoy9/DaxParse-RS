@@ -346,6 +346,16 @@ impl Document {
             self.byte(pos)?,
         ))
     }
+    fn navigation(&self, revision: u64, pos: u32, question: u32) -> PyResult<Vec<u32>> {
+        Ok(dax_editor::bindings::navigation(
+            self.index(revision)?,
+            self.0.arena(),
+            self.source(),
+            self.byte(pos)?,
+            question,
+            |s| self.span(s),
+        ))
+    }
     fn update(&mut self, source: String) -> PyResult<()> {
         self.0
             .update(source)

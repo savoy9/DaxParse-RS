@@ -4,6 +4,18 @@ import assert from 'node:assert/strict';
 import {init, DaxDocument} from '@daxparse/wasm';
 
 await init();
+test('local navigation', () => {
+    for (const [sourceKind, marked, names, resolution, count, status] of cases('scope')) {
+        const d = new DaxDocument(marked.replace('|',''), {sourceKind});
+        try {
+            const c = d.cursor(marked.indexOf('|'));
+            assert.equal(c.visible().value.map(s => d.source.slice(s.start,s.start+s.length)).join(','), names.replace('-',''));
+            assert.equal(c.definition().value.kind, resolution);
+            assert.equal(c.references().value.length, Number(count));
+            assert.equal(c.references().confidence, status);
+        } finally { d.free(); }
+    }
+});
 test('grammar', () => {
     for (const [sourceKind, marked, end, required, excluded] of cases('grammar')) {
         const doc = new DaxDocument(marked.replace('|', ''), {sourceKind});

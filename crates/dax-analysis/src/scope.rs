@@ -1,6 +1,6 @@
 use super::{Cache, key};
 use dax_core::{
-    NodeId, NodeKind as N, ParseArena, ReferenceKind as R, TextSpan,
+    NodeId, NodeKind as N, ParseArena, ReferenceKind as R, TextSpan, TokenState,
     syntax::bindings::ReferenceCursor,
 };
 use std::collections::BTreeMap;
@@ -54,10 +54,10 @@ impl Definitions {
             N::TableDefinition => Name::Table(d.name.to_lowercase()),
             N::MeasureDefinition | N::ColumnDefinition => {
                 self.0.insert(Name::Member(d.name.to_lowercase()), None);
-                Name::Qualified(
-                    d.qualifier.as_ref().unwrap().to_lowercase(),
-                    d.name.to_lowercase(),
-                )
+                let Some(qualifier) = &d.qualifier else {
+                    return;
+                };
+                Name::Qualified(qualifier.to_lowercase(), d.name.to_lowercase())
             }
             _ => return,
         };
@@ -80,10 +80,12 @@ impl Definitions {
             R::Function => Name::Function(r.name.to_ascii_lowercase()),
             R::Table => Name::Table(r.name.to_lowercase()),
             R::Measure => Name::Member(r.name.to_lowercase()),
-            R::Column => Name::Qualified(
-                r.qualifier.as_ref().unwrap().to_lowercase(),
-                r.name.to_lowercase(),
-            ),
+            R::Column => {
+                let Some(qualifier) = &r.qualifier else {
+                    return (None, true);
+                };
+                Name::Qualified(qualifier.to_lowercase(), r.name.to_lowercase())
+            }
             _ => return (None, false),
         };
         match self.0.get(&name) {
@@ -129,17 +131,33 @@ impl Scope {
             let Some(decl) = owner else { continue };
             let (span, name, qualifier) = if let Some(token) = decl.name.token() {
                 let t = tree.tokens[token.index()];
+                if t.state != TokenState::Terminated
+                    || !dax_core::is_valid_bare_identifier(t.span.text(source))
+                {
+                    continue;
+                }
                 (t.span, t.value_text(source).into_owned(), None)
             } else {
-                let name = decl.name.node().unwrap();
-                let qualifier = tree
-                    .qualified_name(name)
-                    .map(|(q, _)| tree.decoded_name(q, source).unwrap().into_owned());
-                (
-                    tree.trimmed_span(name),
-                    tree.decoded_name(name, source).unwrap().into_owned(),
-                    qualifier,
-                )
+                let Some(name) = decl.name.node() else {
+                    continue;
+                };
+                if tree.nodes[name.index()].contains_recovery
+                    || tree.nodes[name.index()].contains_diagnostics
+                {
+                    continue;
+                }
+                let qualifier = if let Some((q, _)) = tree.qualified_name(name) {
+                    let Some(text) = tree.decoded_name(q, source) else {
+                        continue;
+                    };
+                    Some(text.into_owned())
+                } else {
+                    None
+                };
+                let Some(decoded) = tree.decoded_name(name, source) else {
+                    continue;
+                };
+                (tree.trimmed_span(name), decoded.into_owned(), qualifier)
             };
             let d = Declaration {
                 id: key(id),
@@ -164,10 +182,17 @@ impl Scope {
         let mut occurrences = Vec::new();
         let mut cursor = ReferenceCursor::new(tree, root, false);
         while let Some(r) = cursor.advance_with::<true>(tree, source, |id, shadowed, range| {
-            let pos = positions[id.index()].unwrap();
+            let Some(pos) = positions[id.index()] else {
+                return;
+            };
             visibility[pos] = Some(range);
             declarations[pos].shadowed = shadowed.map(key);
         }) {
+            if tree.nodes[r.node.index()].contains_recovery
+                || tree.nodes[r.node.index()].contains_diagnostics
+            {
+                continue;
+            }
             let (target, ambiguous) = definitions.resolve(&r);
             occurrences.push(Occurrence {
                 owner: owners[r.node.index()],
@@ -200,6 +225,15 @@ impl Cache {
     }
     pub fn visible(&self, tree: &ParseArena, source: &str, at: NodeId) -> Vec<u32> {
         let pos = tree.nodes[at.index()].full_span.start;
+        self.visible_at(tree, source, pos, false)
+    }
+    pub fn visible_at(
+        &self,
+        tree: &ParseArena,
+        source: &str,
+        pos: u32,
+        include_end: bool,
+    ) -> Vec<u32> {
         let s = self.scope(tree, source);
         let active = s
             .declarations
@@ -207,7 +241,9 @@ impl Cache {
             .zip(&s.visibility)
             .filter_map(|(d, interval)| {
                 interval
-                    .is_some_and(|r| r.start <= pos && pos < r.end())
+                    .is_some_and(|r| {
+                        r.start <= pos && (pos < r.end() || include_end && pos == r.end())
+                    })
                     .then_some(d)
             });
         let mut hidden: Vec<_> = active.clone().filter_map(|d| d.shadowed).collect();

@@ -30,6 +30,11 @@ class Expectations(NamedTuple):
     items: list[Expected]
 
 
+class Definition(NamedTuple):
+    kind: str
+    span: Optional[Span]
+
+
 class Cursor:
     def __init__(self, doc, offset: int):
         self._doc, self._revision, self._offset = doc, doc.revision, offset
@@ -58,3 +63,18 @@ class Cursor:
         return Fact(w[0], Expectations(w[1] == "true", [
             Expected(w[i], w[i+1] or None) for i in range(2, len(w), 2)
         ]))
+
+    def _spans(self, question: int) -> Fact[list[Span]]:
+        w = self._check().navigation(self._revision, self._offset, question)
+        return Fact(_confidence[w[0]], [Span(w[i], w[i+1]) for i in range(1, len(w), 2)])
+
+    def visible(self) -> Fact[list[Span]]:
+        return self._spans(0)
+
+    def definition(self) -> Fact[Definition]:
+        w = self._check().navigation(self._revision, self._offset, 1)
+        kind = ("Local", "External", "Ambiguous", "Unknown")[w[1]]
+        return Fact(_confidence[w[0]], Definition(kind, Span(*w[2:]) if w[1] == 0 else None))
+
+    def references(self) -> Fact[list[Span]]:
+        return self._spans(2)

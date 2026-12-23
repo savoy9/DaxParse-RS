@@ -10,5 +10,12 @@ fn main() -> Result<(), dax_core::DocumentError> {
     doc.update("F(1, 2)".into())?;
     assert!(c.calls(&doc).is_err());
     assert!(editor.cursor(&doc, 7)?.calls(&doc)?.value.is_empty());
+    doc.update("VAR x=1 RETURN F(x, ".into())?;
+    let c = editor.cursor(&doc, 17)?;
+    println!(
+        "{:?} {:?}",
+        editor.visible(&doc, &c)?,
+        editor.definition(&doc, &c)?
+    );
     Ok(())
 }
