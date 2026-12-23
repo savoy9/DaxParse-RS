@@ -148,4 +148,4 @@ Across three shorter 61-pair rounds, large-query lossless deltas were
 these small differences are not evidence of a speedup. Ordinary
 entry points statically disable the observer and keep reusable buffers.
 The WASM package includes the editor: `wasm-release` plus bindgen and the
-package's Binaryen flags grew from 201,448 to 287,175 bytes (+42.6%).
+package's Binaryen flags grew from 201,448 to 288,213 bytes (+43.1%).

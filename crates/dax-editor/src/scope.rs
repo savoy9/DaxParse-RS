@@ -63,31 +63,34 @@ impl Scope<'_> {
 
     fn enclosing_close(&self, run: NodeId) -> Option<TextSpan> {
         let tree = self.tree;
-        // In G(1 FUNCTION F=() recovery can reuse F's ')' for G.
-        if tree
-            .children(run)
-            .iter()
-            .filter_map(|c| c.token())
-            .any(|id| {
-                matches!(
-                    tree.tokens[id.index()].kind,
-                    K::OpenParenToken | K::OpenBraceToken | K::CloseParenToken | K::CloseBraceToken
-                )
-            })
-        {
-            return None;
-        }
         let span = tree.nodes[run.index()].full_span;
         let parent = tree.token_parent(tree.trivia_owner(run)?)?;
-        tree.ancestors_and_self(parent)
-            .filter_map(|id| tree.delimiters(id))
-            .find(|(open, close)| {
-                open.length != 0
-                    && close.length != 0
-                    && open.end() <= span.start
-                    && span.end() <= close.start
-            })
-            .map(|(_, close)| close)
+        let (id, open, close) = tree.ancestors_and_self(parent).find_map(|id| {
+            let (open, close) = tree.delimiters(id)?;
+            (open.length != 0
+                && close.length != 0
+                && open.end() <= span.start
+                && span.end() <= close.start)
+                .then_some((id, open, close))
+        })?;
+        // Recovery can split a run at a comma or reuse an inner call's
+        // closer. Balance all real tokens inside the claimed pair.
+        let mut expected = Vec::new();
+        for token in tree.descendant_tokens(id, true) {
+            let t = tree.tokens[token.index()];
+            if t.span.length == 0 || t.span.start < open.end() || t.span.start >= close.start {
+                continue;
+            }
+            match t.kind {
+                K::OpenParenToken => expected.push(K::CloseParenToken),
+                K::OpenBraceToken => expected.push(K::CloseBraceToken),
+                K::CloseParenToken | K::CloseBraceToken if expected.pop() != Some(t.kind) => {
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        expected.is_empty().then_some(close)
     }
 
     fn rejected_target(&self, kind: ReferenceKind, name: Option<&str>) -> bool {

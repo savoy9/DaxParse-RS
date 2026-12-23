@@ -18,6 +18,10 @@ Query	DEFINE VAR b=|a VAR x=G(1 VAR a=1 EVALUATE b	b	Unknown	0	Unavailable
 Query	DEFINE VAR b=|a VAR x=G(1 2 VAR a=1) EVALUATE b	b	External	0	Unavailable
 Query	DEFINE VAR b=a VAR x=G(1 2 VAR a=1,3) EVALUATE |a	b	External	0	Unavailable
 Query	DEFINE VAR b=|a VAR x={1 2 VAR a=1} EVALUATE b	b	External	0	Unavailable
+Query	DEFINE VAR b=|a VAR x={1 2 VAR a=H()} EVALUATE b	b	External	0	Unavailable
+Query	DEFINE VAR b=|a VAR x=G(1 2 VAR a={1,2}) EVALUATE b	b	External	0	Unavailable
+Query	DEFINE VAR b=|a VAR x=G(1 2 VAR a=H()) EVALUATE b	b	Unknown	0	Unavailable
+Query	DEFINE VAR b=|a VAR c=F(1 VAR a=2, 3 VAR d=G(4) EVALUATE b	b	Unknown	0	Unavailable
 Query	DEFINE VAR b=|a EVALUATE G(1 VAR a=1 EVALUATE b	b	External	0	Unavailable
 Query	DEFINE VAR b=|a VAR a=1 VAR A=2 EVALUATE {b}	b	Ambiguous	0	Unavailable
 Query	DEFINE FUNCTION Foo=() => 1 EVALUATE {|Foo()}	Foo	Local	1	Complete
