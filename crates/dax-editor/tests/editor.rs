@@ -65,6 +65,38 @@ fn doc(source: &str) -> Document {
 }
 
 #[test]
+fn recovery_evidence() {
+    for line in include_str!("../../../fixtures/editor-explain.tsv").lines() {
+        let f: Vec<_> = line.split('\t').collect();
+        let source = f[0].replace("\\r\\n", "\r\n");
+        let d = doc(&source);
+        let mut e = Editor::new(&d);
+        let original = d.diagnostics().to_vec();
+        let index = f[1].parse().unwrap();
+        let detail = e.explain(&d, index, true).unwrap();
+        assert!(detail.hint.contains(f[2]), "{detail:?}");
+        assert_eq!(
+            detail
+                .grouped
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+            f[3].trim_matches('-')
+        );
+        assert!(e.explain(&d, index, false).unwrap().grouped.is_empty());
+        assert_eq!(original, d.diagnostics());
+        for (i, _) in source.char_indices() {
+            let prefix = doc(&source[..i]);
+            let mut editor = Editor::new(&prefix);
+            for j in 0..prefix.diagnostics().len() {
+                editor.explain(&prefix, j, true).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn local_navigation() {
     use dax_core::{ParseOptions, SourceKind};
     for line in include_str!("../../../fixtures/editor-scope.tsv").lines() {

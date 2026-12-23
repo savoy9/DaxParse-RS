@@ -51,6 +51,14 @@ The scope index shares declaration and reference rules with [analysis](analysis.
 strict analysis still rejects broken syntax. First visibility on
 `VAR x = 1 RETURN F(x, ` measured 1.04 us, repeated lookup 152 ns.
 
+Ask `explain` for a zero-based index into the **current** raw diagnostics.
+Use the existing [formatters](api.md) for the default message and excerpt.
+The detached explanation separates observed and related ranges, a hint and
+the same prefix expectations. With grouping enabled, `grouped` gives other
+raw indices connected by recovery evidence, not replacements for those rows.
+Two nested missing closers at one gap remain separate. Grouped explanation
+of the missing RETURN in `VAR x=1\r\nF(x)` took 621 ns here.
+
 `neighbors()` returns the nearest nonempty spelling on each side (the same
 token twice inside it); `calls()` reports callee spans, zero-based positions
 and slot states, innermost first. A missing slot value in `F()` is not a

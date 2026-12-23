@@ -44,4 +44,8 @@ fn main() {
         Editor::new(&d).visible(&d, &c).unwrap()
     });
     time("warm scope", 5000, || editor.visible(&d, &c).unwrap());
+    d.update("VAR x=1\r\nF(x)".into()).unwrap();
+    time("grouped explanation", 5000, || {
+        editor.explain(&d, 0, true).unwrap()
+    });
 }

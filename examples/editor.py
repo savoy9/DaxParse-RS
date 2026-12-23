@@ -14,3 +14,5 @@ else:
 
 doc.update("VAR x=1 RETURN F(x, ")
 print(doc.cursor(17).definition().value, doc.cursor(20).visible().value)
+doc.update("VAR x=1\r\nF(x)")
+print(doc.diagnostics, doc.explain(0), doc.explain(0, group=True))

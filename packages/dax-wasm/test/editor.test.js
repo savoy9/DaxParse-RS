@@ -4,6 +4,18 @@ import assert from 'node:assert/strict';
 import {init, DaxDocument} from '@daxparse/wasm';
 
 await init();
+test('explanation evidence', () => {
+    for (const [source, i, hint, group] of cases('explain')) {
+        const d = new DaxDocument(source);
+        try {
+            const original = d.diagnostics();
+            assert.ok(d.explain(Number(i)).hint.includes(hint));
+            assert.deepEqual(d.explain(Number(i)).grouped, []);
+            assert.equal(d.explain(Number(i), true).grouped.join(','), group.replace('-',''));
+            assert.deepEqual(original, d.diagnostics());
+        } finally { d.free(); }
+    }
+});
 test('local navigation', () => {
     for (const [sourceKind, marked, names, resolution, count, status] of cases('scope')) {
         const d = new DaxDocument(marked.replace('|',''), {sourceKind});

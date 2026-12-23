@@ -20,4 +20,6 @@ try {
     }
     doc.update('VAR x=1 RETURN F(x, ');
     console.log(doc.cursor(17).definition(), doc.cursor(doc.source.length).visible());
+    doc.update('VAR x=1\r\nF(x)');
+    console.log(doc.diagnostics(), doc.explain(0), doc.explain(0, true));
 } finally { doc.free(); }

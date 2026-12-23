@@ -1,5 +1,7 @@
 //! Independent, on-demand questions about one lossless DAX document.
+mod explain;
 mod grammar;
+pub use explain::Explanation;
 mod scope;
 use dax_analysis::bindings::Cache;
 use dax_core::syntax::{
@@ -235,6 +237,7 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
 #[doc(hidden)]
 #[cfg(feature = "_bindings")]
 pub mod bindings {
+    pub use super::explain::evidence;
     pub use super::scope::navigation;
     use super::*;
 
@@ -244,7 +247,9 @@ pub mod bindings {
         options: dax_core::ParseOptions,
         byte: u32,
     ) -> Vec<String> {
-        let fact = grammar::at(tree, source, options, byte);
+        expected_words(grammar::at(tree, source, options, byte))
+    }
+    pub(super) fn expected_words(fact: Fact<Expectations>) -> Vec<String> {
         let mut out = vec![
             format!("{:?}", fact.confidence),
             fact.value.can_terminate.to_string(),

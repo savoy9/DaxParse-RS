@@ -50,3 +50,13 @@ def test_scope():
         assert ",".join(d.source[s:s+n] for s, n in c.visible().value) == names.strip("-")
         assert c.definition().value.kind == resolution
         assert (len(c.references().value), c.references().confidence) == (int(count), status)
+
+
+def test_explain():
+    for source, i, hint, group in cases("explain"):
+        d = Document(source)
+        original = d.diagnostics
+        assert hint in d.explain(int(i)).hint
+        assert not d.explain(int(i)).grouped
+        assert ",".join(map(str, d.explain(int(i), group=True).grouped)) == group.strip("-")
+        assert original == d.diagnostics

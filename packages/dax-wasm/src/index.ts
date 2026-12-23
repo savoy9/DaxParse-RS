@@ -364,6 +364,14 @@ export class DaxDocument {
         checkPosition(this.source, unit(offset));
         return new Cursor(this, offset);
     }
+    explain(index: number, group = false): Explanation {
+        if (typeof group !== 'boolean') throw coded(new TypeError('Expected a boolean'), 'InvalidOptions');
+        const w = checked(() => this.#doc.explain(unit(index), group));
+        const end = 6 + Number(w[5]);
+        return {hint: w[0], observed: {start: Number(w[1]), length: Number(w[2])},
+            related: Number(w[4]) ? {start: Number(w[3]), length: Number(w[4])} : undefined,
+            grouped: w.slice(6, end).map(Number), expected: expectedWords(w.slice(end))};
+    }
     snapshot(): DaxDocument { return new DaxDocument(this.source, this.#options); }
     #checkRevision(): void {
         if (this.#revision === Number.MAX_SAFE_INTEGER) {
@@ -446,6 +454,14 @@ export interface Expected { role: string; spelling?: string }
 export interface Expectations { canTerminate: boolean; items: Expected[] }
 const resolutions = ['Local', 'External', 'Ambiguous', 'Unknown'] as const;
 export interface Definition { kind: typeof resolutions[number]; span?: Span }
+export interface Explanation {
+    observed: Span; related?: Span; hint: string; expected: Fact<Expectations>; grouped: number[];
+}
+function expectedWords(w: string[]): Fact<Expectations> {
+    const items: Expected[] = [];
+    for (let i = 2; i < w.length; i += 2) items.push({role: w[i], spelling: w[i+1] || undefined});
+    return {confidence: w[0] as Fact<Expectations>['confidence'], value: {canTerminate: w[1] === 'true', items}};
+}
 
 class Cursor {
     readonly #doc: DaxDocument;
@@ -474,10 +490,7 @@ class Cursor {
         return {confidence: confidence[w[0]], value};
     }
     expectations(): Fact<Expectations> {
-        const w = this.#handle().expectations(this.#offset);
-        const items: Expected[] = [];
-        for (let i = 2; i < w.length; i += 2) items.push({role: w[i], spelling: w[i+1] || undefined});
-        return {confidence: w[0] as Fact<Expectations>['confidence'], value: {canTerminate: w[1] === 'true', items}};
+        return expectedWords(this.#handle().expectations(this.#offset));
     }
     #spans(question: number): Fact<Span[]> {
         const w = this.#handle().navigation(this.#offset, question);

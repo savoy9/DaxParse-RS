@@ -346,6 +346,17 @@ impl Document {
             self.byte(pos)?,
         ))
     }
+    fn explain(&self, index: usize, group: bool) -> PyResult<Vec<String>> {
+        dax_editor::bindings::evidence(
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            index,
+            group,
+            |s| self.span(s),
+        )
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
     fn navigation(&self, revision: u64, pos: u32, question: u32) -> PyResult<Vec<u32>> {
         Ok(dax_editor::bindings::navigation(
             self.index(revision)?,

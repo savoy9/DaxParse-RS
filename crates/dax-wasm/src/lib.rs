@@ -293,6 +293,18 @@ impl DaxDocument {
             text.byte_at(offset)?,
         ))
     }
+    pub fn explain(&mut self, index: u32, group: bool) -> Result<Vec<String>, String> {
+        let text = self.buffer.text();
+        dax_editor::bindings::evidence(
+            &self.arena,
+            text.source,
+            self.options,
+            index as usize,
+            group,
+            |s| text.span(s),
+        )
+        .map_err(|e| e.to_string())
+    }
     pub fn navigation(&mut self, offset: u32, question: u32) -> Result<Vec<u32>, String> {
         let text = self.buffer.text();
         Ok(dax_editor::bindings::navigation(

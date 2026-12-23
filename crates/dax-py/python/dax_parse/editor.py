@@ -35,6 +35,26 @@ class Definition(NamedTuple):
     span: Optional[Span]
 
 
+def _expected(w):
+    return Fact(w[0], Expectations(w[1] == "true", [
+        Expected(w[i], w[i+1] or None) for i in range(2, len(w), 2)
+    ]))
+
+
+class Explanation(NamedTuple):
+    observed: Span
+    related: Optional[Span]
+    hint: str
+    expected: Fact[Expectations]
+    grouped: list[int]
+
+    @classmethod
+    def _read(cls, w):
+        s, n, other, width, count = map(int, w[1:6])
+        return cls(Span(s, n), Span(other, width) if width else None, w[0],
+                   _expected(w[6+count:]), list(map(int, w[6:6+count])))
+
+
 class Cursor:
     def __init__(self, doc, offset: int):
         self._doc, self._revision, self._offset = doc, doc.revision, offset
@@ -60,9 +80,7 @@ class Cursor:
 
     def expectations(self) -> Fact[Expectations]:
         w = self._check().expectations(self._revision, self._offset)
-        return Fact(w[0], Expectations(w[1] == "true", [
-            Expected(w[i], w[i+1] or None) for i in range(2, len(w), 2)
-        ]))
+        return _expected(w)
 
     def _spans(self, question: int) -> Fact[list[Span]]:
         w = self._check().navigation(self._revision, self._offset, question)

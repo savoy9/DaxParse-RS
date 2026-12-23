@@ -17,5 +17,11 @@ fn main() -> Result<(), dax_core::DocumentError> {
         editor.visible(&doc, &c)?,
         editor.definition(&doc, &c)?
     );
+    doc.update("VAR x=1\r\nF(x)".into())?;
+    println!(
+        "{:?} {:?}",
+        doc.diagnostics(),
+        editor.explain(&doc, 0, true)?
+    );
     Ok(())
 }
