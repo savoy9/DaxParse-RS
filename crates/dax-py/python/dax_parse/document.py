@@ -134,14 +134,14 @@ class Document:
 
     def analysis(self):
         """Open lazy analysis of this revision, or return None for trivia alone."""
-        status = self._handle.analysis_status()
+        status, revision, diagnostics = self._handle.analysis_status()
         if status == "Empty":
             return None
         if status == "Invalid":
             error = _error("SyntaxRejected", "DAX contains syntax errors", SyntaxError)
-            error.diagnostics = self.diagnostics
+            error.diagnostics = diagnostics
             raise error
-        return _Analysis(self, self.revision)
+        return _Analysis(self, revision)
 
     def apply_edits(self, edits):
         revision = self.revision

@@ -1,4 +1,6 @@
 Expression	1	0 0 1 0 0 0 0 0 0
+Expression	@p	0 0 1 0 0 0 1 0 0
+Expression	F(@p)	1 1 2 1 1 0 2 0 0
 Expression	(([Revenue]))	0 0 1 0 0 0 1 0 0
 Expression	SUMX(Sales, ABS(Sales[Amount] + 1))	2 2 4 3 3 0 4 0 0
 Expression	RANKX(Sales, [Revenue], , DESC, DENSE)	1 1 2 5 4 1 5 0 0

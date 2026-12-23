@@ -51,6 +51,9 @@ fn measure(tree: &ParseArena) -> Metrics {
                 m.max_scope_depth = 1;
             }
             N::VariableExpression => depth.scopes += 1,
+            N::PrefixUnaryExpression
+                if tree.tokens[tree.children(id)[0].token().unwrap().index()].kind
+                    == dax_core::TokenKind::AtToken => {}
             N::PrefixUnaryExpression | N::BinaryExpression | N::MembershipExpression => {
                 depth.expression += 1
             }

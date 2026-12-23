@@ -54,7 +54,8 @@ Two deliberate reference changes from the pinned behavior apply to syntax
 and analysis, including the reduced extractor:
 
 * `DEFINE VAR a=b VAR b=3 EVALUATE {a}` binds `b` forward. In
-  `VAR a=b VAR b=3 RETURN a` it does not.
+  `VAR a=b VAR b=3 RETURN a` it does not. Duplicate simultaneous names
+  yield a `Variable` occurrence without a declaration, not a last-wins binding.
 * `VAR Dispatch=2 RETURN 'Dispatch'` binds the standalone quoted use;
   `Dispatch[Units]` is still a qualified column candidate. A quoted VAR
   **declaration** is still a syntax error. Bare names retain the ASCII grammar.
@@ -105,7 +106,7 @@ Python and Arrow names; TypeScript uses camelCase.
 | Fields | Rule |
 | --- | --- |
 | `calls`, `max_call_depth` | Each call counts once. Only calls increase call depth. |
-| `max_expression_depth` | Literal or reference 1; call or operator adds 1 above its deepest operand. A callee is not another depth. Parentheses, list wrappers and omissions do not add depth. `SUMX(Sales, ABS(Sales[Amount] + 1))` gives 4 and call depth 2. |
+| `max_expression_depth` | Literal or reference (including `@p`) 1; call or operator adds 1 above its deepest operand. A callee is not another depth. Parentheses, list wrappers and omissions do not add depth. `SUMX(Sales, ABS(Sales[Amount] + 1))` gives 4 and call depth 2. |
 | `argument_slots`, `supplied`, `omitted` | `RANKX(Sales, [Revenue], , DESC, DENSE)` gives 5, 4, 1. |
 | `references` | Syntax occurrences including callees, not distinct names or declaration targets. |
 | `variables`, `max_scope_depth` | Count VARs, then nested VAR blocks. Three sequential VARs have depth 1. A DEFINE group with VARs encloses all EVALUATE statements, so a VAR block inside one of them has depth 2. |

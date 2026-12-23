@@ -337,11 +337,11 @@ impl Document {
         Ok(())
     }
 
-    fn analysis_status(&self) -> &'static str {
+    fn analysis_status(&self) -> (&'static str, u64, Option<Vec<Issue>>) {
         match dax_analysis::bindings::check(self.0.arena()) {
-            Ok(()) => "Valid",
-            Err(dax_analysis::InputError::Empty) => "Empty",
-            Err(_) => "Invalid",
+            Ok(()) => ("Valid", self.revision(), None),
+            Err(dax_analysis::InputError::Empty) => ("Empty", self.revision(), None),
+            Err(_) => ("Invalid", self.revision(), Some(self.diagnostics())),
         }
     }
     fn release_analysis(&mut self, revision: u64) -> PyResult<()> {
@@ -507,8 +507,10 @@ impl Document {
         self.0
             .apply_edits(&batch)
             .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
-        self.1.take();
-        self.2.take();
+        if self.revision() != revision {
+            self.1.take();
+            self.2.take();
+        }
         Ok(())
     }
     fn references(&self) -> Vec<Reference<'_>> {

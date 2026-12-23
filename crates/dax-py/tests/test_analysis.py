@@ -110,6 +110,29 @@ def test_analysis_selection_and_parallel_offsets():
             dax.analyze_arrow(values, fields)
 
 
+def test_analysis_captures_status_revision_and_diagnostics_together():
+    doc = dax.Document("1")
+    handle = doc._handle
+
+    class Interleaved:
+        def analysis_status(self):
+            result = handle.analysis_status()
+            handle.update("F(" if handle.is_valid else "1")
+            return result
+
+        def __getattr__(self, key):
+            return getattr(handle, key)
+
+    doc._handle = Interleaved()
+    analysis = doc.analysis()
+    with pytest.raises(dax.DocumentError, match="StaleRevision"):
+        analysis.metrics()
+    diagnostics = doc.diagnostics
+    with pytest.raises(SyntaxError) as error:
+        doc.analysis()
+    assert error.value.diagnostics == diagnostics and doc.is_valid
+
+
 def test_analysis_lifetime():
     doc = dax.Document('EVALUATE {"😀"} EVALUATE {2}', source_kind="Query")
     analysis = doc.analysis()

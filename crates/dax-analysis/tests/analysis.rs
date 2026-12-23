@@ -101,6 +101,10 @@ fn independent_query_outputs_and_uncalled_body() {
     );
     let a = Analysis::new(&doc).unwrap();
     let mut results = doc.root().walk::<Evaluate>();
+    let direct = a.traverse(doc.root(), Parents).unwrap();
+    assert_eq!(direct.edges.len(), 2);
+    assert_eq!(direct.max_chain, Some(0));
+    assert!(a.traverse(doc.root(), Children).unwrap().edges.is_empty());
     assert_eq!(
         a.traverse(*results.next().unwrap(), Above)
             .unwrap()
@@ -122,6 +126,33 @@ fn independent_query_outputs_and_uncalled_body() {
             .reachable
             .contains(&parameter)
     );
+}
+
+#[test]
+fn simultaneous_duplicates_never_select_a_declaration() {
+    use dax_core::syntax::ReferenceUse;
+    let doc = document(
+        "DEFINE VAR b=a VAR a=1 VAR A=2 EVALUATE {VAR a=a RETURN a}",
+        "Query",
+    );
+    let a = Analysis::new(&doc).unwrap();
+    let mut uses = doc.root().walk::<ReferenceUse>();
+    let first = uses.next().unwrap();
+    assert_eq!(first.reference_kind(), dax_core::ReferenceKind::Variable);
+    assert!(first.declaration().is_none());
+    assert_eq!(
+        a.visible(
+            *doc.root()
+                .walk::<dax_core::syntax::Evaluate>()
+                .next()
+                .unwrap()
+        )
+        .unwrap(),
+        [a.declarations()[0].id]
+    );
+    assert!(a.declarations()[3].shadowed.is_none());
+    assert!(uses.next().unwrap().declaration().is_none());
+    assert!(uses.next().unwrap().declaration().is_some());
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::{Cache, Occurrence, key};
 use dax_core::{NodeId, ParseArena};
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -44,9 +45,9 @@ fn edges(uses: &[Occurrence]) -> Vec<Edge> {
 }
 
 // Iterative walks: even a shallow DEFINE section can have a very long chain.
-fn visit(links: &[Vec<usize>], starts: &[usize], direct: bool) -> Vec<bool> {
+fn visit(links: &[Vec<usize>], starts: Range<usize>, direct: bool) -> Vec<bool> {
     let mut seen = vec![false; links.len()];
-    let mut stack = starts.to_vec();
+    let mut stack: Vec<_> = starts.collect();
     while let Some(i) = stack.pop() {
         if !std::mem::replace(&mut seen[i], true) {
             for &next in &links[i] {
@@ -91,13 +92,13 @@ impl Links {
         }
     }
 
-    fn select(&self, roots: &[usize], direction: Direction) -> Vec<bool> {
+    fn select(&self, roots: Range<usize>, direction: Direction) -> Vec<bool> {
         use Direction::*;
         match direction {
             Parents | Above => visit(&self.parents, roots, direction == Parents),
             Children | Below => visit(&self.children, roots, direction == Children),
             Full => {
-                let mut selected = visit(&self.parents, roots, false);
+                let mut selected = visit(&self.parents, roots.clone(), false);
                 for (a, b) in selected.iter_mut().zip(visit(&self.children, roots, false)) {
                     *a |= b;
                 }
@@ -174,8 +175,8 @@ impl Links {
         (cycles.into_iter().map(|i| self.ids[i]).collect(), chain)
     }
 
-    fn report(&self, edges: &[Edge], roots: &[usize], direction: Direction) -> Graph {
-        let selected = self.select(roots, direction);
+    fn report(&self, edges: &[Edge], roots: Range<usize>, direction: Direction) -> Graph {
+        let selected = self.select(roots.clone(), direction);
         let reachable: Vec<_> = self
             .ids
             .iter()
@@ -186,8 +187,8 @@ impl Links {
         let edges = edges
             .iter()
             .filter(|e| match direction {
-                Direction::Parents => roots.iter().any(|&i| self.ids[i] == e.owner),
-                Direction::Children => roots.iter().any(|&i| self.ids[i] == e.target),
+                Direction::Parents => roots.contains(&self.positions[e.owner as usize]),
+                Direction::Children => roots.contains(&self.positions[e.target as usize]),
                 _ => keep(e.owner) && keep(e.target),
             })
             .cloned()
@@ -221,10 +222,10 @@ impl Cache {
                 .map(|d| d.id)
                 .chain(outputs.iter().map(|o| o.id))
                 .collect();
-            let roots: Vec<_> = (declarations.len()..ids.len()).collect();
+            let roots = declarations.len()..ids.len();
             let edges = edges(self.occurrences(tree, source));
             let links = Links::new(ids, declarations.len(), &edges);
-            let selected = links.select(&roots, Direction::Above);
+            let selected = links.select(roots, Direction::Above);
             let reachable = links
                 .ids
                 .iter()
@@ -258,11 +259,10 @@ impl Cache {
         if let Some(&i) = links.positions.get(root as usize)
             && i != usize::MAX
         {
-            return links.report(&graph.edges, &[i], direction);
+            return links.report(&graph.edges, i..i + 1, direction);
         }
         if Some(node) == tree.root() {
-            let roots: Vec<_> = (links.declarations..links.ids.len()).collect();
-            return links.report(&graph.edges, &roots, direction);
+            return links.report(&graph.edges, links.declarations..links.ids.len(), direction);
         }
         // An expression is a temporary output. Include only direct uses
         // in this selection, not the initializers of nested declarations.
@@ -298,6 +298,6 @@ impl Cache {
         let mut ids = links.ids.clone();
         let i = ids.len();
         ids.push(root);
-        Links::new(ids, links.declarations, &edges).report(&edges, &[i], direction)
+        Links::new(ids, links.declarations, &edges).report(&edges, i..i + 1, direction)
     }
 }
