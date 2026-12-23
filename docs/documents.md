@@ -57,12 +57,17 @@ Walk `Call` (`"CallExpression"` in TS) and index `arguments` with Rust
 has a single use: `T[X]`, with qualifier `T` and member `[X]`. Neither part
 nor the suffix is another use. `references()` returns detached records.
 
+For local dependency traversal, ownership and measurements, open
+[analysis](analysis.md) on this document instead of reparsing selections.
+
 In `VAR x = 1 RETURN F(x)`, walking the call for uses still resolves `x` to
 the enclosing `Variable` declaration, visible after its initializer. A local
 parameter is a `Variable` use; `@p` is an external `Parameter` use. A dotted
 call is a function candidate, not a resolved dependency. Walk `Function`
 (`"FunctionDefinition"` in TS) and inspect `body.parameters`, parameter
-hints, defaults, and the lambda body without reparsing fragments.
+hints, defaults, and the lambda body without reparsing fragments. Unlike
+ordinary VARs, `DEFINE VAR`s are visible throughout the query, including
+earlier initializers. A standalone `'x'` can refer to `x`; `x[C]` cannot.
 
 For queries, walk Rust `syntax::Query`, Python `syntax.Query`, or TS
 `"QueryCompilationUnit"`. Its `statements` iterator includes recovered unknown

@@ -57,6 +57,59 @@ def test_shared_graph():
             assert g["edges"][0]["sites"] == [0, 1, 2]
 
 
+def test_arrow_matches_detached_scalar_facts():
+    import pyarrow as pa
+    fields = "outputs declarations occurrences edges cycles reachable max_chain calls max_scope_depth references".split()
+    for kind in ("Expression", "Query", "UdfBody"):
+        inputs = [None, "", "  ", "// comment", "/*", '/*😀*/ F(', 'EVALUATE {1} EVALUATE {']
+        for file in ("analysis", "graph", "metrics"):
+            for line in (fixtures / f"{file}.tsv").read_text(encoding="utf8").splitlines():
+                entry, source, *_ = line.split("\t")
+                if entry == kind:
+                    inputs.append(source)
+        expected = []
+        for source in inputs:
+            row = dict.fromkeys(fields)
+            row.update(status="null", diagnostics=[])
+            if source is not None:
+                doc = dax.Document(source, source_kind=kind)
+                try:
+                    a = doc.analysis()
+                except SyntaxError as e:
+                    row.update(status="invalid", diagnostics=e.diagnostics)
+                else:
+                    if a is None:
+                        row.update(status="empty")
+                    else:
+                        row.update(status="valid", diagnostics=doc.diagnostics, outputs=a.outputs(),
+                                   declarations=a.declarations(), occurrences=a.occurrences(), **a.graph())
+                        row.update({k: v for k, v in a.metrics().items() if k in fields})
+            expected.append(row)
+        for dtype in [pa.string(), pa.large_string(), pa.string_view()]:
+            values = pa.array(["skip", *inputs], type=dtype).slice(1)
+            for data in [values, pa.chunked_array([values[:4], values[4:]])]:
+                report = dax.analyze_arrow(data, fields, kind)
+                report.validate(full=True)
+                assert report.to_pylist() == expected
+
+
+def test_analysis_selection_and_parallel_offsets():
+    import pyarrow as pa
+    values = pa.array([None, "1", "(", "VAR a=1 RETURN a+a+a"] * 1100)
+    metrics = dax.analyze_arrow(values, ["calls", "variables"])
+    assert metrics.type.names == ["status", "diagnostics", "calls", "variables"]
+    assert metrics.field("variables").to_pylist() == [None, 0, None, 1] * 1100
+    report = dax.analyze_arrow(values, ["edges", "occurrences", "reachable"])
+    report.validate(full=True)
+    assert report[1].as_py()["edges"] == []
+    assert report[2].as_py()["edges"] is None
+    assert report[-1].as_py()["edges"][0]["sites"] == [0, 1, 2]
+    assert report.to_pylist() == report[:4].to_pylist() * 1100
+    for fields in ([], ["bad"], ["calls", "calls"]):
+        with pytest.raises(ValueError):
+            dax.analyze_arrow(values, fields)
+
+
 def test_analysis_lifetime():
     doc = dax.Document('EVALUATE {"😀"} EVALUATE {2}', source_kind="Query")
     analysis = doc.analysis()

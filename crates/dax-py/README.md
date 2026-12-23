@@ -44,6 +44,11 @@ values = pa.array([source, None])
 assert dax.rename_references_arrow(values, "Measure", "Tax", "VAT")[0].as_py() == updated
 ```
 
+For [local analysis](../../docs/analysis.md) in a source build, use
+`Document(source).analysis()` or `analyze_arrow(values, ["calls", "edges"])`.
+The analysis column reports null inputs via `status="null"` rather than
+nulling the parent struct; it has no scalar one-shot alias.
+
 `validate_arrow`, `extract_references_arrow`, `strip_comments_arrow` and
 `rename_references_arrow` take **one string column**, not an entire table.
 They use checked, zero-copy Arrow C Data import and export newly built result

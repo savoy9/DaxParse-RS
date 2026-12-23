@@ -12,6 +12,7 @@ use dax_core::{
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::{borrow::Cow, sync::Arc};
+pub(super) mod analysis;
 
 fn structure(columns: Vec<(&str, ArrayRef)>, nulls: Option<NullBuffer>) -> StructArray {
     let (fields, arrays): (Vec<_>, Vec<_>) = columns
