@@ -3,9 +3,11 @@
 //! join keys within a revision, never handles accepted by another analysis.
 use dax_core::{Document, NodeId, NodeKind, ParseArena, Severity, TextSpan, TokenKind, TokenState};
 use std::sync::OnceLock;
+mod graph;
 mod scope;
 use dax_core::DocumentError;
 use dax_core::syntax::{NodeView, bindings::checked_id};
+pub use graph::{Direction, Edge, Graph};
 pub use scope::{Declaration, Occurrence};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,6 +68,7 @@ mod cache {
     pub struct Cache {
         pub(super) outputs: OnceLock<Vec<Output>>,
         pub(super) scope: OnceLock<scope::Scope>,
+        pub(super) graph: OnceLock<graph::Index>,
     }
 }
 use cache::Cache;
@@ -124,6 +127,25 @@ impl<'a> Analysis<'a> {
         self.cache.occurrences(self.doc.arena(), self.doc.source())
     }
 
+    /// All relationships, with reachability measured from all outputs.
+    pub fn graph(&self) -> &Graph {
+        self.cache.graph(self.doc.arena(), self.doc.source())
+    }
+
+    /// Select one family. Expression roots retain the original lexical context.
+    pub fn traverse(
+        &self,
+        root: NodeView<'_>,
+        direction: Direction,
+    ) -> Result<Graph, DocumentError> {
+        Ok(self.cache.traverse(
+            self.doc.arena(),
+            self.doc.source(),
+            checked_id(self.doc, root)?,
+            direction,
+        ))
+    }
+
     /// Visible declaration IDs at entry to this node, in source order.
     pub fn visible(&self, at: NodeView<'_>) -> Result<Vec<u32>, DocumentError> {
         Ok(self.cache.visible(
@@ -145,6 +167,17 @@ pub mod bindings {
     }
     pub use super::cache::Cache;
 
+    pub fn direction(value: &str) -> Option<Direction> {
+        use Direction::*;
+        Some(match value {
+            "parents" => Parents,
+            "children" => Children,
+            "above" => Above,
+            "below" => Below,
+            "full" => Full,
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]

@@ -164,6 +164,40 @@ type SpanPair = (u32, u32);
 type Proposal = (u32, u32, String, Option<SpanPair>);
 
 #[derive(IntoPyObject)]
+struct Edge {
+    owner: u32,
+    target: u32,
+    sites: Vec<u32>,
+}
+
+#[derive(IntoPyObject)]
+struct Graph {
+    edges: Vec<Edge>,
+    cycles: Vec<u32>,
+    reachable: Vec<u32>,
+    max_chain: Option<u32>,
+}
+
+impl From<dax_analysis::Graph> for Graph {
+    fn from(g: dax_analysis::Graph) -> Self {
+        Self {
+            edges: g
+                .edges
+                .into_iter()
+                .map(|e| Edge {
+                    owner: e.owner,
+                    target: e.target,
+                    sites: e.sites,
+                })
+                .collect(),
+            cycles: g.cycles,
+            reachable: g.reachable,
+            max_chain: g.max_chain,
+        }
+    }
+}
+
+#[derive(IntoPyObject)]
 struct Declaration<'a> {
     id: u32,
     kind: String,
@@ -315,20 +349,66 @@ impl Document {
         Ok(())
     }
     fn declarations(&self, revision: u64) -> PyResult<Vec<Declaration<'_>>> {
-        Ok(self.index(revision)?.declarations(self.0.arena(), self.source()).iter().map(|d| {
-            let (start, length) = self.span(d.span);
-            Declaration { id: d.id, kind: format!("{:?}",d.kind), name: &d.name, qualifier: d.qualifier.as_deref(), start, length, shadowed: d.shadowed }
-        }).collect())
+        Ok(self
+            .index(revision)?
+            .declarations(self.0.arena(), self.source())
+            .iter()
+            .map(|d| {
+                let (start, length) = self.span(d.span);
+                Declaration {
+                    id: d.id,
+                    kind: format!("{:?}", d.kind),
+                    name: &d.name,
+                    qualifier: d.qualifier.as_deref(),
+                    start,
+                    length,
+                    shadowed: d.shadowed,
+                }
+            })
+            .collect())
     }
     fn occurrences(&self, revision: u64) -> PyResult<Vec<Occurrence<'_>>> {
-        Ok(self.index(revision)?.occurrences(self.0.arena(), self.source()).iter().map(|u| {
-            let (start, length) = self.span(u.span);
-            Occurrence { owner: u.owner, target: u.target, ambiguous: u.ambiguous, kind: reference_kind(u.kind), name: &u.name, qualifier: u.qualifier.as_deref(), start, length, argument: u.argument }
-        }).collect())
+        Ok(self
+            .index(revision)?
+            .occurrences(self.0.arena(), self.source())
+            .iter()
+            .map(|u| {
+                let (start, length) = self.span(u.span);
+                Occurrence {
+                    owner: u.owner,
+                    target: u.target,
+                    ambiguous: u.ambiguous,
+                    kind: reference_kind(u.kind),
+                    name: &u.name,
+                    qualifier: u.qualifier.as_deref(),
+                    start,
+                    length,
+                    argument: u.argument,
+                }
+            })
+            .collect())
     }
     fn visible(&self, revision: u64, id: u32) -> PyResult<Vec<u32>> {
         let at = self.checked_node(revision, id)?;
-        Ok(self.index(revision)?.visible(self.0.arena(), self.source(), at))
+        Ok(self
+            .index(revision)?
+            .visible(self.0.arena(), self.source(), at))
+    }
+    fn graph(&self, revision: u64) -> PyResult<Graph> {
+        Ok(self
+            .index(revision)?
+            .graph(self.0.arena(), self.source())
+            .clone()
+            .into())
+    }
+    fn traverse(&self, revision: u64, id: u32, direction: &str) -> PyResult<Graph> {
+        let at = self.checked_node(revision, id)?;
+        let direction = dax_analysis::bindings::direction(direction)
+            .ok_or_else(|| PyValueError::new_err("invalid direction"))?;
+        Ok(self
+            .index(revision)?
+            .traverse(self.0.arena(), self.source(), at, direction)
+            .into())
     }
     fn outputs(&self, revision: u64) -> PyResult<Vec<(u32, u32, u32)>> {
         self.check_revision(revision)?;

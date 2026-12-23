@@ -463,6 +463,29 @@ function analysisRows<T>(w: Uint32Array, width: number, decode: (i: number) => T
 
 let analysisKey: (doc: DaxDocument, node: NodeView) => number;
 
+export type Direction = 'parents' | 'children' | 'above' | 'below' | 'full';
+export interface Graph {
+    edges: { owner: number; target: number; sites: number[] }[];
+    cycles: number[];
+    reachable: number[];
+    maxChain?: number;
+}
+
+function readGraph(w: Uint32Array): Graph {
+    let i = header + 3;
+    const take = (count: number) => {
+        const values = Array.from(w.subarray(i, i + count));
+        i += count;
+        return values;
+    };
+    const cycles = take(w[4]), reachable = take(w[5]), edges = [];
+    while (i < w[0]) {
+        const owner = w[i++], target = w[i++], count = w[i++];
+        edges.push({owner, target, sites: take(count)});
+    }
+    return {edges, cycles, reachable, maxChain: w[3] === 0xffffffff ? undefined : w[3]};
+}
+
 class Analysis {
     readonly #doc: DaxDocument;
     readonly #revision: number;
@@ -486,6 +509,12 @@ class Analysis {
     }
     visible(at: NodeView): number[] {
         return Array.from(this.#handle.visible(analysisKey(this.#doc, at)));
+    }
+    graph(): Graph { return readGraph(reply(this.#handle.graph())); }
+    traverse(root: NodeView, direction: Direction = 'above'): Graph {
+        const handle = this.#handle, id = analysisKey(this.#doc, root);
+        if (typeof direction !== 'string') throw new TypeError('Expected a direction');
+        return readGraph(reply(checked(() => handle.traverse(id, direction))));
     }
     outputs(): (Span & { id: number })[] {
         const w = this.#handle.outputs();

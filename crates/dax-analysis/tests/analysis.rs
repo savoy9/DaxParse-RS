@@ -1,4 +1,4 @@
-use dax_analysis::Analysis;
+use dax_analysis::{Analysis, Direction::*};
 use dax_core::{Document, DocumentError, ParseOptions, SourceKind, syntax::Call};
 
 fn document(source: &str, kind: &str) -> Document {
@@ -16,6 +16,85 @@ fn document(source: &str, kind: &str) -> Document {
         },
     )
     .unwrap()
+}
+
+#[test]
+fn shared_graph_cases() {
+    for line in include_str!("../../../fixtures/graph.tsv").lines() {
+        let [kind, source, chain, reached, cyclic, edges] =
+            line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let doc = document(source, kind);
+        let a = Analysis::new(&doc).unwrap();
+        let g = a.graph();
+        assert_eq!(g.max_chain, chain.parse().ok(), "{source}");
+        assert_eq!(
+            [g.reachable.len(), g.cycles.len(), g.edges.len()],
+            [reached, cyclic, edges].map(|v| v.parse().unwrap()),
+            "{source}"
+        );
+        for e in &g.edges {
+            for &i in &e.sites {
+                let u = &a.occurrences()[i as usize];
+                assert_eq!((u.owner, u.target), (e.owner, Some(e.target)));
+            }
+        }
+    }
+}
+
+#[test]
+fn families_exclude_cousins_and_retain_outer_captures() {
+    use dax_core::syntax::Variable;
+    let doc = document(
+        "VAR a=1 VAR b=a+a+a VAR cousin=a VAR c=b RETURN F(c) + cousin",
+        "Expression",
+    );
+    let a = Analysis::new(&doc).unwrap();
+    let b = *doc.root().walk::<Variable>().nth(1).unwrap();
+    let parents = a.traverse(b, Parents).unwrap();
+    assert_eq!(parents.edges[0].sites, [0, 1, 2]);
+    assert_eq!(a.traverse(b, Children).unwrap().edges.len(), 1);
+    assert_eq!(a.traverse(b, Below).unwrap().edges.len(), 2);
+    let full = a.traverse(b, Full).unwrap();
+    assert_eq!(full.edges.len(), 3);
+    assert!(!full.reachable.contains(&a.declarations()[2].id));
+    let call = *doc.root().walk::<Call>().next().unwrap();
+    assert_eq!(a.traverse(call, Above).unwrap().max_chain, Some(2));
+    assert_eq!(
+        a.traverse(doc.snapshot().root(), Full),
+        Err(DocumentError::ForeignDocument)
+    );
+}
+
+#[test]
+fn independent_query_outputs_and_uncalled_body() {
+    use dax_core::syntax::{Evaluate, Lambda};
+    let doc = document(
+        "DEFINE VAR a=1 VAR b=a FUNCTION F=(x)=>x EVALUATE {a} EVALUATE {b}",
+        "Query",
+    );
+    let a = Analysis::new(&doc).unwrap();
+    let mut results = doc.root().walk::<Evaluate>();
+    assert_eq!(
+        a.traverse(*results.next().unwrap(), Above)
+            .unwrap()
+            .max_chain,
+        Some(0)
+    );
+    assert_eq!(
+        a.traverse(*results.next().unwrap(), Above)
+            .unwrap()
+            .max_chain,
+        Some(1)
+    );
+    let lambda = *doc.root().walk::<Lambda>().next().unwrap();
+    let parameter = a.declarations()[3].id;
+    assert!(!a.graph().reachable.contains(&parameter));
+    assert!(
+        a.traverse(lambda, Above)
+            .unwrap()
+            .reachable
+            .contains(&parameter)
+    );
 }
 
 #[test]

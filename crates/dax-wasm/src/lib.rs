@@ -355,16 +355,48 @@ impl DaxDocument {
     pub fn release_analysis(&mut self) {
         self.analysis.take();
     }
+    pub fn graph(&mut self) -> usize {
+        self.wire.graph(
+            self.analysis
+                .get_or_init(Default::default)
+                .graph(&self.arena, self.buffer.source()),
+        )
+    }
+    pub fn traverse(&mut self, id: u32, direction: &str) -> Result<usize, String> {
+        let direction = dax_analysis::bindings::direction(direction).ok_or("invalid direction")?;
+        Ok(self
+            .wire
+            .graph(&self.analysis.get_or_init(Default::default).traverse(
+                &self.arena,
+                self.buffer.source(),
+                node(id),
+                direction,
+            )))
+    }
     pub fn declarations(&mut self) -> usize {
         let text = self.buffer.text();
-        self.wire.declarations(self.analysis.get_or_init(Default::default).declarations(&self.arena, text.source), text)
+        self.wire.declarations(
+            self.analysis
+                .get_or_init(Default::default)
+                .declarations(&self.arena, text.source),
+            text,
+        )
     }
     pub fn occurrences(&mut self) -> usize {
         let text = self.buffer.text();
-        self.wire.occurrences(self.analysis.get_or_init(Default::default).occurrences(&self.arena, text.source), text)
+        self.wire.occurrences(
+            self.analysis
+                .get_or_init(Default::default)
+                .occurrences(&self.arena, text.source),
+            text,
+        )
     }
     pub fn visible(&self, at: u32) -> Vec<u32> {
-        self.analysis.get_or_init(Default::default).visible(&self.arena, self.buffer.source(), node(at))
+        self.analysis.get_or_init(Default::default).visible(
+            &self.arena,
+            self.buffer.source(),
+            node(at),
+        )
     }
     pub fn outputs(&mut self) -> Vec<u32> {
         let text = self.buffer.text();

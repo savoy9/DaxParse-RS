@@ -29,11 +29,24 @@ test('visibility at the destination', () => {
     assert.equal(inner.shadowed, outer.id);
     assert.deepEqual(a.visible(top), [outer.id]);
     assert.deepEqual(a.visible(f), [inner.id]);
+    assert.equal(a.traverse(f, 'parents').edges[0].target, inner.id);
+    assert.equal(a.traverse(f).maxChain, 1);
     assert.throws(() => a.visible(fork.root), {code: 'ForeignDocument'});
     doc.update('1');
     assert.throws(() => doc.analysis().visible(top), {code: 'StaleRevision'});
     doc.free();
     fork.free();
+});
+
+test('shared graph cases', () => {
+    for (const line of fixture('graph')) {
+        const [sourceKind, source, chain, ...counts] = line.split('\t');
+        const doc = new DaxDocument(source, {sourceKind}), g = doc.analysis().graph();
+        assert.equal(g.maxChain, chain === '-' ? undefined : Number(chain));
+        assert.deepEqual([g.reachable.length, g.cycles.length, g.edges.length], counts.map(Number));
+        if (source.includes('a+a+a')) assert.deepEqual(g.edges[0].sites, [0,1,2]);
+        doc.free();
+    }
 });
 
 test('analysis lifetime and whole-document rejection', () => {

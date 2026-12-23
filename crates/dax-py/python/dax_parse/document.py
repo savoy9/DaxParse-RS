@@ -205,3 +205,9 @@ class _Analysis:
 
     def visible(self, at):
         return self._doc._handle.visible(self._revision, self._key(at))
+
+    def graph(self):
+        return self._doc._handle.graph(self._revision)
+
+    def traverse(self, root, direction="above"):
+        return self._doc._handle.traverse(self._revision, self._key(root), direction)

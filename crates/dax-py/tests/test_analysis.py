@@ -29,11 +29,24 @@ def test_visibility():
     top, f = doc.root.walk(Call)
     assert inner["shadowed"] == outer["id"]
     assert a.visible(top) == [outer["id"]] and a.visible(f) == [inner["id"]]
+    assert a.traverse(f, "parents")["edges"][0]["target"] == inner["id"]
+    assert a.traverse(f)["max_chain"] == 1
     with pytest.raises(dax.DocumentError, match="ForeignDocument"):
         a.visible(doc.snapshot().root)
     doc.update("1")
     with pytest.raises(dax.DocumentError, match="StaleRevision"):
         doc.analysis().visible(top)
+
+
+def test_shared_graph():
+    for line in (fixtures / "graph.tsv").read_text(encoding="utf8").splitlines():
+        kind, source, chain, reached, cyclic, edges = line.split("\t")
+        a = dax.Document(source, source_kind=kind).analysis()
+        g = a.graph()
+        assert g["max_chain"] == (None if chain == "-" else int(chain))
+        assert [len(g[k]) for k in ("reachable", "cycles", "edges")] == list(map(int, (reached, cyclic, edges)))
+        if "a+a+a" in source:
+            assert g["edges"][0]["sites"] == [0, 1, 2]
 
 
 def test_analysis_lifetime():
