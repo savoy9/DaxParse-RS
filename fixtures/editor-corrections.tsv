@@ -7,6 +7,8 @@ Expression	VAR x=1 /* keep */\r\n F(x,	0	VAR x=1 /* keep */\r\n RETURN F(x,
 Expression	VAR x = SUM(S[A] RETURN x	1	-
 Expression	VAR x=1	0	-
 Expression	VAR x=1 RETRUN x	0	-
+Expression	VAR x=1 ()	0	-
+Expression	VAR x=1 x	0	VAR x=1 RETURN x
 Expression	F(a b)	0	-
 Expression	F(G(1	0	-
 Expression	COUNTROWS('Sales)	0	-

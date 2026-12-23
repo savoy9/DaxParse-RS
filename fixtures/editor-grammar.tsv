@@ -24,5 +24,8 @@ Query	|	0	DEFINE EVALUATE	Expression
 Query	DEFINE |	0	MPARAMETER ENTITY FUNCTION	Expression
 Query	EVALUATE {1} ORDER BY [X] |	1	ASC DESC START	DEFINE
 Query	EVALUATE {1} ORDER |	0	BY	START
+Query	EVALUATE 1 WITH VISUAL SHAPE AXIS x BLANKS |	1	FIRST LAST	Expression
+Query	DEFINE MEASURE T|	0	BracketedMember	=
+Expression	1 + VAR x |	0	=	Expression
 UdfBody	(x: |	0	SCALAR ANYVAL	Expression
 UdfBody	(x) |	0	=>	Expression

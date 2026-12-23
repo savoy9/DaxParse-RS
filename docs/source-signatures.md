@@ -113,6 +113,9 @@ export declare class DaxDocument {
     get source(): string;
     get root(): NodeView;
     tokenAt(offset: number): TokenView;
+    cursor(offset: number): Cursor;
+    explain(index: number, group?: boolean): Explanation;
+    correction(index: number): Proposal | Refusal;
     snapshot(): DaxDocument;
     free(): void;
     update(source: string): void;
@@ -128,6 +131,59 @@ export declare class DaxDocument {
 }
 export interface DaxDocument extends Disposable {
 }
+declare const confidence: readonly ["Complete", "Partial", "Unavailable"];
+declare const slots: readonly [undefined, "Present", "Omitted", "Missing", "Recovered"];
+export interface Fact<T> {
+    confidence: typeof confidence[number];
+    value: T;
+}
+export interface ActiveCall {
+    callee: Span;
+    position: number;
+    slot?: typeof slots[number];
+}
+export interface Expected {
+    role: string;
+    spelling?: string;
+}
+export interface Expectations {
+    canTerminate: boolean;
+    items: Expected[];
+}
+declare const resolutions: readonly ["Local", "External", "Ambiguous", "Unknown"];
+export interface Definition {
+    kind: typeof resolutions[number];
+    span?: Span;
+}
+export interface Explanation {
+    observed: Span;
+    related?: Span;
+    hint: string;
+    expected: Fact<Expectations>;
+    grouped: number[];
+}
+export interface Refusal {
+    reason: string;
+    span: Span;
+}
+declare class Proposal {
+    #private;
+    readonly changes: readonly Readonly<TextEdit>[];
+    private constructor();
+    apply(doc: DaxDocument): void;
+}
+export type { Proposal };
+declare class Cursor {
+    #private;
+    neighbors(): [TokenView | undefined, TokenView | undefined];
+    calls(): Fact<ActiveCall[]>;
+    expectations(): Fact<Expectations>;
+    visible(): Fact<Span[]>;
+    definition(): Fact<Definition>;
+    references(): Fact<Span[]>;
+    rename(name: string): Proposal | Refusal;
+}
+export type { Cursor };
 export interface Declaration extends Span {
     id: number;
     kind: string;
@@ -492,6 +548,7 @@ from typing import Literal, NamedTuple, Optional, Protocol, Sequence, TypedDict,
 
 import pyarrow as pa
 from .syntax import DocumentError as DocumentError, Edit, NodeView, Token
+from .editor import Cursor, Explanation, Proposal, Refusal
 
 class _Options(NamedTuple):
     source_kind: str
@@ -502,6 +559,9 @@ class Document:
     @property
     def root(self) -> NodeView: ...
     def token_at(self, offset: int) -> Token: ...
+    def cursor(self, offset: int) -> Cursor: ...
+    def explain(self, index: int, *, group: bool = ...) -> Explanation: ...
+    def correction(self, index: int) -> Union[Proposal, Refusal]: ...
     def references(self) -> list[_Reference]: ...
     def analysis(self) -> Optional[_Analysis]: ...
     def __init__(self, source: str, *, source_kind: str = ..., allow_leading_equals: bool = ...,

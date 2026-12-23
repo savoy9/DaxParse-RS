@@ -193,10 +193,15 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
                 stack.push((t.kind, id, previous, 0));
             }
             K::CloseParenToken | K::CloseBraceToken => {
-                let Some((kind, ..)) = stack.pop() else {
+                let Some((kind, open, ..)) = stack.pop() else {
                     return unavailable();
                 };
                 if (kind == K::OpenParenToken) != (t.kind == K::CloseParenToken) {
+                    return unavailable();
+                }
+                // Recovery can attach a skipped call's closer to an outer list.
+                // Its apparent remaining slots no longer have a reliable identity.
+                if tree.token_parent(open) != tree.token_parent(id) {
                     return unavailable();
                 }
             }
@@ -221,7 +226,14 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
             return unavailable();
         };
         match tree.nodes[parent.index()].kind {
-            N::ArgumentList => result.value.push(call(tree, parent, pos)),
+            N::ArgumentList => {
+                let list = tree.children(parent);
+                let close = tree.tokens[list.last().unwrap().token().unwrap().index()];
+                if close.state != TokenState::Missing && close.span.start < byte {
+                    return unavailable();
+                }
+                result.value.push(call(tree, parent, pos));
+            }
             N::SkippedTokens | N::UnknownStatement => {
                 result.confidence = Confidence::Partial;
                 if let Some(t) = prev.filter(|t| t.kind == K::IdentifierToken) {

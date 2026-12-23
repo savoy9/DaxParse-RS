@@ -1,5 +1,7 @@
 //! Standalone so the identical driver can link either revision of dax-core.
-use dax_core::{ParseArena, ParseOptions, SourceKind, parse_into, validate_into};
+use dax_core::{
+    ParseArena, ParseOptions, ReducedReferences, SourceKind, parse_into, validate_into,
+};
 use std::{hint::black_box, time::Instant};
 
 fn main() {
@@ -16,12 +18,15 @@ fn main() {
             ..Default::default()
         };
         let mut tree = ParseArena::default();
-        for validate in [false, true] {
+        let mut refs = ReducedReferences::default();
+        for mode in 0..3 {
             for _ in 0..2 {
                 let start = Instant::now();
                 for _ in 0..count {
-                    if validate {
-                        black_box(validate_into(black_box(&source), options, &mut tree));
+                    if mode == 2 {
+                        black_box(refs.extract(black_box(&source), options, &mut tree).count());
+                    } else if mode == 1 {
+                        validate_into(black_box(&source), options, &mut tree);
                     } else {
                         black_box(parse_into(black_box(&source), options, &mut tree));
                     }

@@ -174,8 +174,21 @@ pub fn correction(
                         && candidate.return_expression(n).is_some_and(|id| {
                             let range = candidate.trimmed_span(id);
                             range.start == body.start
-                                && range.end() >= body.end()
+                                && range.end() == body.end()
                                 && candidate.nodes[id.index()].kind != N::MissingExpression
+                                && candidate
+                                    .descendant_nodes_and_tokens(id, false)
+                                    .filter_map(|c| c.token())
+                                    .map(|t| candidate.tokens[t.index()])
+                                    .any(|t| {
+                                        t.state == TokenState::Terminated
+                                            && (t.kind.is_identifier()
+                                                || t.kind.is_literal()
+                                                || matches!(
+                                                    t.kind,
+                                                    K::TotalKeyword | K::OpenBraceToken
+                                                ))
+                                    })
                                 && !candidate.skipped.iter().any(|(_, run)| {
                                     let s = candidate.nodes[run.index()].full_span;
                                     s.start < body.end() && s.end() > body.start
