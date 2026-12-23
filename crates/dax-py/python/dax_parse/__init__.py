@@ -97,6 +97,13 @@ def validate_arrow(array, source_kind="Expression"):
     return _map(array, _native.validate_arrow, source_kind)
 
 
+def analyze_arrow(array, fields, source_kind="Expression"):
+    """Return status, diagnostics and selected metrics or local facts per row."""
+    if isinstance(fields, (str, bytes)):
+        raise TypeError("expected a sequence of field names")
+    return _map(array, _native.analyze_arrow, source_kind, list(fields))
+
+
 def extract_references(source, source_kind="Expression"):
     """Return syntax-only references in source order, with UTF-16 spans."""
     return _native.extract_references(source, source_kind)

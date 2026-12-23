@@ -28,6 +28,10 @@ try {
 }
 ```
 
+For [local analysis](../../docs/analysis.md) in a source build, use
+`doc.analysis()` and select `metrics()`, `occurrences()` or `graph()`.
+`release()` drops the shared analysis indexes without freeing `doc`.
+
 For one-shot calls use `parse` (validity and diagnostics), `validate`,
 `references`, `lex` (tokens including EOF and lexer diagnostics), `syntaxFacts`
 (first token), `stripComments`, `quoteTableName`, `quoteBracketedName`,

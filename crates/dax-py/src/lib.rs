@@ -57,6 +57,7 @@ fn options(kind: &str) -> PyResult<ParseOptions> {
 }
 
 enum Operation<'a> {
+    Analysis(ParseOptions, &'a [String]),
     Validate(ParseOptions),
     References(ParseOptions),
     Strip,
@@ -71,6 +72,7 @@ impl Operation<'_> {
         base: usize,
     ) -> Result<ArrayData, String> {
         match self {
+            Self::Analysis(opts, fields) => report::analysis::rows(rows, *opts, fields),
             Self::Validate(opts) => report::validate_rows(rows, *opts),
             Self::References(opts) => report::reference_rows(rows, *opts, bytes),
             Self::Strip => {
@@ -342,6 +344,8 @@ fn strip_comments(source: String) -> PyResult<String> {
 mod _native {
     #[pymodule_export]
     use super::report::Document;
+    #[pymodule_export]
+    use super::report::analysis::analyze_arrow;
     #[pymodule_export]
     use super::report::{
         diagnostic_catalog, diagnostic_locations, extract_references, extract_references_arrow,

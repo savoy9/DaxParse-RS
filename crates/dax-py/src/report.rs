@@ -12,6 +12,7 @@ use dax_core::{
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::{borrow::Cow, sync::Arc};
+pub(super) mod analysis;
 
 fn structure(columns: Vec<(&str, ArrayRef)>, nulls: Option<NullBuffer>) -> StructArray {
     let (fields, arrays): (Vec<_>, Vec<_>) = columns
@@ -153,6 +154,7 @@ pub(super) struct Issue {
 pub(super) struct Document(
     dax_core::Document,
     std::sync::OnceLock<Option<LineIndex<'static>>>,
+    std::sync::OnceLock<Box<dax_analysis::bindings::Cache>>,
 );
 
 use super::views::{self, node, node_key, token, token_key};
@@ -162,9 +164,72 @@ struct Cursor(views::Cursor);
 type SpanPair = (u32, u32);
 type Proposal = (u32, u32, String, Option<SpanPair>);
 
+#[derive(IntoPyObject)]
+struct Edge {
+    owner: u32,
+    target: u32,
+    sites: Vec<u32>,
+}
+
+#[derive(IntoPyObject)]
+struct Graph {
+    edges: Vec<Edge>,
+    cycles: Vec<u32>,
+    reachable: Vec<u32>,
+    max_chain: Option<u32>,
+}
+
+impl From<dax_analysis::Graph> for Graph {
+    fn from(g: dax_analysis::Graph) -> Self {
+        Self {
+            edges: g
+                .edges
+                .into_iter()
+                .map(|e| Edge {
+                    owner: e.owner,
+                    target: e.target,
+                    sites: e.sites,
+                })
+                .collect(),
+            cycles: g.cycles,
+            reachable: g.reachable,
+            max_chain: g.max_chain,
+        }
+    }
+}
+
+#[derive(IntoPyObject)]
+struct Declaration<'a> {
+    id: u32,
+    kind: String,
+    name: &'a str,
+    qualifier: Option<&'a str>,
+    start: u32,
+    length: u32,
+    shadowed: Option<u32>,
+}
+
+#[derive(IntoPyObject)]
+struct Occurrence<'a> {
+    owner: u32,
+    target: Option<u32>,
+    ambiguous: bool,
+    kind: &'static str,
+    name: &'a str,
+    qualifier: Option<&'a str>,
+    start: u32,
+    length: u32,
+    argument: Option<u32>,
+}
+
 pyo3::import_exception!(dax_parse, DocumentError);
 
 impl Document {
+    fn index(&self, revision: u64) -> PyResult<&dax_analysis::bindings::Cache> {
+        self.check_revision(revision)?;
+        Ok(self.2.get_or_init(Default::default))
+    }
+
     fn check_revision(&self, revision: u64) -> PyResult<()> {
         if self.0.revision() != revision {
             return Err(DocumentError::new_err("StaleRevision"));
@@ -223,7 +288,7 @@ impl Document {
             ..options(kind)?
         };
         dax_core::Document::parse(source, opts)
-            .map(|d| Self(d, Default::default()))
+            .map(|d| Self(d, Default::default(), Default::default()))
             .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))
     }
 
@@ -261,14 +326,107 @@ impl Document {
     }
 
     fn snapshot(&self) -> Self {
-        Self(self.0.snapshot(), Default::default())
+        Self(self.0.snapshot(), Default::default(), Default::default())
     }
     fn update(&mut self, source: String) -> PyResult<()> {
         self.0
             .update(source)
             .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))?;
         self.1.take();
+        self.2.take();
         Ok(())
+    }
+
+    fn analysis_status(&self) -> (&'static str, u64, Option<Vec<Issue>>) {
+        match dax_analysis::bindings::check(self.0.arena()) {
+            Ok(()) => ("Valid", self.revision(), None),
+            Err(dax_analysis::InputError::Empty) => ("Empty", self.revision(), None),
+            Err(_) => ("Invalid", self.revision(), Some(self.diagnostics())),
+        }
+    }
+    fn release_analysis(&mut self, revision: u64) -> PyResult<()> {
+        self.check_revision(revision)?;
+        self.2.take();
+        Ok(())
+    }
+    fn metrics(&self, revision: u64) -> PyResult<std::collections::BTreeMap<&'static str, u32>> {
+        let m = self.index(revision)?.metrics(self.0.arena());
+        Ok(metric_fields(m).into_iter().collect())
+    }
+    fn declarations(&self, revision: u64) -> PyResult<Vec<Declaration<'_>>> {
+        Ok(self
+            .index(revision)?
+            .declarations(self.0.arena(), self.source())
+            .iter()
+            .map(|d| {
+                let (start, length) = self.span(d.span);
+                Declaration {
+                    id: d.id,
+                    kind: format!("{:?}", d.kind),
+                    name: &d.name,
+                    qualifier: d.qualifier.as_deref(),
+                    start,
+                    length,
+                    shadowed: d.shadowed,
+                }
+            })
+            .collect())
+    }
+    fn occurrences(&self, revision: u64) -> PyResult<Vec<Occurrence<'_>>> {
+        Ok(self
+            .index(revision)?
+            .occurrences(self.0.arena(), self.source())
+            .iter()
+            .map(|u| {
+                let (start, length) = self.span(u.span);
+                Occurrence {
+                    owner: u.owner,
+                    target: u.target,
+                    ambiguous: u.ambiguous,
+                    kind: reference_kind(u.kind),
+                    name: &u.name,
+                    qualifier: u.qualifier.as_deref(),
+                    start,
+                    length,
+                    argument: u.argument,
+                }
+            })
+            .collect())
+    }
+    fn visible(&self, revision: u64, id: u32) -> PyResult<Vec<u32>> {
+        let at = self.checked_node(revision, id)?;
+        Ok(self
+            .index(revision)?
+            .visible(self.0.arena(), self.source(), at))
+    }
+    fn graph(&self, revision: u64) -> PyResult<Graph> {
+        Ok(self
+            .index(revision)?
+            .graph(self.0.arena(), self.source())
+            .clone()
+            .into())
+    }
+    fn traverse(&self, revision: u64, id: u32, direction: &str) -> PyResult<Graph> {
+        let at = self.checked_node(revision, id)?;
+        let direction = dax_analysis::bindings::direction(direction)
+            .ok_or_else(|| PyValueError::new_err("invalid direction"))?;
+        Ok(self
+            .index(revision)?
+            .traverse(self.0.arena(), self.source(), at, direction)
+            .into())
+    }
+    fn outputs(&self, revision: u64) -> PyResult<Vec<(u32, u32, u32)>> {
+        self.check_revision(revision)?;
+        Ok(self
+            .2
+            .get_or_init(Default::default)
+            .outputs(self.0.arena())
+            .iter()
+            .map(|o| {
+                let (start, length) = self.span(o.span);
+                (o.id, start, length)
+            })
+            .collect())
     }
 
     fn root(&self) -> (u64, u32) {
@@ -349,7 +507,10 @@ impl Document {
         self.0
             .apply_edits(&batch)
             .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
-        self.1.take();
+        if self.revision() != revision {
+            self.1.take();
+            self.2.take();
+        }
         Ok(())
     }
     fn references(&self) -> Vec<Reference<'_>> {
@@ -587,6 +748,20 @@ fn reference_kind(kind: ReferenceKind) -> &'static str {
         ReferenceKind::Variable => "Variable",
         ReferenceKind::Parameter => "Parameter",
     }
+}
+
+fn metric_fields(m: dax_analysis::Metrics) -> [(&'static str, u32); 9] {
+    [
+        ("calls", m.calls),
+        ("max_call_depth", m.max_call_depth),
+        ("max_expression_depth", m.max_expression_depth),
+        ("argument_slots", m.argument_slots),
+        ("supplied", m.supplied),
+        ("omitted", m.omitted),
+        ("references", m.references),
+        ("variables", m.variables),
+        ("max_scope_depth", m.max_scope_depth),
+    ]
 }
 
 fn references<'a, 'src: 'a>(

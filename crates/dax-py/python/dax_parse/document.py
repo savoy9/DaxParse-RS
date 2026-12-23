@@ -2,7 +2,7 @@
 from typing import NamedTuple
 
 from . import _native
-from .syntax import _node, _token, DocumentError, Edit
+from .syntax import _node, _token, DocumentError, Edit, NodeView
 
 
 def _error(code, message, cls=ValueError):
@@ -132,6 +132,17 @@ class Document:
     def references(self):
         return self._handle.references()
 
+    def analysis(self):
+        """Open lazy analysis of this revision, or return None for trivia alone."""
+        status, revision, diagnostics = self._handle.analysis_status()
+        if status == "Empty":
+            return None
+        if status == "Invalid":
+            error = _error("SyntaxRejected", "DAX contains syntax errors", SyntaxError)
+            error.diagnostics = diagnostics
+            raise error
+        return _Analysis(self, revision)
+
     def apply_edits(self, edits):
         revision = self.revision
         batch = []
@@ -162,3 +173,44 @@ class Document:
             raise _error("InvalidInput", "unpaired surrogate") from exc
         except OverflowError as exc:
             raise _error("LimitExceeded", str(exc)) from exc
+
+
+class _Analysis:
+    __slots__ = ("_doc", "_revision")
+
+    def __init__(self, doc, revision):
+        self._doc, self._revision = doc, revision
+
+    def release(self):
+        """Evict this revision's shared indexes; subsequent reads rebuild lazily."""
+        self._doc._handle.release_analysis(self._revision)
+
+    def outputs(self):
+        return [dict(id=i, start=s, length=n)
+                for i, s, n in self._doc._handle.outputs(self._revision)]
+
+    def declarations(self):
+        return self._doc._handle.declarations(self._revision)
+
+    def occurrences(self):
+        return self._doc._handle.occurrences(self._revision)
+
+    def _key(self, node):
+        if not isinstance(node, NodeView):
+            raise TypeError("expected a syntax node")
+        if node._doc is not self._doc:
+            raise DocumentError("ForeignDocument")
+        node._check()
+        return node._id
+
+    def visible(self, at):
+        return self._doc._handle.visible(self._revision, self._key(at))
+
+    def graph(self):
+        return self._doc._handle.graph(self._revision)
+
+    def metrics(self):
+        return self._doc._handle.metrics(self._revision)
+
+    def traverse(self, root, direction="above"):
+        return self._doc._handle.traverse(self._revision, self._key(root), direction)

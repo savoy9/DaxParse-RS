@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 dax-core = { path = "../dax-core", features = ["_bindings"] }
+dax-analysis = { path = "../dax-analysis", features = ["_bindings"] }
 dax-diagnostics = { path = "../dax-diagnostics" }
 wasm-bindgen = "=0.2.130"
 

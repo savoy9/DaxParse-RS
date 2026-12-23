@@ -404,6 +404,15 @@ export class DaxDocument {
     valid(): boolean { return this.#doc.valid(); }
     diagnostics(): Diagnostic[] { return diagnostics(reply(this.#doc.diagnostics()), header); }
     references(): Reference[] { return readReferences(this.#doc); }
+    analysis(): Analysis | undefined {
+        switch (this.#doc.analysis_status()) {
+            case 0: return undefined;
+            case 1: return new Analysis(this);
+            default: throw Object.assign(new SyntaxError('DAX contains syntax errors'), {
+                code: 'SyntaxRejected', diagnostics: this.diagnostics(),
+            });
+        }
+    }
     nodeAtUtf16(offset: number): SyntaxNode {
         const w = reply(checked(() => this.#doc.node_at_utf16(unit(offset))));
         return {
@@ -424,6 +433,106 @@ export class DaxDocument {
 
 export interface DaxDocument extends Disposable {}
 if (Symbol.dispose) DaxDocument.prototype[Symbol.dispose] = DaxDocument.prototype.free;
+
+export interface Declaration extends Span {
+    id: number;
+    kind: string;
+    name: string;
+    qualifier?: string;
+    shadowed?: number;
+}
+export interface Occurrence extends Reference {
+    owner: number;
+    target?: number;
+    ambiguous: boolean;
+    argument?: number;
+}
+
+function analysisRows<T>(w: Uint32Array, width: number, decode: (i: number) => T) {
+    const strings = payload(w), rows = [];
+    let cursor = 0;
+    for (let i = header; i < w[0]; i += width) {
+        const start = w[i], length = w[i+1], end = w[i+2], q = w[i+3];
+        const name = strings.slice(cursor, end);
+        const qualifier = q === 0xffffffff ? undefined : strings.slice(end, q);
+        cursor = q === 0xffffffff ? end : q;
+        rows.push({start, length, name, qualifier, ...decode(i+4)});
+    }
+    return rows;
+}
+
+let analysisKey: (doc: DaxDocument, node: NodeView) => number;
+
+const directions = ['parents', 'children', 'above', 'below', 'full'] as const;
+export type Direction = typeof directions[number];
+export interface Graph {
+    edges: { owner: number; target: number; sites: number[] }[];
+    cycles: number[];
+    reachable: number[];
+    maxChain?: number;
+}
+
+function readGraph(w: Uint32Array): Graph {
+    let i = header + 3;
+    const take = (count: number) => {
+        const values = Array.from(w.subarray(i, i + count));
+        i += count;
+        return values;
+    };
+    const cycles = take(w[4]), reachable = take(w[5]), edges = [];
+    while (i < w[0]) {
+        const owner = w[i++], target = w[i++], count = w[i++];
+        edges.push({owner, target, sites: take(count)});
+    }
+    return {edges, cycles, reachable, maxChain: w[3] === 0xffffffff ? undefined : w[3]};
+}
+
+class Analysis {
+    readonly #doc: DaxDocument;
+    readonly #revision: number;
+    constructor(doc: DaxDocument) {
+        this.#doc = doc;
+        this.#revision = doc.revision;
+    }
+    get #handle(): wasm.DaxDocument {
+        if (this.#doc.revision !== this.#revision) throw coded(new Error('Stale analysis'), 'StaleRevision');
+        return native(this.#doc);
+    }
+    release(): void { this.#handle.release_analysis(); }
+    declarations(): Declaration[] {
+        const w = reply(this.#handle.declarations());
+        return analysisRows(w, 8, i => ({kind: label(w[i], w[i+1]), id: w[i+2], shadowed: w[i+3] || undefined}));
+    }
+    occurrences(): Occurrence[] {
+        const w = reply(this.#handle.occurrences());
+        return analysisRows(w, 9, i => ({kind: refKinds[w[i]], owner: w[i+1], target: w[i+2] || undefined,
+            ambiguous: !!w[i+3], argument: w[i+4] === 0xffffffff ? undefined : w[i+4]}));
+    }
+    visible(at: NodeView): number[] {
+        return Array.from(this.#handle.visible(analysisKey(this.#doc, at)));
+    }
+    graph(): Graph { return readGraph(reply(this.#handle.graph())); }
+    metrics() {
+        const [calls, maxCallDepth, maxExpressionDepth, argumentSlots, supplied, omitted,
+            references, variables, maxScopeDepth] = this.#handle.metrics();
+        return {calls, maxCallDepth, maxExpressionDepth, argumentSlots, supplied, omitted,
+            references, variables, maxScopeDepth};
+    }
+    traverse(root: NodeView, direction: Direction = 'above'): Graph {
+        const handle = this.#handle, id = analysisKey(this.#doc, root);
+        if (!directions.includes(direction)) {
+            const message = `Expected a traversal direction: ${directions.join(', ')}`;
+            throw coded(typeof direction === 'string' ? new RangeError(message) : new TypeError(message), 'InvalidOptions');
+        }
+        return readGraph(reply(checked(() => handle.traverse(id, direction))));
+    }
+    outputs(): (Span & { id: number })[] {
+        const w = this.#handle.outputs();
+        const rows = [];
+        for (let i = 0; i < w.length; i += 3) rows.push({ id: w[i], start: w[i+1], length: w[i+2] });
+        return rows;
+    }
+}
 
 class LiveView {
     readonly #revision: number;
@@ -534,6 +643,14 @@ function first<T>(items: Iterable<T>): T | undefined {
 
 type Filter<K> = K extends NamedKind ? { name?: string } : { name?: never };
 class LiveNode extends Editable {
+    static {
+        analysisKey = (doc, node) => {
+            if (!(node instanceof LiveNode)) throw new TypeError('Expected a syntax node');
+            if (node.doc !== doc) throw coded(new Error('Foreign syntax node'), 'ForeignDocument');
+            node.check();
+            return node.id;
+        };
+    }
     readonly #data: Uint32Array;
     /** @internal */
     constructor(doc: DaxDocument, id: number, kind: string, w: Uint32Array) {

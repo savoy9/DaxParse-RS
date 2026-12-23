@@ -4,7 +4,8 @@
 [Syntax compatibility](compatibility.md) · [Binding signatures](signatures.md)
 
 This guide describes the released packages except for the explicitly marked
-[source-build diagnostics](#diagnostic-details-unreleased).
+[source-build diagnostics](#diagnostic-details-unreleased). For unreleased
+features see [documents](documents.md) and [local analysis](analysis.md).
 
 Choose **Rust** to walk or transform a complete syntax tree, **TypeScript**
 for a browser or Node editor, or **Python** to check a column of formulas.

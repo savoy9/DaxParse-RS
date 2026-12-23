@@ -13,6 +13,7 @@ class Document:
     def root(self) -> NodeView: ...
     def token_at(self, offset: int) -> Token: ...
     def references(self) -> list[_Reference]: ...
+    def analysis(self) -> Optional[_Analysis]: ...
     def __init__(self, source: str, *, source_kind: str = ..., allow_leading_equals: bool = ...,
                  max_depth: int = ..., strict: bool = ...) -> None: ...
     @property
@@ -67,6 +68,53 @@ class _Reference(TypedDict):
     start: int
     length: int
 
+class _Output(_Span):
+    id: int
+
+class _Declaration(_Output):
+    kind: str
+    name: str
+    qualifier: Optional[str]
+    shadowed: Optional[int]
+
+class _Occurrence(_Reference):
+    owner: int
+    target: Optional[int]
+    ambiguous: bool
+    argument: Optional[int]
+
+class _Edge(TypedDict):
+    owner: int
+    target: int
+    sites: list[int]
+
+class _Graph(TypedDict):
+    edges: list[_Edge]
+    cycles: list[int]
+    reachable: list[int]
+    max_chain: Optional[int]
+
+class _Metrics(TypedDict):
+    calls: int
+    max_call_depth: int
+    max_expression_depth: int
+    argument_slots: int
+    supplied: int
+    omitted: int
+    references: int
+    variables: int
+    max_scope_depth: int
+
+class _Analysis:
+    def outputs(self) -> list[_Output]: ...
+    def declarations(self) -> list[_Declaration]: ...
+    def occurrences(self) -> list[_Occurrence]: ...
+    def visible(self, at: NodeView) -> list[int]: ...
+    def graph(self) -> _Graph: ...
+    def traverse(self, root: NodeView, direction: Literal["parents", "children", "above", "below", "full"] = ...) -> _Graph: ...
+    def metrics(self) -> _Metrics: ...
+    def release(self) -> None: ...
+
 class _Array(Protocol):
     def __arrow_c_array__(self, requested_schema: object = ...) -> object: ...
 
@@ -91,6 +139,10 @@ def rename_references(
     *, qualifier: Optional[str] = ...,
 ) -> str: ...
 
+@overload
+def analyze_arrow(array: _Array, fields: Sequence[str], source_kind: str = ...) -> pa.StructArray: ...
+@overload
+def analyze_arrow(array: _Stream, fields: Sequence[str], source_kind: str = ...) -> pa.ChunkedArray: ...
 @overload
 def validate_arrow(array: _Array, source_kind: str = ...) -> pa.StructArray: ...
 @overload

@@ -17,8 +17,10 @@ fn variable_uses_resolve_to_exact_declarations_in_lexical_order() {
         ),
         (
             "DEFINE VAR X = 1 EVALUATE F(VAR x = X + 1 VAR X = x RETURN X, x, @X, X(), 'X', [X], X[C])",
-            &[0, 1, 2, 0],
+            &[0, 1, 2, 0, 0],
         ),
+        ("DEFINE VAR a=b VAR b=3 EVALUATE {a}", &[1, 0]),
+        ("EVALUATE {VAR a=b VAR b=3 RETURN a}", &[0]),
         (
             "DEFINE VAR X = 1 FUNCTION F = (x: INT64 = X, y = x) => X + y EVALUATE X",
             &[0, 1, 1, 2, 0],

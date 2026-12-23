@@ -22,7 +22,8 @@ pub struct Reference<'a> {
     pub kind: ReferenceKind,
     /// The name node, including the qualifier for `T[X]`, excluding call arguments.
     pub node: NodeId,
-    /// The lexical VAR or lambda parameter declaration for a Variable use.
+    /// The lexical VAR or lambda parameter declaration for a Variable use,
+    /// unless simultaneous DEFINE declarations make the target ambiguous.
     /// Other kinds (including external `@` parameters) are not bound here.
     pub declaration: Option<NodeId>,
     pub name: Cow<'a, str>,
@@ -74,9 +75,14 @@ impl Pending {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Local {
+    pub(crate) declaration: Option<NodeId>,
+}
+
 #[derive(Default)]
 pub(crate) struct Scope {
-    inline: [Option<(TextSpan, NodeId)>; 16],
+    inline: [(TextSpan, Local); 16],
     pub(crate) len: usize,
     // Index only overflow entries so large DEFINE lists don't turn quadratic.
     spill: Vec<Binding>,
@@ -85,7 +91,7 @@ pub(crate) struct Scope {
 
 struct Binding {
     name: TextSpan,
-    id: NodeId,
+    local: Local,
     hash: usize,
     previous: usize,
 }
@@ -97,9 +103,15 @@ impl Scope {
         })
     }
 
-    pub(crate) fn bind(&mut self, name: TextSpan, source: &str, id: NodeId) {
+    pub(crate) fn bind_query(&mut self, name: TextSpan, source: &str, id: NodeId) {
+        let unique = self.lookup(name.text(source), source).is_none();
+        self.bind(name, source, unique.then_some(id));
+    }
+
+    pub(crate) fn bind(&mut self, name: TextSpan, source: &str, declaration: Option<NodeId>) {
+        let local = Local { declaration };
         if self.len < self.inline.len() {
-            self.inline[self.len] = Some((name, id));
+            self.inline[self.len] = (name, local);
         } else {
             if self.spill.len() == self.heads.len() {
                 self.heads.resize((2 * self.heads.len()).max(32), 0);
@@ -114,7 +126,7 @@ impl Scope {
             let previous = core::mem::replace(&mut self.heads[bucket], self.spill.len() + 1);
             self.spill.push(Binding {
                 name,
-                id,
+                local,
                 hash,
                 previous,
             });
@@ -131,7 +143,7 @@ impl Scope {
         self.len = len;
     }
 
-    pub(crate) fn lookup(&self, name: &str, source: &str) -> Option<NodeId> {
+    pub(crate) fn lookup(&self, name: &str, source: &str) -> Option<Local> {
         if self.len == 0 {
             return None;
         }
@@ -144,7 +156,7 @@ impl Scope {
             while link != 0 {
                 let entry = &self.spill[link - 1];
                 if entry.hash == hash && matches(entry.name) {
-                    return Some(entry.id);
+                    return Some(entry.local);
                 }
                 link = entry.previous;
             }
@@ -152,10 +164,7 @@ impl Scope {
         self.inline[..self.len.min(self.inline.len())]
             .iter()
             .rev()
-            .find_map(|entry| {
-                let (key, id) = (*entry)?;
-                matches(key).then_some(id)
-            })
+            .find_map(|&(key, local)| matches(key).then_some(local))
     }
 }
 
@@ -171,6 +180,12 @@ pub struct ReferenceCursor {
 }
 
 impl ReferenceCursor {
+    /// At the last yielded use, would a standalone table spelling bind locally?
+    #[cfg(feature = "_bindings")]
+    pub fn captures(&self, name: &str, source: &str) -> bool {
+        self.scope.lookup(name, source).is_some()
+    }
+
     /// Only declarations within `root` participate in binding.
     fn from_root(root: Option<NodeId>) -> Self {
         Self {
@@ -212,6 +227,18 @@ impl ReferenceCursor {
         tree: &ParseArena,
         source: &'src str,
     ) -> Option<Reference<'src>> {
+        self.advance_with::<false>(tree, source, |_, _, _| {})
+    }
+
+    // Expose the same activation events to the optional scope index. The
+    // ordinary cursor doesn't compute shadowing or visibility intervals.
+    #[inline(always)]
+    pub fn advance_with<'src, const TRACE: bool>(
+        &mut self,
+        tree: &ParseArena,
+        source: &'src str,
+        mut activated: impl FnMut(NodeId, Option<NodeId>, TextSpan),
+    ) -> Option<Reference<'src>> {
         let mut next = self.next.take();
         loop {
             let Some(node) = next.take() else {
@@ -223,7 +250,24 @@ impl ReferenceCursor {
                         let name = tree.declaration(id).unwrap().name.token().unwrap();
                         let t = tree.tokens[name.index()];
                         if t.state != TokenState::Missing {
-                            self.scope.bind(t.span, source, id);
+                            if TRACE {
+                                let declaration = tree.nodes[id.index()];
+                                let mut block = tree.nodes[declaration.parent.unwrap().index()];
+                                if declaration.kind == N::Parameter {
+                                    block = tree.nodes[block.parent.unwrap().index()];
+                                }
+                                activated(
+                                    id,
+                                    self.scope
+                                        .lookup(t.span.text(source), source)
+                                        .and_then(|l| l.declaration),
+                                    TextSpan::bounds(
+                                        declaration.full_span.end(),
+                                        block.full_span.end(),
+                                    ),
+                                );
+                            }
+                            self.scope.bind(t.span, source, Some(id));
                         }
                     }
                     Visit::Leave(len) => self.scope.truncate(len),
@@ -249,7 +293,37 @@ impl ReferenceCursor {
                 N::VariableExpression | N::LambdaExpression => {
                     self.pending.push(Visit::Leave(self.scope.len))
                 }
-                N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
+                N::DefineSection => {
+                    // Query VARs form one simultaneous group, unlike a RETURN block.
+                    let vars = tree.children(node).iter().filter_map(|c| {
+                        let id = c.node()?;
+                        if tree.nodes[id.index()].kind != N::QueryVariableDefinition {
+                            return None;
+                        }
+                        let name = tree.children(id)[1].token()?;
+                        let t = tree.tokens[name.index()];
+                        (t.state != TokenState::Missing).then_some((id, t.span))
+                    });
+                    for (id, span) in vars.clone() {
+                        self.scope.bind_query(span, source, id);
+                    }
+                    if TRACE {
+                        for (id, span) in vars {
+                            if self
+                                .scope
+                                .lookup(span.text(source), source)
+                                .is_some_and(|l| l.declaration == Some(id))
+                            {
+                                activated(
+                                    id,
+                                    None,
+                                    tree.nodes[tree.root().unwrap().index()].full_span,
+                                );
+                            }
+                        }
+                    }
+                }
+                N::VariableDeclaration | N::Parameter => {
                     self.pending.push(Visit::Bind(node));
                 }
                 N::MeasureDefinition
@@ -370,7 +444,8 @@ impl ParseArena {
     }
 
     /// Expression references in source order, excluding definition names,
-    /// declarations and skipped tokens. VARs become visible after their initializer.
+    /// declarations and skipped tokens. Ordinary VARs become visible after their
+    /// initializer; DEFINE variables are visible throughout the query.
     pub fn references<'tree, 'src: 'tree>(
         &'tree self,
         source: &'src str,
@@ -443,15 +518,14 @@ impl ParseArena {
             match n.kind {
                 N::QualifiedName => Column,
                 N::BracketedName => Measure,
-                N::IdentifierName => {
-                    declaration = scope.lookup(&name, source);
-                    if declaration.is_some() {
+                N::IdentifierName | N::QuotedName => {
+                    if let Some(local) = scope.lookup(&name, source) {
+                        declaration = local.declaration;
                         Variable
                     } else {
                         Table
                     }
                 }
-                N::QuotedName => Table,
                 _ => return None,
             }
         };

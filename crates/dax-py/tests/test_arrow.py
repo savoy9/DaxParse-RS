@@ -82,6 +82,25 @@ def test_rename_targets_only_references_and_preserves_inner_trivia():
         dax.rename_references_arrow(pa.array(["[a]", "1 +"]), "Measure", "a", "b")
 
 
+@pytest.mark.parametrize("kind,source", [
+    ("Expression", "VAR Sales2=1 RETURN COUNTROWS(Sales)"),
+    ("Query", "DEFINE VAR Sales2={1} EVALUATE Sales"),
+    ("UdfBody", "(Sales2) => COUNTROWS(Sales)"),
+])
+def test_table_rename_rejects_local_capture(kind, source):
+    with pytest.raises(ValueError, match="visible local"):
+        dax.rename_references(source, "Table", "Sales", "sales2", kind)
+    with pytest.raises(ValueError, match="row 1.*visible local"):
+        dax.rename_references_arrow(pa.array([None, source]), "Table", "Sales", "sales2", kind)
+
+
+def test_table_rename_allows_qualifiers_and_out_of_scope_locals():
+    source = "VAR Sales2=COUNTROWS(Sales) RETURN Sales[Units]"
+    assert dax.rename_references(source, "Table", "Sales", "Sales2") == (
+        "VAR Sales2=COUNTROWS('Sales2') RETURN 'Sales2'[Units]"
+    )
+
+
 class CapsuleOnly:
     def __init__(self, data):
         self.data = data

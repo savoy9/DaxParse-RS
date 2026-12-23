@@ -1,0 +1,15 @@
+[package]
+name = "dax-analysis"
+version = "0.1.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dax-core = { path = "../dax-core", features = ["_bindings"] }
+
+[features]
+_bindings = []
+
+[lints]
+workspace = true

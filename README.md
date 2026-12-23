@@ -7,6 +7,7 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 | Module | Use |
 |---|---|
 | [`dax-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
+| [`dax-analysis`](docs/analysis.md) | Optional, revision-bound local uses, dependency families and structural metrics (source build) |
 | [`dax-diagnostics`](crates/dax-diagnostics) | Internal source-build helper for shared Python and WASM diagnostic ranges and excerpts |
 | [`dax-wasm`](packages/dax-wasm/README.md) | Typed browser/Node ESM, one-shot operations and reusable `DaxDocument` |
 | [`dax-py`](crates/dax-py/README.md) | CPython 3.9+ stable-ABI wheel, scalar helpers, Arrow columns and PySpark examples |

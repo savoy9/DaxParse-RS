@@ -1,0 +1,7 @@
+Expression	VAR a=1 VAR b=a VAR c=b RETURN c	2	4	0	3
+Expression	VAR a=1 VAR b=a RETURN 42	0	1	0	1
+Expression	VAR a=1 RETURN a+a+a	0	2	0	1
+Query	DEFINE VAR a=b VAR b=a EVALUATE {a}	-	3	2	3
+Query	DEFINE VAR a=b VAR b=a VAR c=a EVALUATE {1}	0	1	2	3
+Query	DEFINE VAR a=1 VAR b=a FUNCTION F=(x)=>x EVALUATE {a} EVALUATE {b}	1	4	0	4
+Query	DEFINE FUNCTION F=()=>F() EVALUATE {F()}	-	2	1	2

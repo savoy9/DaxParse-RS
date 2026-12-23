@@ -8,6 +8,7 @@ use alloc::{borrow::Cow, string::String};
 #[derive(Default)]
 pub struct ReducedReferences {
     scope: Scope,
+    query_vars: Vec<(TextSpan, NodeId)>,
     levels: Vec<usize>,
     pub(super) names: Vec<Option<TextSpan>>,
     pub(super) skipping: bool,
@@ -74,14 +75,39 @@ impl ReducedReferences {
     pub(super) fn reduce(&mut self, source: &str, kind: N) {
         self.nodes += 1;
         match kind {
-            N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
+            N::QueryVariableDefinition => {
+                if let Some(span) = self.names.pop().unwrap() {
+                    self.query_vars
+                        .push((span, NodeId::new(self.nodes - 1).unwrap()));
+                }
+            }
+            N::VariableDeclaration | N::Parameter => {
                 if let Some(span) = self.names.pop().unwrap() {
                     self.scope
-                        .bind(span, source, NodeId::new(self.nodes - 1).unwrap());
+                        .bind(span, source, Some(NodeId::new(self.nodes - 1).unwrap()));
                 }
             }
             N::LambdaExpression | N::VariableExpression => {
                 self.scope.truncate(self.levels.pop().unwrap())
+            }
+            N::DefineSection if !self.query_vars.is_empty() => {
+                // Bind the whole group at once, after nested blocks have
+                // resolved their own uses. This also handles repeated names.
+                for (span, id) in self.query_vars.drain(..) {
+                    self.scope.bind_query(span, source, id);
+                }
+                for r in &mut self.records {
+                    if r.kind == ReferenceKind::Table {
+                        let name = match r.name {
+                            Value::Source(span) => span.text(source),
+                            Value::Decoded(span) => span.text(&self.decoded),
+                        };
+                        if let Some(local) = self.scope.lookup(name, source) {
+                            r.declaration = local.declaration;
+                            r.kind = ReferenceKind::Variable;
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -123,14 +149,23 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 qualifier = Some(out.value(self.source, head));
                 out.value(self.source, tokens[1])
             }
-            N::IdentifierName => {
+            N::IdentifierName | N::QuotedName => {
+                let value = if kind == N::IdentifierName {
+                    Value::Source(head.span)
+                } else {
+                    out.value(self.source, head)
+                };
                 if category == ReferenceKind::Table && out.scope.len != 0 {
-                    declaration = out.scope.lookup(head.span.text(self.source), self.source);
-                    if declaration.is_some() {
+                    let name = match value {
+                        Value::Source(span) => span.text(self.source),
+                        Value::Decoded(span) => span.text(&out.decoded),
+                    };
+                    if let Some(local) = out.scope.lookup(name, self.source) {
+                        declaration = local.declaration;
                         category = ReferenceKind::Variable;
                     }
                 }
-                Value::Source(head.span)
+                value
             }
             _ => out.value(self.source, head),
         };
