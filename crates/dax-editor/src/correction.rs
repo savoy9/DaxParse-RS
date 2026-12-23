@@ -39,6 +39,7 @@ pub fn correction(
         return refuse(Reason::Unsupported);
     };
     let t = tree.tokens[id.index()];
+    let mut omission = None;
     let (repair, at, insert) = match d.code {
         D::ReturnExpected => {
             let Some(gap) = result_gap(tree, i) else {
@@ -62,8 +63,20 @@ pub fn correction(
             let Some(parent) = tree.token_parent(id) else {
                 return refuse(Reason::Unverified);
             };
-            // A binary tail admits an earlier split. Nested lists may also
-            // exchange commas/closers. Limit proof to unbroken simple lists.
+            let list = tree.children(parent);
+            if tree.nodes[parent.index()].kind == N::ArgumentList
+                && let [.., comma, arg, _] = list
+                && comma.token().is_some_and(|c| {
+                    let token = tree.tokens[c.index()];
+                    token.kind == K::CommaToken && token.span.end() == d.span.start
+                })
+                && let Some(expr) = arg.node().and_then(|a| tree.expression(a))
+                && tree.nodes[expr.index()].kind == N::MissingExpression
+            {
+                omission = Some(expr);
+            }
+            // F(-1 may also be F()-1. An enclosing list can claim the
+            // comma instead, even without an enclosing pair of delimiters.
             if !matches!(
                 tree.nodes[parent.index()].kind,
                 N::ArgumentList
@@ -71,17 +84,19 @@ pub fn correction(
                     | N::TableConstructorExpression
                     | N::RowConstructorExpression
             ) || tree.descendant_nodes(parent, true).any(|n| {
-                matches!(
-                    tree.nodes[n.index()].kind,
-                    N::BinaryExpression
-                        | N::MembershipExpression
-                        | N::MissingExpression
-                        | N::SkippedTokens
-                        | N::ArgumentList
-                        | N::TableConstructorExpression
-                        | N::RowConstructorExpression
-                        | N::VariableExpression
-                )
+                Some(n) != omission
+                    && matches!(
+                        tree.nodes[n.index()].kind,
+                        N::BinaryExpression
+                            | N::PrefixUnaryExpression
+                            | N::MembershipExpression
+                            | N::MissingExpression
+                            | N::SkippedTokens
+                            | N::ArgumentList
+                            | N::TableConstructorExpression
+                            | N::RowConstructorExpression
+                            | N::VariableExpression
+                    )
             }) || tree.ancestors(parent).any(|n| {
                 matches!(
                     tree.nodes[n.index()].kind,
@@ -89,6 +104,11 @@ pub fn correction(
                         | N::TableConstructorExpression
                         | N::RowConstructorExpression
                         | N::ParenthesizedExpression
+                        | N::ParameterList
+                        | N::OrderByClause
+                        | N::StartAtClause
+                        | N::VisualGroupClause
+                        | N::VisualTotalClause
                 )
             }) {
                 return refuse(Reason::AmbiguousPlacement);
@@ -148,6 +168,17 @@ pub fn correction(
                 .any(|n| {
                     candidate.nodes[n.index()].kind == tree.nodes[p.index()].kind
                         && candidate.trimmed_span(n).start == open
+                        && (omission.is_none()
+                            || (candidate.children(n).len() == tree.children(p).len()
+                                && candidate
+                                    .children(n)
+                                    .iter()
+                                    .rev()
+                                    .nth(1)
+                                    .and_then(|c| c.node())
+                                    .is_some_and(|arg| {
+                                        candidate.nodes[arg.index()].kind == N::OmittedArgument
+                                    })))
                         && candidate
                             .children(n)
                             .last()
@@ -197,7 +228,7 @@ pub fn correction(
                 })
         }
     };
-    if !restored || !preserved(tree, &candidate, i, at, delta, exposed) {
+    if !restored || !preserved(tree, &candidate, i, at, delta, exposed, omission) {
         return refuse(Reason::Unverified);
     }
     Ok(Ok(vec![Change {
@@ -213,6 +244,7 @@ fn preserved(
     at: u32,
     delta: u32,
     exposed: Option<TextSpan>,
+    omission: Option<NodeId>,
 ) -> bool {
     let shifted = |p: u32| if p < at { p } else { p + delta };
     // Require the same ordered diagnostic stream outside the repaired region,
@@ -220,6 +252,8 @@ fn preserved(
     // skipped tokens can acquire new diagnostics.
     let mut expected = old.diagnostics.iter().enumerate().filter_map(|(i, d)| {
         if i == index
+            || (d.code == D::ExpressionExpected
+                && omission.is_some_and(|n| old.diagnostic_owners[i] == Owner::Node(n)))
             || exposed.is_some_and(|r| at <= d.span.start && shifted(d.span.end()) <= r.end())
         {
             return None;

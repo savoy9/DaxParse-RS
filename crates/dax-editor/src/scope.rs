@@ -1,6 +1,6 @@
 use super::*;
 use dax_analysis::Declaration;
-use dax_core::{NodeId, ReferenceKind};
+use dax_core::{DiagnosticOwner, NodeId, ReferenceKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Definition {
@@ -49,6 +49,86 @@ impl Scope<'_> {
                 .is_some_and(|t| self.tree.tokens[t.index()].state == TokenState::Terminated)
     }
 
+    // A skipped or rejected declaration never enters the index. Its absence
+    // does not prove a later spelling is external or belongs to an outer VAR.
+    fn uncertain_name(&self, pos: u32, name: Option<&str>) -> bool {
+        let tree = self.tree;
+        if tree.diagnostics.is_empty() {
+            return false;
+        }
+        let matches = |t: &dax_core::Token| {
+            name.is_none_or(|s| t.value_text(self.source).eq_ignore_ascii_case(s))
+        };
+        for &owner in &tree.diagnostic_owners {
+            let DiagnosticOwner::Token(token) = owner else {
+                continue;
+            };
+            let Some(id) = tree.token_parent(token) else {
+                continue;
+            };
+            let node = tree.nodes[id.index()];
+            if !matches!(
+                node.kind,
+                N::VariableDeclaration | N::Parameter | N::QueryVariableDefinition
+            ) || tree.declaration(id).and_then(|d| d.name.token()) != Some(token)
+            {
+                continue;
+            }
+            let t = &tree.tokens[token.index()];
+            let block = tree.ancestors(id).find(|p| {
+                matches!(
+                    tree.nodes[p.index()].kind,
+                    N::VariableExpression | N::LambdaExpression | N::QueryCompilationUnit
+                )
+            });
+            if node.kind != N::QueryVariableDefinition
+                && (pos < node.full_span.end()
+                    || block.is_none_or(|p| pos > tree.nodes[p.index()].full_span.end()))
+            {
+                continue;
+            }
+            // The parser retains a rejected spelling before synthesizing
+            // the zero-width declaration token at the same source gap.
+            let spelling = tree.tokens[..=token.index()]
+                .iter()
+                .rev()
+                .take_while(|v| v.span.start >= t.span.start)
+                .find(|v| v.span.length != 0 && v.kind.is_identifier());
+            if name.is_none() || spelling.is_none_or(matches) {
+                return true;
+            }
+        }
+        tree.skipped.iter().any(|&(_, run)| {
+            let span = tree.nodes[run.index()].full_span;
+            if span.start > pos {
+                return false;
+            }
+            let has_var = tree.children(run).windows(2).any(|pair| {
+                pair[0]
+                    .token()
+                    .is_some_and(|t| tree.tokens[t.index()].kind == K::VarKeyword)
+                    && pair[1]
+                        .token()
+                        .is_some_and(|t| matches(&tree.tokens[t.index()]))
+            });
+            if !has_var {
+                return false;
+            }
+            if let Some(parent) = tree.trivia_owner(run).and_then(|id| tree.token_parent(id))
+                && let Some(block) = tree.ancestors_and_self(parent).find(|p| {
+                    matches!(
+                        tree.nodes[p.index()].kind,
+                        N::VariableExpression | N::LambdaExpression | N::EvaluateStatement
+                    )
+                })
+                && tree.nodes[block.index()].full_span.end() < pos
+            {
+                return false;
+            }
+            true
+        })
+    }
+
     fn visible(&self, pos: u32) -> Fact<Vec<TextSpan>> {
         // Skipped text can extend beyond a synthetic RETURN and therefore
         // beyond its block. Only trust locals already active at the run.
@@ -58,26 +138,24 @@ impl Scope<'_> {
             .iter()
             .map(|(_, id)| self.tree.nodes[id.index()].full_span)
             .find(|r| r.start <= pos && pos <= r.end());
-        let active = self.cache.visible_at(
-            self.tree,
-            self.source,
-            skipped.map_or(pos, |r| r.start),
-            skipped.is_some() || pos as usize == self.source.len(),
-        );
+        let gap = skipped.map_or(pos, |r| r.start);
+        let active = self.cache.visible_at(self.tree, self.source, gap, true);
+        let uncertain = self.uncertain_name(gap, None);
         let mut value = Vec::new();
         let mut ids = active.into_iter().peekable();
         let mut confidence = Confidence::Complete;
         for d in self.declarations() {
             if ids.peek() == Some(&d.id) {
                 ids.next();
-                if self.established(d) {
+                if self.established(d) && !(uncertain && self.uncertain_name(gap, Some(&d.name))) {
                     value.push(d.span)
                 } else {
                     confidence = Confidence::Partial
                 }
             }
         }
-        if skipped.is_some()
+        if uncertain
+            || skipped.is_some()
             || self.tree.nodes.iter().any(|n| {
                 local(n.kind)
                     && n.contains_recovery
@@ -106,7 +184,11 @@ impl Scope<'_> {
             .iter()
             .find(|r| contains(r.span))
         {
-            result = if r.ambiguous {
+            result = if matches!(r.kind, ReferenceKind::Variable | ReferenceKind::Table)
+                && self.uncertain_name(r.span.start, Some(&r.name))
+            {
+                Definition::Unknown
+            } else if r.ambiguous {
                 Definition::Ambiguous
             } else if let Some(target) = r.target {
                 decls
@@ -142,35 +224,45 @@ impl Scope<'_> {
                 value: vec![],
             };
         };
-        let d = self.declarations().iter().find(|d| d.span == span).unwrap();
+        let (ordinal, d) = self
+            .declarations()
+            .iter()
+            .enumerate()
+            .find(|(_, d)| d.span == span)
+            .unwrap();
+        let interval = self.cache.visibility(self.tree, self.source, ordinal);
+        let in_scope = |p| interval.is_some_and(|s| s.start <= p && p <= s.end());
         let uses = self.cache.occurrences(self.tree, self.source);
         let mut confidence = Confidence::Complete;
-        if uses
-            .iter()
-            .any(|r| r.ambiguous && r.name.eq_ignore_ascii_case(&d.name))
+        if interval.is_none()
+            || uses.iter().any(|r| {
+                r.ambiguous && in_scope(r.span.start) && r.name.eq_ignore_ascii_case(&d.name)
+            })
             || self.tree.nodes.iter().any(|n| {
                 matches!(
                     n.kind,
                     N::SkippedTokens | N::UnknownStatement | N::MissingExpression
-                )
+                ) && in_scope(n.full_span.start)
             })
             || self.tree.tokens.iter().any(|t| {
                 matches!(
                     t.state,
                     TokenState::Unterminated | TokenState::TerminalRecovery
-                )
+                ) && in_scope(t.span.start)
             })
         {
             confidence = Confidence::Partial;
         }
-        Fact {
-            confidence,
-            value: uses
-                .iter()
-                .filter(|r| r.target == Some(d.id))
-                .map(|r| r.span)
-                .collect(),
+        let mut value = Vec::new();
+        for r in uses.iter().filter(|r| r.target == Some(d.id)) {
+            if r.kind == ReferenceKind::Variable && self.uncertain_name(r.span.start, Some(&r.name))
+            {
+                confidence = Confidence::Partial;
+            } else {
+                value.push(r.span);
+            }
         }
+        Fact { confidence, value }
     }
 }
 

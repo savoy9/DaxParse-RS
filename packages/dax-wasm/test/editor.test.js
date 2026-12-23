@@ -78,9 +78,11 @@ function cases(name) {
 }
 
 test('caret gaps', () => {
-    const doc = new DaxDocument('');
+    const expression = new DaxDocument('');
+    const query = new DaxDocument('', {sourceKind: 'Query'});
     try {
-        for (const [marked, confidence, expected] of cases('calls')) {
+        for (const [marked, confidence, expected, kind] of cases('calls')) {
+            const doc = kind === 'Query' ? query : expression;
             const source = marked.replace('|', '');
             doc.update(source);
             const c = doc.cursor(marked.indexOf('|'));
@@ -96,5 +98,5 @@ test('caret gaps', () => {
             doc.update(source);
             assert.throws(() => c.calls(), {code: 'StaleRevision'});
         }
-    } finally { doc.free(); }
+    } finally { expression.free(); query.free(); }
 });

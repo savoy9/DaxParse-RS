@@ -12,5 +12,8 @@ CALCULATE([Revenue], FILTER(Sales, Sales[Amount] > 100), |)	Complete	CALCULATE:2
 F({(1,2),(3,4)}, G("😀,|",3), 4)	Complete	G:0:Present,F:1:Present
 F(G(1,2), /* ,| */ 3)	Complete	F:1:Present
 VAR x = 1 DIVIDE(x, |)	Partial	DIVIDE:1:-
+VAR x=1 A.B(x, |)	Partial	A.B:1:-
+EVALUATE F(1 EVALUATE G(|)	Partial	G:0:-	Query
+EVALUATE F(1 EVALUATE G() EVALUATE H(|)	Complete	H:0:-	Query
 VAR x = 1 DIVIDE({x), |	Unavailable	-
 F(1 G(2,3),|4)	Unavailable	-

@@ -32,7 +32,7 @@ Never split a scalar. A detached result describes only the source that produced
 it. Use live tokens for spelling, syntax facts and replacement spans. A snapshot
 is a different owner even if it still has identical text.
 
-`expectations()` observes one non-tree grammar pass over the prefix (641 ns
+`expectations()` observes one non-tree grammar pass over the prefix (1.01 us
 for `SUM(` here). `can_terminate` / `canTerminate` refers to the whole prefix.
 Each item has a role and, for fixed or contextual words and punctuation, a
 spelling. A role without a spelling denotes an open category. Read `confidence`
@@ -46,10 +46,13 @@ delimited names expose a name role. No catalog or intent ranking is involved.
 TypeScript, call them on the cursor). They return source-ordered spans, not
 reusable declaration IDs. A definition is local, external to the lexical
 scope, ambiguous or unknown. A partial inventory is suitable for display only.
+Skipped material in the declaration's scope can make the reference list
+partial even when an individual use is proven. Damage in another statement
+does not affect an ordinary VAR confined to this one.
 Select the spelling at its start, or use the final gap of a name at EOF.
 The scope index shares declaration and reference rules with [analysis](analysis.md);
 strict analysis still rejects broken syntax. First visibility on
-`VAR x = 1 RETURN F(x, ` measured 734 ns, repeated lookup 90 ns.
+`VAR x = 1 RETURN F(x, ` measured 1.17 us, repeated lookup 150 ns.
 
 Ask `explain` for a zero-based index into the **current** raw diagnostics.
 Use the existing [formatters](api.md) for the default message and excerpt.
@@ -57,15 +60,17 @@ The detached explanation separates observed and related ranges, a hint and
 the same prefix expectations. With grouping enabled, `grouped` gives other
 raw indices connected by recovery evidence, not replacements for those rows.
 Two nested missing closers at one gap remain separate. Grouped explanation
-of the missing RETURN in `VAR x=1\r\nF(x)` took 604 ns here.
+of the missing RETURN in `VAR x=1\r\nF(x)` took 971 ns here.
 
-`correction(index)` separately verifies one candidate (1.04 us for the
+`correction(index)` separately verifies one candidate (1.69 us for the
 same input). Inspect `changes` (Rust `changes()`) and accept with `apply(doc)`
 only after confirmation. Applying the immutable batch twice or to a snapshot
 is a caller error. A `Refusal` instead describes a safety decision with a
 reason and range. The verifier is deliberately conservative: simple lists,
-one identifiable skipped result and simple unclosed names, not binary splits,
+one identifiable skipped result and simple unclosed names, not operator splits,
 swallowed punctuation, invented bodies or speculative spelling changes.
+For example, `F(1,` can become `F(1,)` with a verified omitted argument,
+but `F(-1` could mean either `F(-1)` or `F()-1`.
 It reparses with the original options; a restored result can expose errors
 inside previously skipped text, not elsewhere.
 
@@ -74,7 +79,7 @@ Only syntax-valid VARs and parameters qualify. The candidate inventory maps
 all declarations and occurrences by edited spans and source order; a change
 to a previously external binding also refuses the rename. Quoted local uses
 retain their quotes. The same preview/acceptance contract applies. Renaming
-`x` to `amount` in `VAR x=1 RETURN F(x,'x')` took 2.24 us including reparse.
+`x` to `amount` in `VAR x=1 RETURN F(x,'x')` took 3.74 us including reparse.
 
 ## Structural consumers
 
@@ -89,7 +94,7 @@ delimiters nor zero-width missing tokens are offered as real pairs. These
 policies are consumer choices and need no new public tree operations.
 
 On 100 repetitions of `EVALUATE {1,2,3}\n`, a cursor + calls query at byte
-1200 took 41 ns. Traversing all token lengths took 7.04 us in Rust, 1.19 ms
+1200 took 48 ns. Traversing all token lengths took 11.76 us in Rust, 1.19 ms
 in CPython and 0.72 ms in Node (100 iterations, warmed). These binding costs
 include creation of live views, not just native traversal.
 
@@ -105,11 +110,23 @@ See the [Rust](../crates/dax-editor/examples/editor.rs),
 
 Windows x64, Ryzen 9 5950X, rustc 1.100.1 release, `SUM(Sales[Amount])`.
 `cargo run --locked --release -p dax-editor --example cost` (median of 15
-timed batches): warmed reusable lossless parse 129 ns, cold document 498 ns,
-cursor + both neighbors + calls 85 ns, update + calls 272 ns. Cursor + calls
-including conversion: CPython 3.12 `timeit` best of five 2.69 us; Node 22
-WASM (bindgen, no wasm-opt) last two 10k batches 1.17 us. Engineering goals,
-not release gates or end-to-end application latency.
+timed batches, pinned to logical processor 6): warmed reusable lossless
+parse 227 ns, cold document 1,088 ns, cursor + both neighbors + calls 118 ns,
+update + calls 399 ns. The separate 1 us warm parse and local lookup goals
+are engineering targets, not release gates or end-to-end application latency.
+
+Binding medians in microseconds (11 batches of 3,000, same inputs as above,
+including conversion and cursor creation where applicable; optimized WASM):
+
+| Operation | CPython 3.12 | Node 22 |
+| --- | ---: | ---: |
+| Cursor + calls | 4.59 | 0.80 |
+| Update + cursor + calls | 5.88 | 2.15 |
+| Grammar | 15.16 | 13.29 |
+| Warm visibility | 4.67 | 0.93 |
+| Grouped explanation | 13.78 | 11.16 |
+| Correction preview | 7.95 | 6.60 |
+| Rename preview | 18.21 | 12.84 |
 
 For ordinary fast paths, build `dax-core` separately from `825868d` and
 the feature source with `cargo build --locked --release -p dax-core`. Link
@@ -120,12 +137,12 @@ workload. Median paired changes over 61 pairs (positive is slower):
 
 | Input | Lossless | Validation | Reduced references |
 | --- | ---: | ---: | ---: |
-| Short expression above | -0.74% | -1.05% | -2.11% |
-| 100-statement query above | +1.53% | -2.02% | -0.64% |
+| Short expression above | +0.74% | -1.01% | +0.74% |
+| 100-statement query above | +1.57% | -2.52% | -0.99% |
 
 An initial large-parse slowdown above 2% did not reproduce with separately
 built revisions: two further 31-pair rounds gave +1.20% and -1.90%. Host
 load varied; these small differences are not evidence of a speedup. Ordinary
 entry points statically disable the observer and keep reusable buffers.
 The WASM package includes the editor: `wasm-release` plus bindgen and the
-package's Binaryen flags grew from 201,448 to 280,337 bytes (+39.2%).
+package's Binaryen flags grew from 201,448 to 283,011 bytes (+40.5%).

@@ -65,6 +65,24 @@ fn doc(source: &str) -> Document {
 }
 
 #[test]
+fn recovered_gaps_keep_scope_and_confidence() {
+    use dax_editor::Confidence;
+    let d = doc("VAR x=1 RETURN (VAR x=2 RETURN )");
+    let mut e = Editor::new(&d);
+    let c = e.cursor(&d, d.source().find(')').unwrap() as u32).unwrap();
+    let visible = e.visible(&d, &c).unwrap();
+    assert_eq!(visible.value.len(), 1);
+    assert_eq!(visible.value[0].start, 20);
+    let d = doc("VAR 'x'=1 RETURN x");
+    let mut e = Editor::new(&d);
+    let c = e.cursor(&d, 17).unwrap();
+    assert_eq!(e.visible(&d, &c).unwrap().confidence, Confidence::Partial);
+    let d = doc("VAR x=1 F(x)");
+    let c = Editor::new(&d).cursor(&d, 10).unwrap();
+    assert_ne!(c.expectations(&d).unwrap().confidence, Confidence::Complete);
+}
+
+#[test]
 fn rename_proof() {
     use dax_core::{ParseOptions, SourceKind};
     for line in include_str!("../../../fixtures/editor-rename.tsv").lines() {
@@ -230,15 +248,29 @@ fn local_navigation() {
 
 #[test]
 fn gaps() {
-    let mut d = doc("");
-    let mut editor = Editor::new(&d);
+    let mut expression = doc("");
+    let mut query = Document::parse(
+        String::new(),
+        dax_core::ParseOptions {
+            source_kind: dax_core::SourceKind::Query,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut expression_editor = Editor::new(&expression);
+    let mut query_editor = Editor::new(&query);
     for line in include_str!("../../../fixtures/editor-calls.tsv").lines() {
+        let (d, editor) = if line.ends_with("\tQuery") {
+            (&mut query, &mut query_editor)
+        } else {
+            (&mut expression, &mut expression_editor)
+        };
         let mut fields = line.split('\t');
         let marked = fields.next().unwrap().replace("\\r\\n", "\r\n");
         let byte = marked.find('|').unwrap() as u32;
         d.update(marked.replace('|', "")).unwrap();
-        let c = editor.cursor(&d, byte).unwrap();
-        let calls = c.calls(&d).unwrap();
+        let c = editor.cursor(d, byte).unwrap();
+        let calls = c.calls(d).unwrap();
         assert_eq!(
             format!("{:?}", calls.confidence),
             fields.next().unwrap(),
@@ -266,13 +298,13 @@ fn gaps() {
             "{line}"
         );
         for pos in 0..=d.source().len() {
-            let cursor = editor.cursor(&d, pos as u32);
+            let cursor = editor.cursor(d, pos as u32);
             assert_eq!(cursor.is_ok(), d.source().is_char_boundary(pos));
             if let Ok(c) = cursor {
-                let [left, right] = c.neighbors(&d).unwrap();
+                let [left, right] = c.neighbors(d).unwrap();
                 assert!(left.is_none_or(|t| t.span().start < pos as u32));
                 assert!(right.is_none_or(|t| t.span().end() > pos as u32));
-                c.calls(&d).unwrap();
+                c.calls(d).unwrap();
             }
         }
         let other = d.snapshot();
@@ -285,6 +317,6 @@ fn gaps() {
             Err(DocumentError::ForeignDocument)
         ));
         d.update(d.source().into()).unwrap();
-        assert!(matches!(c.neighbors(&d), Err(DocumentError::StaleRevision)));
+        assert!(matches!(c.neighbors(d), Err(DocumentError::StaleRevision)));
     }
 }

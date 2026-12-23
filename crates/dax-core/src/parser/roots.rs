@@ -204,6 +204,9 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 EvaluateKeyword | DefineKeyword => break,
                 _ if self.with_visual() => break,
                 _ => {
+                    if O::ACTIVE && self.kind() == WithKeyword {
+                        self.lookahead_token(VisualKeyword);
+                    }
                     self.recover_progress();
                     continue;
                 }
@@ -216,23 +219,15 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             } else {
                 self.expression();
             }
-            if O::ACTIVE
-                && self.index + 1 == self.eof
-                && recovery::ANNOTATIONS
-                    .iter()
-                    .any(|s| self.text().eq_ignore_ascii_case(s))
-            {
-                self.observer.add(frontier::Expected {
-                    role: "Operator",
-                    spelling: EqualsToken.fixed_text(),
-                });
-            }
             while self.annotation() {
                 let annotation = self.mark();
                 self.eat();
                 self.eat();
                 self.expression();
                 self.finish_fixed::<3>(annotation, N::DefinitionAnnotation);
+            }
+            if O::ACTIVE && self.index + 1 == self.eof && self.annotation_name() {
+                self.lookahead_token(EqualsToken);
             }
             self.words(recovery::ANNOTATIONS);
             self.finish(mark, kind);

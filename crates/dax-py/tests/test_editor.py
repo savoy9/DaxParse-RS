@@ -12,8 +12,9 @@ def cases(name):
 
 
 def test_gaps():
-    doc = Document("")
-    for marked, confidence, expected in cases("calls"):
+    docs = {"Expression": Document(""), "Query": Document("", source_kind="Query")}
+    for marked, confidence, expected, *kind in cases("calls"):
+        doc = docs[kind[0] if kind else "Expression"]
         source = marked.replace("|", "")
         doc.update(source)
         c = doc.cursor(to_utf16(source, marked.index("|")))

@@ -27,12 +27,14 @@ pub(super) const ANNOTATIONS: &[&str] = &[
 ];
 
 impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
-    pub(super) fn annotation(&self) -> bool {
+    pub(super) fn annotation_name(&self) -> bool {
         self.kind() == IdentifierToken
-            && self.peek(1) == EqualsToken
             && ANNOTATIONS
                 .iter()
                 .any(|w| self.text().eq_ignore_ascii_case(w))
+    }
+    pub(super) fn annotation(&self) -> bool {
+        self.kind() == IdentifierToken && self.peek(1) == EqualsToken && self.annotation_name()
     }
     fn contextual_definition(&self) -> bool {
         (self.contextual("MPARAMETER")
@@ -115,6 +117,9 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     #[cold]
     #[inline(never)]
     pub(super) fn skip(&mut self, error: Option<D>) {
+        if O::ACTIVE {
+            self.observer.stop(false);
+        }
         let span = self.span();
         if !CST {
             self.skip_diagnostics(error, span);

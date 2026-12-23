@@ -179,8 +179,25 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
         value: vec![],
     };
     let mut stack = Vec::new();
-    let mut previous = None;
-    for (i, t) in tree.tokens.iter().enumerate() {
+    let mut start = 0;
+    let mut confidence = Confidence::Complete;
+    if tree.nodes[tree.root().unwrap().index()].kind == N::QueryCompilationUnit
+        && let Some(i) = tree.tokens.iter().rposition(|t| {
+            t.span.end() <= byte
+                && t.span.length != 0
+                && matches!(t.kind, K::EvaluateKeyword | K::DefineKeyword)
+        })
+    {
+        start = i + 1;
+        let keyword = TokenId::new(i as u32).unwrap();
+        if tree
+            .token_parent(keyword)
+            .is_some_and(|p| tree.nodes[p.index()].kind == N::SkippedTokens)
+        {
+            confidence = Confidence::Partial;
+        }
+    }
+    for (i, t) in tree.tokens.iter().enumerate().skip(start) {
         if t.span.length == 0 {
             continue;
         }
@@ -190,7 +207,7 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
         let id = TokenId::new(i as u32).unwrap();
         match t.kind {
             K::OpenParenToken | K::OpenBraceToken => {
-                stack.push((t.kind, id, previous, 0));
+                stack.push((t.kind, id, 0));
             }
             K::CloseParenToken | K::CloseBraceToken => {
                 let Some((kind, open, ..)) = stack.pop() else {
@@ -206,19 +223,18 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
                 }
             }
             K::CommaToken => {
-                if let Some((_, _, _, pos)) = stack.last_mut() {
+                if let Some((_, _, pos)) = stack.last_mut() {
                     *pos += 1
                 }
             }
             _ => {}
         }
-        previous = Some(*t);
     }
     let mut result = Fact {
-        confidence: Confidence::Complete,
+        confidence,
         value: Vec::new(),
     };
-    for (kind, id, prev, pos) in stack.into_iter().rev() {
+    for (kind, id, pos) in stack.into_iter().rev() {
         if kind != K::OpenParenToken {
             continue;
         }
@@ -236,9 +252,24 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
             }
             N::SkippedTokens | N::UnknownStatement => {
                 result.confidence = Confidence::Partial;
-                if let Some(t) = prev.filter(|t| t.kind == K::IdentifierToken) {
+                let mut before = tree.tokens[start..id.index()]
+                    .iter()
+                    .rev()
+                    .filter(|t| t.span.length != 0);
+                let segment = |k| matches!(k, K::IdentifierToken | K::TotalKeyword);
+                if let Some(t) = before.next().filter(|t| segment(t.kind)) {
+                    let mut first = t.span.start;
+                    while before.next().is_some_and(|t| t.kind == K::DotToken) {
+                        let Some(part) = before.next().filter(|t| segment(t.kind)) else {
+                            return unavailable();
+                        };
+                        first = part.span.start;
+                    }
                     result.value.push(ActiveCall {
-                        callee: t.span,
+                        callee: TextSpan {
+                            start: first,
+                            length: t.span.end() - first,
+                        },
                         position: pos,
                         slot: None,
                     });

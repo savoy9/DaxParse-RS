@@ -223,6 +223,14 @@ impl Cache {
     pub fn occurrences(&self, tree: &ParseArena, source: &str) -> &[Occurrence] {
         &self.scope(tree, source).occurrences
     }
+    #[cfg(feature = "_bindings")]
+    pub fn visibility(&self, tree: &ParseArena, source: &str, ordinal: usize) -> Option<TextSpan> {
+        self.scope(tree, source)
+            .visibility
+            .get(ordinal)
+            .copied()
+            .flatten()
+    }
     pub fn visible(&self, tree: &ParseArena, source: &str, at: NodeId) -> Vec<u32> {
         let pos = tree.nodes[at.index()].full_span.start;
         self.visible_at(tree, source, pos, false)

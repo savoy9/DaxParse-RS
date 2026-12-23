@@ -8,6 +8,21 @@ pub struct Expected {
     pub spelling: Option<&'static str>,
 }
 
+impl Expected {
+    fn fixed(k: K) -> Self {
+        Self {
+            role: if k.is_keyword() {
+                "Keyword"
+            } else if k.is_binary_operator() {
+                "Operator"
+            } else {
+                "Punctuation"
+            },
+            spelling: k.fixed_text(),
+        }
+    }
+}
+
 pub(super) trait Observer {
     const ACTIVE: bool;
     fn add(&mut self, _: Expected) {}
@@ -35,8 +50,10 @@ impl Observer for &mut Frontier {
         }
     }
     fn stop(&mut self, at_end: bool) {
-        self.sealed |= at_end;
-        self.damaged |= !at_end;
+        if !self.sealed {
+            self.sealed = at_end;
+            self.damaged |= !at_end;
+        }
     }
 }
 
@@ -62,16 +79,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     pub(super) fn offer(&mut self, kinds: &[K]) {
         if O::ACTIVE && self.index == self.eof {
             for &k in kinds {
-                self.observer.add(Expected {
-                    role: if k.is_keyword() {
-                        "Keyword"
-                    } else if k.is_binary_operator() {
-                        "Operator"
-                    } else {
-                        "Punctuation"
-                    },
-                    spelling: k.fixed_text(),
-                });
+                self.observer.add(Expected::fixed(k));
             }
         }
     }
@@ -103,6 +111,14 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 role,
                 spelling: None,
             });
+            self.observer.stop(true);
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn lookahead_token(&mut self, k: K) {
+        if O::ACTIVE && self.index + 1 == self.eof {
+            self.observer.add(Expected::fixed(k));
             self.observer.stop(true);
         }
     }

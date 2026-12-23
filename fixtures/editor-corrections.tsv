@@ -1,4 +1,10 @@
 Expression	F(1	0	F(1)
+Expression	F(1,	1	F(1,)
+Expression	F(1, /* keep */	1	F(1,) /* keep */
+Expression	F(-1	0	-
+Expression	F(1,+	1	-
+Query	EVALUATE T ORDER BY F(1,2	0	-
+Query	EVALUATE T START AT F(1,2	0	-
 Expression	F(1 /*😀*/	0	F(1) /*😀*/
 Expression	{1,2	0	{1,2}
 Expression	SUM(Sales[Amount] + 1	0	-
