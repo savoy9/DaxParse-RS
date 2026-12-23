@@ -84,7 +84,7 @@ impl ReducedReferences {
             N::VariableDeclaration | N::Parameter => {
                 if let Some(span) = self.names.pop().unwrap() {
                     self.scope
-                        .bind(span, source, NodeId::new(self.nodes - 1).unwrap());
+                        .bind(span, source, Some(NodeId::new(self.nodes - 1).unwrap()));
                 }
             }
             N::LambdaExpression | N::VariableExpression => {
@@ -94,7 +94,7 @@ impl ReducedReferences {
                 // Bind the whole group at once, after nested blocks have
                 // resolved their own uses. This also handles repeated names.
                 for (span, id) in self.query_vars.drain(..) {
-                    self.scope.bind(span, source, id);
+                    self.scope.bind_query(span, source, id);
                 }
                 for r in &mut self.records {
                     if r.kind == ReferenceKind::Table {
@@ -102,8 +102,8 @@ impl ReducedReferences {
                             Value::Source(span) => span.text(source),
                             Value::Decoded(span) => span.text(&self.decoded),
                         };
-                        if let Some(id) = self.scope.lookup(name, source) {
-                            r.declaration = Some(id);
+                        if let Some(local) = self.scope.lookup(name, source) {
+                            r.declaration = local.declaration;
                             r.kind = ReferenceKind::Variable;
                         }
                     }
@@ -160,8 +160,8 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                         Value::Source(span) => span.text(self.source),
                         Value::Decoded(span) => span.text(&out.decoded),
                     };
-                    declaration = out.scope.lookup(name, self.source);
-                    if declaration.is_some() {
+                    if let Some(local) = out.scope.lookup(name, self.source) {
+                        declaration = local.declaration;
                         category = ReferenceKind::Variable;
                     }
                 }

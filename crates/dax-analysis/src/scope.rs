@@ -39,7 +39,6 @@ pub(super) struct Scope {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Name {
     Function(String),
-    Variable(String),
     Table(String),
     Member(String),
     Qualified(String, String),
@@ -52,7 +51,6 @@ impl Definitions {
     fn register(&mut self, d: &Declaration) {
         let name = match d.kind {
             N::FunctionDefinition => Name::Function(d.name.to_ascii_lowercase()),
-            N::QueryVariableDefinition => Name::Variable(d.name.to_ascii_lowercase()),
             N::TableDefinition => Name::Table(d.name.to_lowercase()),
             N::MeasureDefinition | N::ColumnDefinition => {
                 self.0.insert(Name::Member(d.name.to_lowercase()), None);
@@ -69,18 +67,9 @@ impl Definitions {
             .or_insert(Some(d.id));
     }
 
-    fn unique_variable(&self, name: &str) -> bool {
-        self.0[&Name::Variable(name.to_ascii_lowercase())].is_some()
-    }
-
-    fn resolve(&self, tree: &ParseArena, r: &dax_core::Reference<'_>) -> (Option<u32>, bool) {
-        if let Some(id) = r.declaration {
-            if tree.nodes[id.index()].kind == N::QueryVariableDefinition
-                && !self.unique_variable(&r.name)
-            {
-                return (None, true);
-            }
-            return (Some(key(id)), false);
+    fn resolve(&self, r: &dax_core::Reference<'_>) -> (Option<u32>, bool) {
+        if r.kind == R::Variable {
+            return (r.declaration.map(key), r.declaration.is_none());
         }
         // A matching DEFINE member alone can't establish model identity,
         // even if exactly one definition has that spelling.
@@ -176,18 +165,10 @@ impl Scope {
         let mut cursor = ReferenceCursor::new(tree, root, false);
         while let Some(r) = cursor.advance_with::<true>(tree, source, |id, shadowed, range| {
             let pos = positions[id.index()].unwrap();
-            let d = &mut declarations[pos];
-            if d.kind != N::QueryVariableDefinition || definitions.unique_variable(&d.name) {
-                visibility[pos] = Some(range);
-            }
-            d.shadowed = shadowed
-                .filter(|id| {
-                    tree.nodes[id.index()].kind != N::QueryVariableDefinition
-                        || definitions.unique_variable(&d.name)
-                })
-                .map(key);
+            visibility[pos] = Some(range);
+            declarations[pos].shadowed = shadowed.map(key);
         }) {
-            let (target, ambiguous) = definitions.resolve(tree, &r);
+            let (target, ambiguous) = definitions.resolve(&r);
             occurrences.push(Occurrence {
                 owner: owners[r.node.index()],
                 target,

@@ -255,7 +255,9 @@ impl<'name> Rename<'name> {
         check(arena)?;
         edits.clear();
         column_hosts.clear();
-        for r in arena.references(source) {
+        let mut cursor =
+            dax_core::syntax::bindings::ReferenceCursor::new(arena, arena.root().unwrap(), false);
+        while let Some(r) = cursor.advance(arena, source) {
             // A qualified reference owns two name nodes. Never consume the trivia between them.
             let target = if self.kind == ReferenceKind::Table && r.kind == ReferenceKind::Column {
                 if !r
@@ -267,6 +269,9 @@ impl<'name> Rename<'name> {
                 }
                 arena.children(r.node)[0].node().unwrap()
             } else if r.kind == self.kind && r.name.eq_ignore_ascii_case(&self.old) {
+                if r.kind == ReferenceKind::Table && cursor.captures(self.new, source) {
+                    return Err("table rename conflicts with a visible local".into());
+                }
                 if self.ambiguous_argument
                     && arena.nodes[r.node.index()].kind == NodeKind::IdentifierName
                     && arena
