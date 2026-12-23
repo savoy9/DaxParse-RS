@@ -94,7 +94,7 @@ def check_wheel(path, release, platform):
     info = f"dax_parse-{release}.dist-info/"
     native = "dax_parse/_native" + (".pyd" if platform == "windows" else ".abi3.so")
     sources = {"dax_parse/__init__.py", "dax_parse/__init__.pyi", "dax_parse/py.typed",
-               "dax_parse/document.py", "dax_parse/syntax.py", "dax_parse/text.py"}
+               "dax_parse/document.py", "dax_parse/editor.py", "dax_parse/syntax.py", "dax_parse/text.py"}
     expected = sources | {native}
     expected.update(info + name for name in ("METADATA", "WHEEL", "RECORD", "licenses/LICENSE",
                                              "sboms/dax-py.cyclonedx.json"))
