@@ -38,6 +38,19 @@ test('visibility at the destination', () => {
     fork.free();
 });
 
+test('traversal rejects invalid direction options without coercion', () => {
+    const doc = new DaxDocument('VAR a=1 RETURN a');
+    try {
+        const a = doc.analysis(), root = doc.root;
+        for (const [direction, name] of [['up', 'RangeError'], [42, 'TypeError'], [['above'], 'TypeError']]) {
+            assert.throws(() => a.traverse(root, direction), {
+                name, code: 'InvalidOptions', message: /parents, children, above, below, full/,
+            });
+        }
+        assert.deepEqual(a.traverse(root), a.traverse(root, 'above'));
+    } finally { doc.free(); }
+});
+
 test('shared graph cases', () => {
     for (const line of fixture('graph')) {
         const [sourceKind, source, chain, ...counts] = line.split('\t');

@@ -463,7 +463,8 @@ function analysisRows<T>(w: Uint32Array, width: number, decode: (i: number) => T
 
 let analysisKey: (doc: DaxDocument, node: NodeView) => number;
 
-export type Direction = 'parents' | 'children' | 'above' | 'below' | 'full';
+const directions = ['parents', 'children', 'above', 'below', 'full'] as const;
+export type Direction = typeof directions[number];
 export interface Graph {
     edges: { owner: number; target: number; sites: number[] }[];
     cycles: number[];
@@ -519,7 +520,10 @@ class Analysis {
     }
     traverse(root: NodeView, direction: Direction = 'above'): Graph {
         const handle = this.#handle, id = analysisKey(this.#doc, root);
-        if (typeof direction !== 'string') throw new TypeError('Expected a direction');
+        if (!directions.includes(direction)) {
+            const message = `Expected a traversal direction: ${directions.join(', ')}`;
+            throw coded(typeof direction === 'string' ? new RangeError(message) : new TypeError(message), 'InvalidOptions');
+        }
         return readGraph(reply(checked(() => handle.traverse(id, direction))));
     }
     outputs(): (Span & { id: number })[] {

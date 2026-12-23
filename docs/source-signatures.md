@@ -141,7 +141,8 @@ export interface Occurrence extends Reference {
     ambiguous: boolean;
     argument?: number;
 }
-export type Direction = 'parents' | 'children' | 'above' | 'below' | 'full';
+declare const directions: readonly ["parents", "children", "above", "below", "full"];
+export type Direction = typeof directions[number];
 export interface Graph {
     edges: {
         owner: number;
