@@ -6,7 +6,13 @@ Expression	VAR x=1 RETURN (VAR x=x RETURN |x)	x	Local	1	Complete
 Expression	VAR x=1 RETURN |'x' + x[C]	x	Local	1	Complete
 Expression	VAR x=1 RETURN |x[C]	x	External	0	Unavailable
 Expression	VAR |x=1 RETURN 2	-	Local	0	Complete
+Expression	VAR abc=ab|	-	External	0	Unavailable
+Expression	VAR a=1 VAR b=a|	a	Local	1	Partial
+Expression	F(VAR b=a|)	-	Unknown	0	Unavailable
+Expression	VAR x=1 F(|x)	x	Unknown	0	Unavailable
 Query	DEFINE VAR b=|a VAR a=1 EVALUATE {b}	b,a	Local	1	Complete
+Query	DEFINE VAR b=|a VAR x=G(1 VAR a=1 EVALUATE b	b	Unknown	0	Unavailable
+Query	DEFINE VAR b=|a EVALUATE G(1 VAR a=1 EVALUATE b	b	External	0	Unavailable
 Query	DEFINE VAR b=|a VAR a=1 VAR A=2 EVALUATE {b}	b	Ambiguous	0	Unavailable
 Query	DEFINE FUNCTION Foo=() => 1 EVALUATE {|Foo()}	Foo	Local	1	Complete
 UdfBody	(x,y=|x) => x+y	x	Local	2	Complete

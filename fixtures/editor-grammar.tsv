@@ -9,6 +9,11 @@ Expression	F(1^2|)	0	)	^	2
 Expression	F(1 + VAR x |	0	-	=	1
 Expression	F(1 + VAR |	0	-	VariableName	1
 Expression	|	0	= Expression	VAR	0	true
+Expression	=|	0	Expression	=	256	false	Partial
+Measure	= |	0	Expression	=	256	false	Partial
+Query	EVALUATE T foo |	0	EVALUATE	DEFINE	256	false	Partial
+UdfBody	(q : SCALAR SCALAR |	0	)	SCALAR	256	false	Partial
+Query	DEFINE MEASURE T|	0	BracketedMember	=	256	false	Complete
 UdfBody	|	0	-	(	0
 Expression	F(1,|	0	) Expression	RETURN
 Expression	{1,|	0	Expression	}
@@ -34,7 +39,6 @@ Query	DEFINE |	0	MPARAMETER ENTITY FUNCTION	Expression
 Query	EVALUATE {1} ORDER BY [X] |	1	ASC DESC START	DEFINE
 Query	EVALUATE {1} ORDER |	0	BY	START
 Query	EVALUATE 1 WITH VISUAL SHAPE AXIS x BLANKS |	1	FIRST LAST	Expression
-Query	DEFINE MEASURE T|	0	BracketedMember	=
 Query	DEFINE VAR x=1 WITH |VISUAL SHAPE EVALUATE x	0	VISUAL	EVALUATE
 Query	DEFINE MEASURE T[X]=1 DESCRIPTION="a" DISPLAY_FOLDER |	0	=	VAR
 Expression	1 + VAR x |	0	=	Expression

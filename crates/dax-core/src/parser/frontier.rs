@@ -27,6 +27,7 @@ pub(super) trait Observer {
     const ACTIVE: bool;
     fn add(&mut self, _: Expected) {}
     fn stop(&mut self, _: bool) {}
+    fn error(&mut self, _: bool, _: bool) {}
     fn power(&mut self, _: bool) {}
 }
 
@@ -56,6 +57,12 @@ impl Observer for &mut Frontier {
             self.sealed = at_end;
             self.damaged |= !at_end;
         }
+    }
+    fn error(&mut self, at_end: bool, missing: bool) {
+        // A consumed error (e.g. a forbidden leading '=') is recovery, not
+        // an empty frontier. Preserve real continuations already offered
+        // before a repair, such as the member in DEFINE MEASURE T|.
+        self.stop(at_end && (missing || !self.items.is_empty()));
     }
     fn power(&mut self, allowed: bool) {
         // Only the innermost right-associative operand gets to decide.

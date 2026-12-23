@@ -250,11 +250,16 @@ impl Cache {
             .filter_map(|(d, interval)| {
                 interval
                     .is_some_and(|r| {
-                        // At a gap extending a default, the parameter being
-                        // declared is not in scope until after the separator.
-                        let before_parameter =
-                            include_end && d.kind == N::Parameter && pos == r.start;
-                        !before_parameter
+                        // Extending an initializer or default precedes activation.
+                        // A skipped result can instead start at a synthetic RETURN.
+                        let initializing = include_end
+                            && pos == r.start
+                            && (d.kind == N::Parameter
+                                || d.kind == N::VariableDeclaration
+                                    && !tree.skipped.iter().any(|&(_, run)| {
+                                        tree.nodes[run.index()].full_span.start == pos
+                                    }));
+                        !initializing
                             && r.start <= pos
                             && (pos < r.end() || include_end && pos == r.end())
                     })

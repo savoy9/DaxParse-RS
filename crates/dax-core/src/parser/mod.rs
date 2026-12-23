@@ -508,7 +508,8 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     #[inline(never)]
     fn diagnose(&mut self, owner: Owner, code: D, span: TextSpan) {
         if O::ACTIVE && code.severity() == crate::Severity::Error {
-            self.observer.stop(self.index == self.eof);
+            self.observer
+                .error(self.index == self.eof, span.length == 0);
         }
         let d = Diagnostic {
             code,

@@ -18,6 +18,9 @@ Expression	VAR x=1	0	-
 Expression	VAR x=1 RETRUN x	0	-
 Expression	VAR x=1 ()	0	-
 Expression	VAR x=1 x	0	VAR x=1 RETURN x
+Expression	VAR x=T [A] [B]	0	-
+Expression	VAR x=1 + T[A] /* keep */ [B] + 1	0	-
+Expression	VAR x=T[A] F(x)	0	VAR x=T[A] RETURN F(x)
 Expression	F(a b)	0	-
 Expression	F(G(1	0	-
 Expression	COUNTROWS('Sales)	0	-

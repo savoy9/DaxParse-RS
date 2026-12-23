@@ -137,8 +137,8 @@ workload. Median paired changes over 181 pairs (positive is slower):
 
 | Input | Lossless | Validation | Reduced references |
 | --- | ---: | ---: | ---: |
-| Short expression above | 0.00% | -2.20% | -0.71% |
-| 100-statement query above | -0.22% | -4.26% | -1.06% |
+| Short expression above | 0.00% | -3.16% | 0.00% |
+| 100-statement query above | +0.08% | -2.59% | -1.30% |
 
 Across three shorter 61-pair rounds, large-query lossless deltas were
 +3.28%, -1.32%, -1.25% and reduced-reference deltas were +3.31%, +3.10%,
@@ -146,4 +146,4 @@ Across three shorter 61-pair rounds, large-query lossless deltas were
 these small differences are not evidence of a speedup. Ordinary
 entry points statically disable the observer and keep reusable buffers.
 The WASM package includes the editor: `wasm-release` plus bindgen and the
-package's Binaryen flags grew from 201,448 to 286,006 bytes (+42.0%).
+package's Binaryen flags grew from 201,448 to 286,220 bytes (+42.1%).

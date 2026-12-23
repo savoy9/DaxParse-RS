@@ -39,8 +39,11 @@ def test_grammar():
     for kind, marked, end, required, excluded, *options in cases("grammar"):
         doc = Document(marked.replace("|", ""), source_kind=kind,
                        max_depth=int(options[0]) if options else 256,
-                       allow_leading_equals=options[1:] == ["true"])
-        fact = doc.cursor(to_utf16(doc.source, marked.index("|"))).expectations().value
+                       allow_leading_equals=options[1:2] == ["true"])
+        result = doc.cursor(to_utf16(doc.source, marked.index("|"))).expectations()
+        if len(options) > 2:
+            assert result.confidence == options[2]
+        fact = result.value
         choices = {item.spelling or item.role for item in fact.items}
         assert fact.can_terminate == (end == "1")
         assert set(required.split()) - {"-"} <= choices and excluded not in choices

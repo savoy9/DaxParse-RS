@@ -32,12 +32,12 @@ fn prefix_decisions() {
         let d = Document::parse(f[1].replace('|', ""), options).unwrap();
         let mut editor = Editor::new(&d);
         for byte in (0..=d.source().len()).filter(|i| d.source().is_char_boundary(*i)) {
-            let expected = editor
+            let fact = editor
                 .cursor(&d, byte as u32)
                 .unwrap()
                 .expectations(&d)
-                .unwrap()
-                .value;
+                .unwrap();
+            let expected = fact.value;
             assert_eq!(
                 expected.can_terminate,
                 Document::parse(d.source()[..byte].to_owned(), options)
@@ -46,6 +46,9 @@ fn prefix_decisions() {
                 "{line} at {byte}"
             );
             if byte == f[1].find('|').unwrap() {
+                if let Some(confidence) = f.get(7) {
+                    assert_eq!(format!("{:?}", fact.confidence), *confidence, "{line}");
+                }
                 let choices: Vec<_> = expected
                     .items
                     .iter()
@@ -74,6 +77,12 @@ fn recovered_gaps_keep_scope_and_confidence() {
     let visible = e.visible(&d, &c).unwrap();
     assert_eq!(visible.value.len(), 1);
     assert_eq!(visible.value[0].start, 20);
+    let d = doc("VAR a=1 RETURN (VAR a=a");
+    let mut e = Editor::new(&d);
+    let c = e.cursor(&d, d.source().len() as u32).unwrap();
+    let visible = e.visible(&d, &c).unwrap();
+    assert_eq!(visible.value.len(), 1);
+    assert_eq!(visible.value[0].start, 4);
     let d = doc("VAR 'x'=1 RETURN x");
     let mut e = Editor::new(&d);
     let c = e.cursor(&d, 17).unwrap();

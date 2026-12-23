@@ -54,7 +54,12 @@ pub fn correction(
                 && tree.children(gap.skipped)[0]
                     .token()
                     .is_some_and(|id| tree.tokens[id.index()].kind == K::IdentifierToken);
+            // T [A] [B] permits both T RETURN [A] [B] and T [A] RETURN [B].
+            let split_member = neighbors(tree, gap.body.start).into_iter().all(|id| {
+                id.is_some_and(|t| tree.tokens[t.index()].kind == K::BracketedIdentifierToken)
+            });
             if gap.retained_return
+                || split_member
                 || direction
                 || tree
                     .declarations(gap.block)

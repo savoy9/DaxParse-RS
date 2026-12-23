@@ -61,10 +61,12 @@ test('local navigation', () => {
     }
 });
 test('grammar', () => {
-    for (const [sourceKind, marked, end, required, excluded, depth = '256', equals] of cases('grammar')) {
+    for (const [sourceKind, marked, end, required, excluded, depth = '256', equals, confidence] of cases('grammar')) {
         const doc = new DaxDocument(marked.replace('|', ''), {sourceKind, maxDepth: Number(depth), allowLeadingEquals: equals === 'true'});
         try {
-            const fact = doc.cursor(marked.indexOf('|')).expectations().value;
+            const result = doc.cursor(marked.indexOf('|')).expectations();
+            if (confidence) assert.equal(result.confidence, confidence, marked);
+            const fact = result.value;
             const choices = fact.items.map(e => e.spelling ?? e.role);
             assert.equal(fact.canTerminate, end === '1');
             for (const word of required.split(' ')) if (word !== '-') assert.ok(choices.includes(word), marked);

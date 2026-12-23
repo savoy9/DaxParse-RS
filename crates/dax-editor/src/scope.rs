@@ -49,19 +49,24 @@ impl Scope<'_> {
                 .is_some_and(|t| self.tree.tokens[t.index()].state == TokenState::Terminated)
     }
 
-    fn rejected_target(&self, kind: ReferenceKind, name: Option<&str>) -> bool {
+    fn define_section(&self) -> Option<NodeId> {
         let tree = self.tree;
-        if tree.diagnostics.is_empty()
-            || tree.nodes[tree.root().unwrap().index()].kind != N::QueryCompilationUnit
-        {
-            return false;
+        let root = tree.root()?;
+        if tree.nodes[root.index()].kind != N::QueryCompilationUnit {
+            return None;
         }
-        let Some(section) = tree
-            .children(tree.root().unwrap())
+        tree.children(root)
             .first()
             .and_then(|c| c.node())
             .filter(|id| tree.nodes[id.index()].kind == N::DefineSection)
-        else {
+    }
+
+    fn rejected_target(&self, kind: ReferenceKind, name: Option<&str>) -> bool {
+        let tree = self.tree;
+        if tree.diagnostics.is_empty() {
+            return false;
+        }
+        let Some(section) = self.define_section() else {
             return false;
         };
         // A broken initializer may absorb a later definition into trivia.
@@ -176,9 +181,14 @@ impl Scope<'_> {
                 return true;
             }
         }
+        let define_end = self
+            .define_section()
+            .map(|id| tree.nodes[id.index()].full_span.end());
         tree.skipped.iter().any(|&(_, run)| {
             let span = tree.nodes[run.index()].full_span;
-            if span.start > pos {
+            // A later DEFINE VAR can bind an earlier initializer. Ordinary
+            // VAR blocks remain sequential.
+            if span.start > pos && define_end.is_none_or(|end| span.start > end) {
                 return false;
             }
             let has_var = tree.children(run).windows(2).any(|pair| {
