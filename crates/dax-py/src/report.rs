@@ -153,6 +153,7 @@ pub(super) struct Issue {
 pub(super) struct Document(
     dax_core::Document,
     std::sync::OnceLock<Option<LineIndex<'static>>>,
+    std::sync::OnceLock<Box<dax_analysis::bindings::Cache>>,
 );
 
 use super::views::{self, node, node_key, token, token_key};
@@ -223,7 +224,7 @@ impl Document {
             ..options(kind)?
         };
         dax_core::Document::parse(source, opts)
-            .map(|d| Self(d, Default::default()))
+            .map(|d| Self(d, Default::default(), Default::default()))
             .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))
     }
 
@@ -261,14 +262,41 @@ impl Document {
     }
 
     fn snapshot(&self) -> Self {
-        Self(self.0.snapshot(), Default::default())
+        Self(self.0.snapshot(), Default::default(), Default::default())
     }
     fn update(&mut self, source: String) -> PyResult<()> {
         self.0
             .update(source)
             .map_err(|e| pyo3::exceptions::PyOverflowError::new_err(e.to_string()))?;
         self.1.take();
+        self.2.take();
         Ok(())
+    }
+
+    fn analysis_status(&self) -> &'static str {
+        match dax_analysis::bindings::check(self.0.arena()) {
+            Ok(()) => "Valid",
+            Err(dax_analysis::InputError::Empty) => "Empty",
+            Err(_) => "Invalid",
+        }
+    }
+    fn release_analysis(&mut self, revision: u64) -> PyResult<()> {
+        self.check_revision(revision)?;
+        self.2.take();
+        Ok(())
+    }
+    fn outputs(&self, revision: u64) -> PyResult<Vec<(u32, u32, u32)>> {
+        self.check_revision(revision)?;
+        Ok(self
+            .2
+            .get_or_init(Default::default)
+            .outputs(self.0.arena())
+            .iter()
+            .map(|o| {
+                let (start, length) = self.span(o.span);
+                (o.id, start, length)
+            })
+            .collect())
     }
 
     fn root(&self) -> (u64, u32) {
@@ -350,6 +378,7 @@ impl Document {
             .apply_edits(&batch)
             .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
         self.1.take();
+        self.2.take();
         Ok(())
     }
     fn references(&self) -> Vec<Reference<'_>> {

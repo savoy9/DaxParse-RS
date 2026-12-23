@@ -132,6 +132,17 @@ class Document:
     def references(self):
         return self._handle.references()
 
+    def analysis(self):
+        """Open lazy analysis of this revision, or return None for trivia alone."""
+        status = self._handle.analysis_status()
+        if status == "Empty":
+            return None
+        if status == "Invalid":
+            error = _error("SyntaxRejected", "DAX contains syntax errors", SyntaxError)
+            error.diagnostics = self.diagnostics
+            raise error
+        return _Analysis(self, self.revision)
+
     def apply_edits(self, edits):
         revision = self.revision
         batch = []
@@ -162,3 +173,18 @@ class Document:
             raise _error("InvalidInput", "unpaired surrogate") from exc
         except OverflowError as exc:
             raise _error("LimitExceeded", str(exc)) from exc
+
+
+class _Analysis:
+    __slots__ = ("_doc", "_revision")
+
+    def __init__(self, doc, revision):
+        self._doc, self._revision = doc, revision
+
+    def release(self):
+        """Evict this revision's shared indexes; subsequent reads rebuild lazily."""
+        self._doc._handle.release_analysis(self._revision)
+
+    def outputs(self):
+        return [dict(id=i, start=s, length=n)
+                for i, s, n in self._doc._handle.outputs(self._revision)]

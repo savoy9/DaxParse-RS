@@ -35,6 +35,15 @@ pub mod bindings {
     pub use super::splice::splice_list;
     pub use crate::document::guarded_edit;
     pub use crate::references::ReferenceCursor;
+
+    pub fn checked_id(
+        doc: &crate::Document,
+        node: super::NodeView<'_>,
+    ) -> Result<crate::NodeId, crate::DocumentError> {
+        core::ptr::eq(doc, node.doc)
+            .then_some(node.id)
+            .ok_or(crate::DocumentError::ForeignDocument)
+    }
 }
 
 impl NodeView<'_> {

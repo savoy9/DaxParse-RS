@@ -1,0 +1,151 @@
+//! Optional analysis of one immutable document revision. Drop the analysis
+//! to release all indexes. Detached records contain only values; IDs are
+//! join keys within a revision, never handles accepted by another analysis.
+use dax_core::{Document, NodeId, NodeKind, ParseArena, Severity, TextSpan, TokenKind, TokenState};
+use std::sync::OnceLock;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum InputError<'a> {
+    Empty,
+    Invalid(&'a [dax_core::Diagnostic]),
+}
+
+impl std::fmt::Display for InputError<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "no DAX input",
+            Self::Invalid(_) => "DAX contains syntax errors",
+        })
+    }
+}
+
+impl std::error::Error for InputError<'_> {}
+
+fn validate(tree: &ParseArena) -> Result<(), InputError<'_>> {
+    // Parsing trivia alone synthesizes missing syntax. Lexical errors, including
+    // an unterminated comment or a terminal limit, are never empty input.
+    if tree
+        .tokens
+        .iter()
+        .all(|t| t.kind == TokenKind::EndOfFileToken || t.state == TokenState::Missing)
+        && tree
+            .trivia
+            .iter()
+            .all(|t| t.terminated && !t.contains_diagnostics)
+        && !tree
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_str().starts_with("DAXL"))
+    {
+        Err(InputError::Empty)
+    } else if tree.diagnostics().any(|d| d.severity == Severity::Error) {
+        Err(InputError::Invalid(&tree.diagnostics))
+    } else {
+        Ok(())
+    }
+}
+
+/// A result identity: one per EVALUATE, otherwise the compilation unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Output {
+    pub id: u32,
+    pub span: TextSpan,
+}
+
+fn key(id: NodeId) -> u32 {
+    id.index() as u32 + 1
+}
+
+mod cache {
+    use super::*;
+    #[derive(Default)]
+    pub struct Cache {
+        pub(super) outputs: OnceLock<Vec<Output>>,
+    }
+}
+use cache::Cache;
+
+impl Cache {
+    pub fn outputs(&self, tree: &ParseArena) -> &[Output] {
+        self.outputs.get_or_init(|| {
+            let root = tree.root().unwrap();
+            let output = |id| Output {
+                id: key(id),
+                span: tree.trimmed_span(id),
+            };
+            if tree.nodes[root.index()].kind == NodeKind::QueryCompilationUnit {
+                tree.children(root)
+                    .iter()
+                    .filter_map(|c| c.node())
+                    .filter(|n| tree.nodes[n.index()].kind == NodeKind::EvaluateStatement)
+                    .map(output)
+                    .collect()
+            } else {
+                vec![output(root)]
+            }
+        })
+    }
+}
+
+/// The borrow prevents mutation while analysis or a syntax handle is live.
+pub struct Analysis<'a> {
+    doc: &'a Document,
+    cache: Cache,
+}
+
+impl<'a> Analysis<'a> {
+    pub fn new(doc: &'a Document) -> Result<Self, InputError<'a>> {
+        validate(doc.arena())?;
+        Ok(Self {
+            doc,
+            cache: Cache::default(),
+        })
+    }
+
+    pub fn outputs(&self) -> &[Output] {
+        self.cache.outputs(self.doc.arena())
+    }
+}
+
+/// Private bridge for adapters that cannot store a borrow between requests.
+#[doc(hidden)]
+#[cfg(feature = "_bindings")]
+pub mod bindings {
+    use super::*;
+
+    pub fn check(tree: &ParseArena) -> Result<(), InputError<'_>> {
+        validate(tree)
+    }
+    pub use super::cache::Cache;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dax_core::{ParseOptions, SourceKind};
+
+    #[test]
+    fn whole_revision_or_nothing() {
+        let opts = ParseOptions {
+            source_kind: SourceKind::Query,
+            ..Default::default()
+        };
+        let mut doc = Document::parse("EVALUATE {1} EVALUATE {".into(), opts).unwrap();
+        assert!(
+            matches!(Analysis::new(&doc), Err(InputError::Invalid(d)) if d == doc.diagnostics())
+        );
+        doc.update("EVALUATE {1} EVALUATE {2}".into()).unwrap();
+        let detached = {
+            let a = Analysis::new(&doc).unwrap();
+            assert!(a.cache.outputs.get().is_none());
+            assert!(std::ptr::eq(a.outputs(), a.outputs()));
+            a.outputs().to_vec()
+        };
+        doc.update(" // comment".into()).unwrap();
+        assert!(matches!(Analysis::new(&doc), Err(InputError::Empty)));
+        doc.update("/*".into()).unwrap();
+        assert!(matches!(Analysis::new(&doc), Err(InputError::Invalid(_))));
+        drop(doc);
+        assert_eq!(detached.len(), 2);
+    }
+}

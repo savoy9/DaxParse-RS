@@ -404,6 +404,15 @@ export class DaxDocument {
     valid(): boolean { return this.#doc.valid(); }
     diagnostics(): Diagnostic[] { return diagnostics(reply(this.#doc.diagnostics()), header); }
     references(): Reference[] { return readReferences(this.#doc); }
+    analysis(): Analysis | undefined {
+        switch (this.#doc.analysis_status()) {
+            case 0: return undefined;
+            case 1: return new Analysis(this);
+            default: throw Object.assign(new SyntaxError('DAX contains syntax errors'), {
+                code: 'SyntaxRejected', diagnostics: this.diagnostics(),
+            });
+        }
+    }
     nodeAtUtf16(offset: number): SyntaxNode {
         const w = reply(checked(() => this.#doc.node_at_utf16(unit(offset))));
         return {
@@ -424,6 +433,26 @@ export class DaxDocument {
 
 export interface DaxDocument extends Disposable {}
 if (Symbol.dispose) DaxDocument.prototype[Symbol.dispose] = DaxDocument.prototype.free;
+
+class Analysis {
+    readonly #doc: DaxDocument;
+    readonly #revision: number;
+    constructor(doc: DaxDocument) {
+        this.#doc = doc;
+        this.#revision = doc.revision;
+    }
+    get #handle(): wasm.DaxDocument {
+        if (this.#doc.revision !== this.#revision) throw coded(new Error('Stale analysis'), 'StaleRevision');
+        return native(this.#doc);
+    }
+    release(): void { this.#handle.release_analysis(); }
+    outputs(): (Span & { id: number })[] {
+        const w = this.#handle.outputs();
+        const rows = [];
+        for (let i = 0; i < w.length; i += 3) rows.push({ id: w[i], start: w[i+1], length: w[i+2] });
+        return rows;
+    }
+}
 
 class LiveView {
     readonly #revision: number;

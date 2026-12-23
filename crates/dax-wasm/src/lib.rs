@@ -104,6 +104,7 @@ pub struct DaxDocument {
     options: ParseOptions,
     scratch: String,
     wire: Wire,
+    analysis: OnceCell<Box<dax_analysis::bindings::Cache>>,
 }
 
 #[wasm_bindgen]
@@ -229,6 +230,7 @@ impl DaxDocument {
             options,
             scratch: String::new(),
             wire: Wire::default(),
+            analysis: OnceCell::new(),
         })
     }
 
@@ -238,6 +240,7 @@ impl DaxDocument {
     }
 
     fn replace_source(&mut self, source: String) {
+        self.analysis.take();
         let old = mem::replace(&mut self.buffer, Buffer::Plain(source));
         let previous = match old {
             Buffer::Plain(s) | Buffer::Ascii(s) => s,
@@ -340,6 +343,29 @@ impl DaxDocument {
 
     pub fn valid(&self) -> bool {
         valid(&self.arena)
+    }
+
+    pub fn analysis_status(&self) -> u32 {
+        match dax_analysis::bindings::check(&self.arena) {
+            Ok(()) => 1,
+            Err(dax_analysis::InputError::Empty) => 0,
+            Err(_) => 2,
+        }
+    }
+    pub fn release_analysis(&mut self) {
+        self.analysis.take();
+    }
+    pub fn outputs(&mut self) -> Vec<u32> {
+        let text = self.buffer.text();
+        self.analysis
+            .get_or_init(Default::default)
+            .outputs(&self.arena)
+            .iter()
+            .flat_map(|o| {
+                let (start, length) = text.span(o.span);
+                [o.id, start, length]
+            })
+            .collect()
     }
 
     pub fn diagnostics(&mut self) -> usize {

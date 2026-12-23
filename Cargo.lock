@@ -173,6 +173,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
+name = "dax-analysis"
+version = "0.1.1"
+dependencies = [
+ "dax-core",
+]
+
+[[package]]
 name = "dax-bench"
 version = "0.1.1"
 dependencies = [
@@ -199,6 +206,7 @@ dependencies = [
  "arrow-data",
  "arrow-pyarrow",
  "arrow-schema",
+ "dax-analysis",
  "dax-core",
  "dax-diagnostics",
  "pyo3",
@@ -208,6 +216,7 @@ dependencies = [
 name = "dax-wasm"
 version = "0.1.1"
 dependencies = [
+ "dax-analysis",
  "dax-core",
  "dax-diagnostics",
  "wasm-bindgen",
