@@ -125,8 +125,8 @@ fn calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
         return result;
     };
     let mut parent = tree.token_parent(left);
-    if parent.is_some_and(|p| tree.nodes[p.index()].kind == N::UnknownStatement)
-        || !tree.skipped.is_empty() && !in_intact_statement(tree, left, byte)
+    if tree.nodes[tree.root().unwrap().index()].contains_recovery
+        && !in_intact_statement(tree, left, byte)
     {
         return recovered_calls(tree, byte, left);
     }

@@ -19,3 +19,5 @@ VAR x = 1 DIVIDE({x), |	Unavailable	-
 F(1 G(2,3),|4)	Unavailable	-
 EVALUATE G(1 2) EVALUATE F(1,|2) EVALUATE G(1 2)	Complete	F:1:Present	Query
 F(EVA|LUATE F(1) EVALUATE G(1 2)	Partial	F:0:-	Query
+EVALUATE F({1)| EVALUATE H(1,2)	Unavailable	-	Query
+EVALUATE F({1)| EVALUATE H(1 2)	Unavailable	-	Query

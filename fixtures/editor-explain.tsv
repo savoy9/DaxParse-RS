@@ -1,5 +1,7 @@
 VAR Revenue = SUM(Sales[Amount])\r\nDIVIDE(Revenue, [Orders])	0	needs RETURN	1
 VAR x = SUM(S[A] RETURN x	1	existing RETURN	0,2
+VAR a={F(1} VAR b=SUM(x RETURN b	2	existing RETURN	1,3
+VAR x = F(G(S[A] RETURN x	2	existing RETURN	0,1,3
 F(a b)	0	operator or comma	-
 F(G(1	0	no matching closer	-
 F(G(1	1	no matching closer	-

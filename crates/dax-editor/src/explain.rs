@@ -83,10 +83,8 @@ fn explain(
         D::ReturnExpected => {
             if let Some(gap) = result_gap(tree, i) {
                 observed = gap.body;
-                related = tree
-                    .declarations(gap.block)
-                    .last()
-                    .map(|id| tree.trimmed_span(id));
+                let initializer = tree.declarations(gap.block).last();
+                related = initializer.map(|id| tree.trimmed_span(id));
                 if group {
                     for (j, owner) in tree.diagnostic_owners.iter().enumerate() {
                         match *owner {
@@ -97,8 +95,10 @@ fn explain(
                                 if gap.retained_return
                                     && tree.tokens[t.index()].state == TokenState::Missing
                                     && tree.tokens[t.index()].kind == K::CloseParenToken
+                                    && tree.tokens[t.index()].span.start
+                                        == tree.nodes[gap.skipped.index()].full_span.start
                                     && tree.token_parent(t).is_some_and(|id| {
-                                        tree.ancestors(id).any(|n| n == gap.block)
+                                        tree.ancestors(id).any(|n| Some(n) == initializer)
                                     }) =>
                             {
                                 grouped.push(j)
