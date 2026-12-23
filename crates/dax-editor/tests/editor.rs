@@ -213,6 +213,7 @@ fn recovery_evidence() {
 fn local_navigation() {
     use dax_core::{ParseOptions, SourceKind};
     for line in include_str!("../../../fixtures/editor-scope.tsv").lines() {
+        let line = line.replace("\\r\\n", "\r\n");
         let f: Vec<_> = line.split('\t').collect();
         let source_kind = match f[0] {
             "Query" => SourceKind::Query,

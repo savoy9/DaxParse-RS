@@ -64,6 +64,44 @@ impl Scope<'_> {
         else {
             return false;
         };
+        // A broken initializer may absorb a later definition into trivia.
+        // Do not invent a declaration, or treat the spelling as external.
+        let section_end = tree.nodes[section.index()].full_span.end();
+        if tree.skipped.iter().any(|&(_, run)| {
+            if tree.nodes[run.index()].full_span.start > section_end {
+                return false;
+            }
+            let parts = tree.children(run);
+            parts.iter().enumerate().any(|(i, child)| {
+                let Some(token) = child.token() else {
+                    return false;
+                };
+                let keyword = tree.tokens[token.index()].kind;
+                match (kind, keyword) {
+                    (ReferenceKind::Function, K::FunctionKeyword)
+                    | (ReferenceKind::Table, K::TableKeyword) => {
+                        let next = parts
+                            .get(i + 1)
+                            .and_then(|c| c.token())
+                            .map(|t| tree.tokens[t.index()]);
+                        name.is_none_or(|s| {
+                            next.is_none_or(|t| {
+                                !t.kind.is_identifier()
+                                    || t.value_text(self.source)
+                                        .eq_ignore_ascii_case(s.split('.').next().unwrap_or(s))
+                            })
+                        })
+                    }
+                    (
+                        ReferenceKind::Measure | ReferenceKind::Column,
+                        K::MeasureKeyword | K::ColumnKeyword,
+                    ) => true,
+                    _ => false,
+                }
+            })
+        }) {
+            return true;
+        }
         tree.declarations(section).any(|id| {
             let relevant = match tree.nodes[id.index()].kind {
                 N::FunctionDefinition => kind == ReferenceKind::Function,
@@ -181,16 +219,25 @@ impl Scope<'_> {
         let [left, right] = neighbors(self.tree, pos);
         // At a delimiter the gap can still extend the preceding result.
         // At RETURN or the next VAR it belongs to the newly active scope.
-        let extend = right.is_none_or(|t| {
-            matches!(
-                self.tree.tokens[t.index()].kind,
-                K::CommaToken | K::CloseParenToken | K::CloseBraceToken
-            )
-        });
+        let anchor = left.map_or(0, |t| self.tree.token_full_span(t).end());
+        let missing_body = anchor <= pos
+            && right.is_some_and(|t| self.tree.tokens[t.index()].span.start >= pos)
+            && self.tree.diagnostic_owners.iter().any(|owner| {
+                matches!(*owner, DiagnosticOwner::Node(id)
+                    if self.tree.nodes[id.index()].kind == N::MissingExpression
+                        && self.tree.nodes[id.index()].full_span.start == anchor)
+            });
+        let extend = missing_body
+            || right.is_none_or(|t| {
+                matches!(
+                    self.tree.tokens[t.index()].kind,
+                    K::CommaToken | K::CloseParenToken | K::CloseBraceToken
+                )
+            });
         let gap = if let Some(run) = skipped {
             run.start
-        } else if extend && let Some(t) = left {
-            pos.min(self.tree.token_full_span(t).end())
+        } else if extend {
+            pos.min(anchor)
         } else {
             pos
         };

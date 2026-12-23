@@ -139,10 +139,8 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
 
     #[inline]
     fn power(&mut self, mark: Mark, budget: u8) {
-        if O::ACTIVE && self.index == self.eof && self.depth >= self.options.max_depth {
-            return;
-        }
-        while self.eat_if(CaretToken) {
+        while self.kind() == CaretToken {
+            self.eat();
             if !self.open(false) {
                 self.missing_expr();
                 self.finish_fixed::<3>(mark, N::BinaryExpression);
@@ -157,6 +155,9 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             self.climb(UNARY, budget - 1);
             self.finish_fixed::<3>(mark, N::BinaryExpression);
             self.depth -= 1;
+        }
+        if O::ACTIVE && self.index == self.eof {
+            self.observer.power(self.depth < self.options.max_depth);
         }
     }
 

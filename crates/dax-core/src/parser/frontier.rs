@@ -27,6 +27,7 @@ pub(super) trait Observer {
     const ACTIVE: bool;
     fn add(&mut self, _: Expected) {}
     fn stop(&mut self, _: bool) {}
+    fn power(&mut self, _: bool) {}
 }
 
 impl Observer for () {
@@ -39,6 +40,7 @@ struct Frontier {
     items: Vec<Expected>,
     sealed: bool,
     damaged: bool,
+    power_decided: bool,
 }
 
 #[cfg(feature = "_bindings")]
@@ -54,6 +56,13 @@ impl Observer for &mut Frontier {
             self.sealed = at_end;
             self.damaged |= !at_end;
         }
+    }
+    fn power(&mut self, allowed: bool) {
+        // Only the innermost right-associative operand gets to decide.
+        if !self.power_decided && allowed {
+            self.add(Expected::fixed(K::CaretToken));
+        }
+        self.power_decided = true;
     }
 }
 

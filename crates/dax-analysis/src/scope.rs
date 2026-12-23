@@ -250,7 +250,13 @@ impl Cache {
             .filter_map(|(d, interval)| {
                 interval
                     .is_some_and(|r| {
-                        r.start <= pos && (pos < r.end() || include_end && pos == r.end())
+                        // At a gap extending a default, the parameter being
+                        // declared is not in scope until after the separator.
+                        let before_parameter =
+                            include_end && d.kind == N::Parameter && pos == r.start;
+                        !before_parameter
+                            && r.start <= pos
+                            && (pos < r.end() || include_end && pos == r.end())
                     })
                     .then_some(d)
             });

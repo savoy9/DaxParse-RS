@@ -31,3 +31,13 @@ Query	DEFINE FUNCTION F=()=>1 FUNCTION [F]=()=>2 EVALUATE {|F()}	-	Unknown	0	Una
 Query	DEFINE MEASURE [M]=1 EVALUATE {|[M]}	-	Unknown	0	Unavailable
 Query	DEFINE MEASURE [M]=1 EVALUATE {|T[M]}	-	Unknown	0	Unavailable
 Query	DEFINE MEASURE T[M]=1 EVALUATE {|[M]}	-	Ambiguous	0	Unavailable
+UdfBody	(x=VAR x=1 RETURN x|,y=x)=>x	x	Unknown	0	Unavailable
+UdfBody	(x=VAR y=1 RETURN y|)=>x	y	Unknown	0	Unavailable
+UdfBody	(x=1|,y=x)=>x	-	Unknown	0	Unavailable
+UdfBody	(x=1,|y=x)=>x	x	Local	0	Complete
+Query	EVALUATE\r\nVAR x = 1\r\nRETURN\r\n    |\r\nORDER BY [A]	x	Unknown	0	Unavailable
+Query	EVALUATE VAR x=1 RETURN x + |EVALUATE {1}	x	Unknown	0	Unavailable
+Query	DEFINE FUNCTION F = (a) =>\r\n |\r\nEVALUATE {1}	F,a	Unknown	0	Unavailable
+Query	DEFINE VAR x=G(1 FUNCTION F=()=>1 EVALUATE {|F()}	-	Unknown	0	Unavailable
+Query	DEFINE FUNCTION G=()=>(1 FUNCTION F=()=>1 EVALUATE {|F()}	G	Unknown	0	Unavailable
+Query	DEFINE TABLE U={1 2 TABLE T={1} EVALUATE |T	-	Unknown	0	Unavailable

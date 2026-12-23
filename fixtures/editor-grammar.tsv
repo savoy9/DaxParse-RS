@@ -3,6 +3,9 @@ Expression	T[X].|	0	BracketedVariation	Expression
 Expression	F(1|	0	) BinaryOperator	RETURN
 Expression	F(1|)	0	) BinaryOperator	^	1
 Expression	F(1|)	0	) ^	RETURN	2
+Expression	1^2|	1	BinaryOperator	^	1
+Expression	1^2|	1	^	RETURN	2
+Expression	F(1^2|)	0	)	^	2
 Expression	F(1 + VAR x |	0	-	=	1
 Expression	F(1 + VAR |	0	-	VariableName	1
 Expression	|	0	= Expression	VAR	0	true
