@@ -32,3 +32,12 @@ def test_gaps():
             c.calls()
     with pytest.raises(ValueError):
         Document("😀").cursor(1)
+
+
+def test_grammar():
+    for kind, marked, end, required, excluded in cases("grammar"):
+        doc = Document(marked.replace("|", ""), source_kind=kind)
+        fact = doc.cursor(to_utf16(doc.source, marked.index("|"))).expectations().value
+        choices = {item.spelling or item.role for item in fact.items}
+        assert fact.can_terminate == (end == "1")
+        assert set(required.split()) - {"-"} <= choices and excluded not in choices

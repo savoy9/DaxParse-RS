@@ -36,4 +36,6 @@ fn main() {
         d.update(text.into()).unwrap();
         editor.cursor(&d, 12).unwrap().calls(&d).unwrap()
     });
+    let c = editor.cursor(&d, 4).unwrap();
+    time("grammar", 5000, || c.expectations(&d).unwrap());
 }

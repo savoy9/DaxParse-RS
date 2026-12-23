@@ -6,6 +6,7 @@ fn main() -> Result<(), dax_core::DocumentError> {
     let mut editor = Editor::new(&doc);
     let c = editor.cursor(&doc, 5)?;
     println!("{:?}", c.calls(&doc)?);
+    println!("{:?}", c.expectations(&doc)?);
     doc.update("F(1, 2)".into())?;
     assert!(c.calls(&doc).is_err());
     assert!(editor.cursor(&doc, 7)?.calls(&doc)?.value.is_empty());

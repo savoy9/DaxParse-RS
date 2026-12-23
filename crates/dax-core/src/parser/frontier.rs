@@ -1,0 +1,109 @@
+//! Observe the decisions at prefix EOF, up to the first synthetic repair.
+//! The ordinary parser instantiates a zero-sized, statically disabled observer.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Expected {
+    pub role: &'static str,
+    pub spelling: Option<&'static str>,
+}
+
+pub(super) trait Observer {
+    const ACTIVE: bool;
+    fn add(&mut self, _: Expected) {}
+    fn stop(&mut self, _: bool) {}
+}
+
+impl Observer for () {
+    const ACTIVE: bool = false;
+}
+
+#[cfg(feature = "_bindings")]
+#[derive(Default)]
+struct Frontier {
+    items: Vec<Expected>,
+    sealed: bool,
+    damaged: bool,
+}
+
+#[cfg(feature = "_bindings")]
+impl Observer for &mut Frontier {
+    const ACTIVE: bool = true;
+    fn add(&mut self, item: Expected) {
+        if !self.sealed && !self.items.contains(&item) {
+            self.items.push(item);
+        }
+    }
+    fn stop(&mut self, at_end: bool) {
+        self.sealed |= at_end;
+        self.damaged |= !at_end;
+    }
+}
+
+#[cfg(feature = "_bindings")]
+pub fn frontier(prefix: &str, options: ParseOptions) -> (Vec<Expected>, bool, bool) {
+    let mut tree = ParseArena::default();
+    crate::lexer::lex_for_parse(prefix, LexOptions::default(), &mut tree, false);
+    let mut out = Frontier::default();
+    run::<false, false>(prefix, options, &mut tree, None, &mut out);
+    let valid = !tree
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == crate::Severity::Error);
+    (
+        out.items,
+        valid,
+        out.damaged || !tree.diagnostics.is_empty() && !out.sealed && !valid,
+    )
+}
+
+impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
+    #[inline(always)]
+    pub(super) fn offer(&mut self, kinds: &[K]) {
+        if O::ACTIVE && self.index == self.eof {
+            for &k in kinds {
+                self.observer.add(Expected {
+                    role: if k.is_keyword() {
+                        "Keyword"
+                    } else if k.is_binary_operator() {
+                        "Operator"
+                    } else {
+                        "Punctuation"
+                    },
+                    spelling: k.fixed_text(),
+                });
+            }
+        }
+    }
+    #[inline(always)]
+    pub(super) fn words(&mut self, words: &[&'static str]) {
+        if O::ACTIVE && self.index == self.eof {
+            for &word in words {
+                self.observer.add(Expected {
+                    role: "ContextualKeyword",
+                    spelling: Some(word),
+                });
+            }
+        }
+    }
+    #[inline(always)]
+    pub(super) fn category(&mut self, role: &'static str) {
+        if O::ACTIVE && self.index == self.eof {
+            self.observer.add(Expected {
+                role,
+                spelling: None,
+            });
+        }
+    }
+    /// Lookahead that would succeed if the missing next token were present.
+    #[inline(always)]
+    pub(super) fn lookahead(&mut self, role: &'static str) {
+        if O::ACTIVE && self.index + 1 == self.eof {
+            self.observer.add(Expected {
+                role,
+                spelling: None,
+            });
+            self.observer.stop(true);
+        }
+    }
+}

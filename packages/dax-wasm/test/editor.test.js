@@ -4,6 +4,18 @@ import assert from 'node:assert/strict';
 import {init, DaxDocument} from '@daxparse/wasm';
 
 await init();
+test('grammar', () => {
+    for (const [sourceKind, marked, end, required, excluded] of cases('grammar')) {
+        const doc = new DaxDocument(marked.replace('|', ''), {sourceKind});
+        try {
+            const fact = doc.cursor(marked.indexOf('|')).expectations().value;
+            const choices = fact.items.map(e => e.spelling ?? e.role);
+            assert.equal(fact.canTerminate, end === '1');
+            for (const word of required.split(' ')) if (word !== '-') assert.ok(choices.includes(word), marked);
+            assert.ok(!choices.includes(excluded));
+        } finally { doc.free(); }
+    }
+});
 function cases(name) {
     return readFileSync(new URL(`../../../fixtures/editor-${name}.tsv`, import.meta.url), 'utf8')
         .trimEnd().split(/\r?\n/).map(line => line.replaceAll('\\r\\n', '\r\n').split('\t'));

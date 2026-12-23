@@ -1,6 +1,65 @@
 use dax_core::{Document, DocumentError};
 use dax_editor::Editor;
 
+#[test]
+fn prefix_decisions() {
+    use dax_core::{ParseOptions, SourceKind::*};
+    for line in include_str!("../../../fixtures/editor-grammar.tsv").lines() {
+        let f: Vec<_> = line.split('\t').collect();
+        let source_kind = [
+            Expression,
+            Measure,
+            CalculatedColumn,
+            CalculatedTable,
+            CalculationItem,
+            FormatStringExpression,
+            RowLevelSecurity,
+            DetailRows,
+            DataCoverage,
+            VisualCalculation,
+            FormulaDefinition,
+            Query,
+            UdfBody,
+        ]
+        .into_iter()
+        .find(|k| format!("{k:?}") == f[0])
+        .unwrap();
+        let options = ParseOptions {
+            source_kind,
+            ..Default::default()
+        };
+        let d = Document::parse(f[1].replace('|', ""), options).unwrap();
+        let mut editor = Editor::new(&d);
+        for byte in (0..=d.source().len()).filter(|i| d.source().is_char_boundary(*i)) {
+            let expected = editor
+                .cursor(&d, byte as u32)
+                .unwrap()
+                .expectations(&d)
+                .unwrap()
+                .value;
+            assert_eq!(
+                expected.can_terminate,
+                Document::parse(d.source()[..byte].to_owned(), options)
+                    .unwrap()
+                    .is_valid(),
+                "{line} at {byte}"
+            );
+            if byte == f[1].find('|').unwrap() {
+                let choices: Vec<_> = expected
+                    .items
+                    .iter()
+                    .map(|e| e.spelling.unwrap_or(e.role))
+                    .collect();
+                assert_eq!(expected.can_terminate, f[2] == "1", "{line}");
+                for word in f[3].split_whitespace().filter(|w| *w != "-") {
+                    assert!(choices.contains(&word), "{line}: {choices:?}");
+                }
+                assert!(!choices.contains(&f[4]), "{line}: {choices:?}");
+            }
+        }
+    }
+}
+
 fn doc(source: &str) -> Document {
     Document::parse(source.into(), Default::default()).unwrap()
 }

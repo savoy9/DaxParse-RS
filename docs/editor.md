@@ -32,6 +32,16 @@ Never split a scalar. A detached result describes only the source that produced
 it. Use live tokens for spelling, syntax facts and replacement spans. A snapshot
 is a different owner even if it still has identical text.
 
+`expectations()` observes one non-tree grammar pass over the prefix (640 ns
+for `SUM(` here). `can_terminate` / `canTerminate` refers to the whole prefix.
+Each item has a role and, for fixed or contextual words and punctuation, a
+spelling. A role without a spelling denotes an open category. Read `confidence`
+before treating an empty set as definitive. For a replacement, take either
+neighbor, inspect its kind and parent, and ask at `token.span.start`. Replace
+its whole span, not the prefix of the token. At `rev|` both interpretations
+remain available. Comments and literals suppress ordinary gap completions;
+delimited names expose a name role. No catalog or intent ranking is involved.
+
 `neighbors()` returns the nearest nonempty spelling on each side (the same
 token twice inside it); `calls()` reports callee spans, zero-based positions
 and slot states, innermost first. A missing slot value in `F()` is not a

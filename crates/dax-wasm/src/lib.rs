@@ -284,6 +284,15 @@ impl DaxDocument {
             dax_editor::bindings::adjacent(&self.arena, byte)
         })
     }
+    pub fn expectations(&mut self, offset: u32) -> Result<Vec<String>, String> {
+        let text = self.buffer.text();
+        Ok(dax_editor::bindings::expectations(
+            &self.arena,
+            text.source,
+            self.options,
+            text.byte_at(offset)?,
+        ))
+    }
     pub fn cursor(&self, id: u32, mode: u32, kind: u32, name: Option<String>) -> Cursor {
         Cursor(views::Cursor::new(&self.arena, node(id), mode, kind, name))
     }

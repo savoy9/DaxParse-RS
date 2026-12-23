@@ -20,6 +20,16 @@ class ActiveCall(NamedTuple):
     slot: Optional[str]
 
 
+class Expected(NamedTuple):
+    role: str
+    spelling: Optional[str]
+
+
+class Expectations(NamedTuple):
+    can_terminate: bool
+    items: list[Expected]
+
+
 class Cursor:
     def __init__(self, doc, offset: int):
         self._doc, self._revision, self._offset = doc, doc.revision, offset
@@ -42,3 +52,9 @@ class Cursor:
             ActiveCall(Span(w[i], w[i+1]), w[i+2], _slots[w[i+3]])
             for i in range(1, len(w), 4)
         ])
+
+    def expectations(self) -> Fact[Expectations]:
+        w = self._check().expectations(self._revision, self._offset)
+        return Fact(w[0], Expectations(w[1] == "true", [
+            Expected(w[i], w[i+1] or None) for i in range(2, len(w), 2)
+        ]))

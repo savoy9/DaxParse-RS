@@ -5,6 +5,12 @@ const doc = new DaxDocument('F(1, ');
 try {
     const caret = doc.cursor(doc.source.length);
     console.log(caret.calls(), doc.cursor(2).neighbors()[0]?.text);
+    console.log(caret.expectations());
+    doc.update('Sales[Revenue]');
+    const editing = doc.cursor(8);
+    const [name] = editing.neighbors();
+    if (name) console.log(name.text, name.kind, name.parent.kind, name.span,
+        editing.expectations(), doc.cursor(name.span.start).expectations());
     doc.update('F(1, 2)');
     try {
         caret.calls();

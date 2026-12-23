@@ -337,6 +337,15 @@ impl Document {
             dax_editor::bindings::adjacent(self.0.arena(), byte)
         })
     }
+    fn expectations(&self, revision: u64, pos: u32) -> PyResult<Vec<String>> {
+        self.check_revision(revision)?;
+        Ok(dax_editor::bindings::expectations(
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            self.byte(pos)?,
+        ))
+    }
     fn update(&mut self, source: String) -> PyResult<()> {
         self.0
             .update(source)

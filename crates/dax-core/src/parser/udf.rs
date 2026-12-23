@@ -2,7 +2,7 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
-impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
+impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     pub(super) fn lambda(&mut self) {
         if REFS {
             self.refs.as_mut().unwrap().enter();
@@ -13,10 +13,12 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         let saved = mem::replace(&mut self.resync, Resync::Parameters);
         self.parens += 1;
         self.lists += 1;
+        self.offer(&[CloseParenToken]);
         if self.kind() != CloseParenToken {
             loop {
                 let param = self.mark();
                 self.declaration_name(true);
+                self.offer(&[ColonToken]);
                 if self.kind() == ColonToken {
                     self.hints();
                 }
@@ -93,6 +95,13 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             highest = highest.max(slot);
         }
         let extra = self.index;
+        if O::ACTIVE && self.index - first < 3 {
+            for (i, group) in WORDS.iter().enumerate().skip(highest) {
+                if !occupied[i] {
+                    self.words(group);
+                }
+            }
+        }
         while matches!(self.kind(), IdentifierToken | TableKeyword) {
             self.last_end = Some(self.span().end());
             self.suppress = false;

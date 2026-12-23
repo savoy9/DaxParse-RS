@@ -2,7 +2,7 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
-impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
+impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     pub(super) fn root(&mut self) -> NodeId {
         let family = self.options.source_kind.root();
         if family == N::QueryCompilationUnit {
@@ -12,6 +12,8 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         match family {
             N::UdfBodyCompilationUnit => self.lambda(),
             N::FormulaDefinitionCompilationUnit => {
+                self.offer(&[MeasureKeyword, ColumnKeyword, TableKeyword]);
+                self.category("DefinitionTarget");
                 let kind = match self.kind() {
                     MeasureKeyword => Some(N::MeasureDefinition),
                     ColumnKeyword => Some(N::ColumnDefinition),
@@ -40,6 +42,11 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 self.expression();
             }
             _ => {
+                if O::ACTIVE
+                    && (family != N::ExpressionCompilationUnit || self.options.allow_leading_equals)
+                {
+                    self.offer(&[EqualsToken]);
+                }
                 if self.kind() == EqualsToken {
                     let span = self.span();
                     let t = self.eat();
@@ -61,6 +68,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     }
 
     fn target(&mut self, definition: N) {
+        self.category("DefinitionTarget");
         let mark = self.mark();
         let qualified = matches!(
             definition,
@@ -95,6 +103,9 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 return;
             }
         };
+        if O::ACTIVE && qualified && token != BracketedIdentifierToken {
+            self.category("BracketedMember");
+        }
         if qualified && token != BracketedIdentifierToken && self.kind() == BracketedIdentifierToken
         {
             self.atom(N::BracketedName);
@@ -114,9 +125,11 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     fn query(&mut self) -> NodeId {
         let root = self.mark();
         self.resync = Resync::Statement;
+        self.offer(&[DefineKeyword]);
         if self.kind() == DefineKeyword {
             self.definitions();
         }
+        self.offer(&[WithKeyword]);
         if self.kind() == WithKeyword {
             self.shape(false);
         }
@@ -125,12 +138,15 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             let mark = self.mark();
             if self.eat_if(EvaluateKeyword) {
                 self.expression();
+                self.offer(&[WithKeyword]);
                 if self.kind() == WithKeyword {
                     self.shape(true);
                 }
+                self.offer(&[OrderKeyword]);
                 if self.kind() == OrderKeyword {
                     self.clause(N::OrderByClause);
                 }
+                self.offer(&[StartKeyword]);
                 if self.kind() == StartKeyword {
                     self.clause(N::StartAtClause);
                 }
@@ -152,6 +168,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 );
             }
         }
+        self.offer(&[EvaluateKeyword]);
         self.eat();
         let root = self.finish(root, N::QueryCompilationUnit);
         if empty {
@@ -199,6 +216,17 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             } else {
                 self.expression();
             }
+            if O::ACTIVE
+                && self.index + 1 == self.eof
+                && recovery::ANNOTATIONS
+                    .iter()
+                    .any(|s| self.text().eq_ignore_ascii_case(s))
+            {
+                self.observer.add(frontier::Expected {
+                    role: "Operator",
+                    spelling: EqualsToken.fixed_text(),
+                });
+            }
             while self.annotation() {
                 let annotation = self.mark();
                 self.eat();
@@ -206,8 +234,17 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 self.expression();
                 self.finish_fixed::<3>(annotation, N::DefinitionAnnotation);
             }
+            self.words(recovery::ANNOTATIONS);
             self.finish(mark, kind);
         }
+        self.offer(&[
+            MeasureKeyword,
+            ColumnKeyword,
+            TableKeyword,
+            FunctionKeyword,
+            VarKeyword,
+        ]);
+        self.words(&["MPARAMETER", "ENTITY"]);
         self.finish(section, N::DefineSection);
         self.defining = false;
         self.resync = Resync::Statement;
@@ -227,6 +264,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             let item = self.mark();
             self.expression();
             if kind == N::OrderByClause {
+                self.words(&["ASC", "DESC"]);
                 if self.contextual("ASC") || self.contextual("DESC") {
                     self.eat();
                 }
@@ -265,6 +303,9 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 _ => self.recover_progress(),
             }
         }
+        if O::ACTIVE && self.resync == Resync::Shape {
+            self.offer(&[AxisKeyword, DensifyKeyword]);
+        }
         self.finish(mark, N::VisualShapeClause);
         self.visual = Visual::None;
         self.resync = Resync::Statement;
@@ -273,6 +314,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         let mark = self.mark();
         self.visual = Visual::Items;
         self.eat();
+        self.category("AxisName");
         match self.kind() {
             IntegerLiteralToken | StringLiteralToken => {
                 self.atom(N::LiteralExpression);
@@ -293,11 +335,14 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             }
         }
         self.visual = Visual::Order;
+        self.offer(&[GroupKeyword, TotalKeyword, OrderKeyword]);
         if self.kind() == OrderKeyword {
             self.clause(N::OrderByClause);
         }
+        self.words(&["BLANKS"]);
         if self.contextual("BLANKS") {
             self.eat();
+            self.words(&["FIRST", "LAST"]);
             if self.contextual("FIRST") || self.contextual("LAST") {
                 self.eat();
             }

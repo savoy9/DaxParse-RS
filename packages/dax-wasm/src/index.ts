@@ -442,6 +442,8 @@ const confidence = ['Complete', 'Partial', 'Unavailable'] as const;
 const slots = [undefined, 'Present', 'Omitted', 'Missing', 'Recovered'] as const;
 export interface Fact<T> { confidence: typeof confidence[number]; value: T }
 export interface ActiveCall { callee: Span; position: number; slot?: typeof slots[number] }
+export interface Expected { role: string; spelling?: string }
+export interface Expectations { canTerminate: boolean; items: Expected[] }
 
 class Cursor {
     readonly #doc: DaxDocument;
@@ -468,6 +470,12 @@ class Cursor {
             value.push({callee: {start: w[i], length: w[i+1]}, position: w[i+2], slot: slots[w[i+3]]});
         }
         return {confidence: confidence[w[0]], value};
+    }
+    expectations(): Fact<Expectations> {
+        const w = this.#handle().expectations(this.#offset);
+        const items: Expected[] = [];
+        for (let i = 2; i < w.length; i += 2) items.push({role: w[i], spelling: w[i+1] || undefined});
+        return {confidence: w[0] as Fact<Expectations>['confidence'], value: {canTerminate: w[1] === 'true', items}};
     }
 }
 export type { Cursor };

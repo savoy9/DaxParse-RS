@@ -1,4 +1,5 @@
 //! Independent, on-demand questions about one lossless DAX document.
+mod grammar;
 use dax_core::syntax::{
     SlotState, TokenView,
     bindings::{Revision, argument_state, token_view},
@@ -7,6 +8,7 @@ use dax_core::{
     Document, DocumentError, NodeKind as N, ParseArena, TextSpan, TokenId, TokenKind as K,
     TokenState,
 };
+pub use grammar::{Expectations, Expected};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confidence {
@@ -229,6 +231,24 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
 #[cfg(feature = "_bindings")]
 pub mod bindings {
     use super::*;
+
+    pub fn expectations(
+        tree: &ParseArena,
+        source: &str,
+        options: dax_core::ParseOptions,
+        byte: u32,
+    ) -> Vec<String> {
+        let fact = grammar::at(tree, source, options, byte);
+        let mut out = vec![
+            format!("{:?}", fact.confidence),
+            fact.value.can_terminate.to_string(),
+        ];
+        for item in fact.value.items {
+            out.push(item.role.into());
+            out.push(item.spelling.unwrap_or("").into());
+        }
+        out
+    }
 
     pub fn adjacent(tree: &ParseArena, byte: u32) -> Vec<u32> {
         neighbors(tree, byte)

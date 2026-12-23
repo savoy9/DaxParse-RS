@@ -16,6 +16,10 @@ use expressions::Frame;
 #[cfg(test)]
 mod edit_tests;
 mod expressions;
+mod frontier;
+use frontier::Observer;
+#[cfg(feature = "_bindings")]
+pub use frontier::{Expected, frontier};
 mod recovery;
 mod reduced;
 #[cfg(not(target_family = "wasm"))]
@@ -53,7 +57,7 @@ pub fn parse_into(source: &str, options: ParseOptions, tree: &mut ParseArena) ->
     #[cfg(test)]
     PARSES.with(|n| n.set(n.get() + 1));
     lex_into(source, LexOptions::default(), tree);
-    run::<true, false>(source, options, tree, None)
+    run::<true, false>(source, options, tree, None, ())
 }
 
 #[cfg(test)]
@@ -97,7 +101,7 @@ pub fn apply_edits_and_parse_into(
         tree.nodes.clear();
         tree.children.clear();
         tree.token_parents.clear();
-        Ok(run::<true, false>(out, options, tree, None))
+        Ok(run::<true, false>(out, options, tree, None, ()))
     } else {
         Ok(parse_into(out, options, tree))
     }
@@ -178,7 +182,7 @@ fn relex(edits: &[TextEdit<'_>], out: &str, tree: &mut ParseArena) -> bool {
 /// Unlike [`parse_into`], this builds no tree and records no diagnostic owners.
 pub fn validate_into(source: &str, options: ParseOptions, arena: &mut ParseArena) {
     crate::lexer::lex_for_parse(source, LexOptions::default(), arena, false);
-    run::<false, false>(source, options, arena, None);
+    run::<false, false>(source, options, arena, None, ());
 }
 
 fn run<const CST: bool, const REFS: bool>(
@@ -186,6 +190,7 @@ fn run<const CST: bool, const REFS: bool>(
     options: ParseOptions,
     tree: &mut ParseArena,
     refs: Option<&mut ReducedReferences>,
+    observer: impl Observer,
 ) -> NodeId {
     if CST {
         tree.reserve_parse();
@@ -195,7 +200,8 @@ fn run<const CST: bool, const REFS: bool>(
     work.options = options;
     let eof = tree.tokens.len() - 1;
     let terminal = eof > 0 && tree.tokens[eof - 1].state == TokenState::TerminalRecovery;
-    let mut p = Parser::<CST, REFS> {
+    let mut p = Parser::<CST, REFS, _> {
+        observer,
         source,
         options,
         clean: tree.diagnostics.is_empty(),
@@ -285,7 +291,8 @@ enum Visual {
     Order,
 }
 
-struct Parser<'a, const CST: bool, const REFS: bool> {
+struct Parser<'a, const CST: bool, const REFS: bool, O> {
+    observer: O,
     source: &'a str,
     options: ParseOptions,
     tree: &'a mut ParseArena,
@@ -387,7 +394,7 @@ impl ParseArena {
     }
 }
 
-impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
+impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     // Positions saved by productions and lexer diagnostic owners stay absolute,
     // even when the remaining input moves out of the tree.
     fn input_token(&self, index: usize) -> &Token {
@@ -500,6 +507,9 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     #[cold]
     #[inline(never)]
     fn diagnose(&mut self, owner: Owner, code: D, span: TextSpan) {
+        if O::ACTIVE && code.severity() == crate::Severity::Error {
+            self.observer.stop(self.index == self.eof);
+        }
         let d = Diagnostic {
             code,
             span,
@@ -769,6 +779,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     }
     #[inline(always)]
     fn eat_if(&mut self, kind: K) -> bool {
+        self.offer(&[kind]);
         if self.kind() != kind {
             return false;
         }
@@ -778,6 +789,9 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     #[cold]
     #[inline(never)]
     fn missing_token(&mut self, kind: K, diagnostic: Option<(D, TextSpan)>) {
+        if O::ACTIVE && self.index == self.eof {
+            self.observer.stop(true);
+        }
         if !CST {
             if let Some((code, span)) = diagnostic {
                 self.diagnose(Owner::Token(TokenId::new(0).unwrap()), code, span);

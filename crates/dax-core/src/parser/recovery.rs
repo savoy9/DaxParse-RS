@@ -14,23 +14,25 @@ const SHAPE: u64 = token_set(&[AxisKeyword, GroupKeyword, TotalKeyword, DensifyK
 const REJECTED_KEYWORDS: u64 =
     KEYWORDS & !token_set(&[VarKeyword, ReturnKeyword, NotKeyword, TotalKeyword]);
 
-impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
+pub(super) const ANNOTATIONS: &[&str] = &[
+    "FORMAT_STRING",
+    "DISPLAY_FOLDER",
+    "DESCRIPTION",
+    "VISIBLE",
+    "DETAIL_ROWS_DEFINITION",
+    "KPI_STATUS_EXPRESSION",
+    "KPI_TREND_EXPRESSION",
+    "KPI_TARGET_EXPRESSION",
+    "KPI_TARGET_FORMAT_STRING",
+];
+
+impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     pub(super) fn annotation(&self) -> bool {
         self.kind() == IdentifierToken
             && self.peek(1) == EqualsToken
-            && [
-                "FORMAT_STRING",
-                "DISPLAY_FOLDER",
-                "DESCRIPTION",
-                "VISIBLE",
-                "DETAIL_ROWS_DEFINITION",
-                "KPI_STATUS_EXPRESSION",
-                "KPI_TREND_EXPRESSION",
-                "KPI_TARGET_EXPRESSION",
-                "KPI_TARGET_FORMAT_STRING",
-            ]
-            .iter()
-            .any(|w| self.text().eq_ignore_ascii_case(w))
+            && ANNOTATIONS
+                .iter()
+                .any(|w| self.text().eq_ignore_ascii_case(w))
     }
     fn contextual_definition(&self) -> bool {
         (self.contextual("MPARAMETER")
