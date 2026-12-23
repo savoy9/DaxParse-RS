@@ -49,6 +49,18 @@ test('shared graph cases', () => {
     }
 });
 
+test('shared structural counts', () => {
+    for (const line of fixture('metrics')) {
+        const [sourceKind, source, expected] = line.split('\t');
+        const doc = new DaxDocument(source, {sourceKind});
+        const {calls, maxCallDepth, maxExpressionDepth, argumentSlots, supplied, omitted,
+            references, variables, maxScopeDepth} = doc.analysis().metrics();
+        assert.equal([calls, maxCallDepth, maxExpressionDepth, argumentSlots, supplied, omitted,
+            references, variables, maxScopeDepth].join(' '), expected, source);
+        doc.free();
+    }
+});
+
 test('analysis lifetime and whole-document rejection', () => {
     const doc = new DaxDocument('EVALUATE {"😀"} EVALUATE {2}', {sourceKind: 'Query'});
     const a = doc.analysis(), outputs = a.outputs();

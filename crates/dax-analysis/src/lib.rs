@@ -4,6 +4,8 @@
 use dax_core::{Document, NodeId, NodeKind, ParseArena, Severity, TextSpan, TokenKind, TokenState};
 use std::sync::OnceLock;
 mod graph;
+mod metrics;
+pub use metrics::Metrics;
 mod scope;
 use dax_core::DocumentError;
 use dax_core::syntax::{NodeView, bindings::checked_id};
@@ -69,6 +71,7 @@ mod cache {
         pub(super) outputs: OnceLock<Vec<Output>>,
         pub(super) scope: OnceLock<scope::Scope>,
         pub(super) graph: OnceLock<graph::Index>,
+        pub(super) metrics: OnceLock<Metrics>,
     }
 }
 use cache::Cache;
@@ -117,6 +120,11 @@ impl<'a> Analysis<'a> {
 
     pub fn outputs(&self) -> &[Output] {
         self.cache.outputs(self.doc.arena())
+    }
+
+    /// Syntax only: no name decoding, scope walk or graph construction.
+    pub fn metrics(&self) -> Metrics {
+        self.cache.metrics(self.doc.arena())
     }
 
     pub fn declarations(&self) -> &[Declaration] {
@@ -184,6 +192,18 @@ pub mod bindings {
 mod tests {
     use super::*;
     use dax_core::{ParseOptions, SourceKind};
+
+    #[test]
+    fn costs_are_independent() {
+        let doc = Document::parse("VAR a=1 RETURN F(a)".into(), Default::default()).unwrap();
+        let a = Analysis::new(&doc).unwrap();
+        assert_eq!(a.metrics().variables, 1);
+        assert!(a.cache.scope.get().is_none() && a.cache.graph.get().is_none());
+        assert_eq!(a.declarations().len(), 1);
+        assert!(a.cache.graph.get().is_none());
+        assert_eq!(a.graph().edges.len(), 1);
+        assert!(std::ptr::eq(a.graph(), a.graph()));
+    }
 
     #[test]
     fn whole_revision_or_nothing() {

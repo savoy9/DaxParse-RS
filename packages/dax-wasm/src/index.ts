@@ -511,6 +511,12 @@ class Analysis {
         return Array.from(this.#handle.visible(analysisKey(this.#doc, at)));
     }
     graph(): Graph { return readGraph(reply(this.#handle.graph())); }
+    metrics() {
+        const [calls, maxCallDepth, maxExpressionDepth, argumentSlots, supplied, omitted,
+            references, variables, maxScopeDepth] = this.#handle.metrics();
+        return {calls, maxCallDepth, maxExpressionDepth, argumentSlots, supplied, omitted,
+            references, variables, maxScopeDepth};
+    }
     traverse(root: NodeView, direction: Direction = 'above'): Graph {
         const handle = this.#handle, id = analysisKey(this.#doc, root);
         if (typeof direction !== 'string') throw new TypeError('Expected a direction');

@@ -19,6 +19,33 @@ fn document(source: &str, kind: &str) -> Document {
 }
 
 #[test]
+fn shared_metrics() {
+    for line in include_str!("../../../fixtures/metrics.tsv").lines() {
+        let [kind, source, expected] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let doc = document(source, kind);
+        let m = Analysis::new(&doc).unwrap().metrics();
+        assert_eq!(m.references as usize, doc.references().len());
+        assert_eq!(
+            [
+                m.calls,
+                m.max_call_depth,
+                m.max_expression_depth,
+                m.argument_slots,
+                m.supplied,
+                m.omitted,
+                m.references,
+                m.variables,
+                m.max_scope_depth
+            ]
+            .map(|v| v.to_string())
+            .join(" "),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn shared_graph_cases() {
     for line in include_str!("../../../fixtures/graph.tsv").lines() {
         let [kind, source, chain, reached, cyclic, edges] =

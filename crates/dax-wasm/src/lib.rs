@@ -355,6 +355,23 @@ impl DaxDocument {
     pub fn release_analysis(&mut self) {
         self.analysis.take();
     }
+    pub fn metrics(&self) -> Vec<u32> {
+        let m = self
+            .analysis
+            .get_or_init(Default::default)
+            .metrics(&self.arena);
+        vec![
+            m.calls,
+            m.max_call_depth,
+            m.max_expression_depth,
+            m.argument_slots,
+            m.supplied,
+            m.omitted,
+            m.references,
+            m.variables,
+            m.max_scope_depth,
+        ]
+    }
     pub fn graph(&mut self) -> usize {
         self.wire.graph(
             self.analysis

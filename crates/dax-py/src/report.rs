@@ -348,6 +348,10 @@ impl Document {
         self.2.take();
         Ok(())
     }
+    fn metrics(&self, revision: u64) -> PyResult<std::collections::BTreeMap<&'static str, u32>> {
+        let m = self.index(revision)?.metrics(self.0.arena());
+        Ok(metric_fields(m).into_iter().collect())
+    }
     fn declarations(&self, revision: u64) -> PyResult<Vec<Declaration<'_>>> {
         Ok(self
             .index(revision)?
@@ -741,6 +745,20 @@ fn reference_kind(kind: ReferenceKind) -> &'static str {
         ReferenceKind::Variable => "Variable",
         ReferenceKind::Parameter => "Parameter",
     }
+}
+
+fn metric_fields(m: dax_analysis::Metrics) -> [(&'static str, u32); 9] {
+    [
+        ("calls", m.calls),
+        ("max_call_depth", m.max_call_depth),
+        ("max_expression_depth", m.max_expression_depth),
+        ("argument_slots", m.argument_slots),
+        ("supplied", m.supplied),
+        ("omitted", m.omitted),
+        ("references", m.references),
+        ("variables", m.variables),
+        ("max_scope_depth", m.max_scope_depth),
+    ]
 }
 
 fn references<'a, 'src: 'a>(

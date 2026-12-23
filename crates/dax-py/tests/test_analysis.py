@@ -7,6 +7,14 @@ from pathlib import Path
 fixtures = Path(__file__).resolve().parents[3] / "fixtures"
 
 
+def test_shared_metrics():
+    keys = "calls max_call_depth max_expression_depth argument_slots supplied omitted references variables max_scope_depth"
+    for line in (fixtures / "metrics.tsv").read_text(encoding="utf8").splitlines():
+        kind, source, expected = line.split("\t")
+        a = dax.Document(source, source_kind=kind).analysis()
+        assert a.metrics() == dict(zip(keys.split(), map(int, expected.split())))
+
+
 def test_shared_ownership():
     for line in (fixtures / "analysis.tsv").read_text(encoding="utf8").splitlines():
         kind, source, expected = line.split("\t")
