@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Generic, NamedTuple, Optional, TypeVar
-from .syntax import DocumentError, Span, Token, _token
+from .syntax import DocumentError, Edit, Span, Token, _token
 
 T = TypeVar("T")
 _confidence = ("Complete", "Partial", "Unavailable")
@@ -33,6 +33,40 @@ class Expectations(NamedTuple):
 class Definition(NamedTuple):
     kind: str
     span: Optional[Span]
+
+
+class Refusal(NamedTuple):
+    reason: str
+    span: Span
+
+
+class Change(NamedTuple):
+    start: int
+    length: int
+    replacement: str
+
+
+class Proposal:
+    __slots__ = ("__changes", "__edits")
+
+    def __init__(self):
+        raise TypeError("request a proposal from the document")
+
+    @classmethod
+    def _read(cls, doc, revision, w):
+        if w[0]:
+            return Refusal(w[0], Span(int(w[1]), int(w[2])))
+        result = object.__new__(cls)
+        result.__changes = tuple(Change(int(w[i]), int(w[i+1]), w[i+2]) for i in range(1, len(w), 3))
+        result.__edits = tuple(Edit._new(doc._handle, revision, c) for c in result.__changes)
+        return result
+
+    @property
+    def changes(self) -> tuple[Change, ...]:
+        return self.__changes
+
+    def apply(self, doc) -> None:
+        doc.apply_edits(self.__edits)
 
 
 def _expected(w):

@@ -65,6 +65,46 @@ fn doc(source: &str) -> Document {
 }
 
 #[test]
+fn explicit_corrections() {
+    use dax_core::{ParseOptions, SourceKind};
+    for line in include_str!("../../../fixtures/editor-corrections.tsv").lines() {
+        let f: Vec<_> = line
+            .split('\t')
+            .map(|s| s.replace("\\r\\n", "\r\n"))
+            .collect();
+        let source_kind = if f[0] == "Query" {
+            SourceKind::Query
+        } else {
+            SourceKind::Expression
+        };
+        let mut d = Document::parse(
+            f[1].clone(),
+            ParseOptions {
+                source_kind,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut e = Editor::new(&d);
+        let decision = e.correction(&d, f[2].parse().unwrap()).unwrap();
+        assert_eq!(d.revision(), 0);
+        match decision {
+            dax_editor::Decision::Refused(r) => assert_eq!(f[3], "-", "{line} {r:?}"),
+            dax_editor::Decision::Proposed(p) => {
+                assert_eq!(p.changes().len(), 1);
+                assert_eq!(
+                    p.apply(&mut d.snapshot()),
+                    Err(DocumentError::ForeignDocument)
+                );
+                p.apply(&mut d).unwrap();
+                assert_eq!(d.source(), f[3], "{line}");
+                assert_eq!(p.apply(&mut d), Err(DocumentError::StaleRevision));
+            }
+        }
+    }
+}
+
+#[test]
 fn recovery_evidence() {
     for line in include_str!("../../../fixtures/editor-explain.tsv").lines() {
         let f: Vec<_> = line.split('\t').collect();

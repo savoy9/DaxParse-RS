@@ -372,6 +372,9 @@ export class DaxDocument {
             related: Number(w[4]) ? {start: Number(w[3]), length: Number(w[4])} : undefined,
             grouped: w.slice(6, end).map(Number), expected: expectedWords(w.slice(end))};
     }
+    correction(index: number): Proposal | Refusal {
+        return decision(this, checked(() => this.#doc.correction(unit(index))));
+    }
     snapshot(): DaxDocument { return new DaxDocument(this.source, this.#options); }
     #checkRevision(): void {
         if (this.#revision === Number.MAX_SAFE_INTEGER) {
@@ -457,6 +460,29 @@ export interface Definition { kind: typeof resolutions[number]; span?: Span }
 export interface Explanation {
     observed: Span; related?: Span; hint: string; expected: Fact<Expectations>; grouped: number[];
 }
+export interface Refusal { reason: string; span: Span }
+let decision: (doc: DaxDocument, w: string[]) => Proposal | Refusal;
+class Proposal {
+    readonly #edits: Edit[];
+    readonly changes: readonly Readonly<TextEdit>[];
+    private constructor(doc: DaxDocument, changes: TextEdit[]) {
+        this.changes = Object.freeze(changes.map(c => Object.freeze(c)));
+        this.#edits = changes.map(c => proposal(doc, c));
+        Object.freeze(this);
+    }
+    static {
+        decision = (doc, w) => {
+            if (w[0]) return {reason: w[0], span: {start: Number(w[1]), length: Number(w[2])}};
+            const changes = [];
+            for (let i = 1; i < w.length; i += 3) {
+                changes.push({start: Number(w[i]), length: Number(w[i+1]), replacement: w[i+2]});
+            }
+            return new Proposal(doc, changes);
+        };
+    }
+    apply(doc: DaxDocument): void { doc.applyEdits(this.#edits); }
+}
+export type { Proposal };
 function expectedWords(w: string[]): Fact<Expectations> {
     const items: Expected[] = [];
     for (let i = 2; i < w.length; i += 2) items.push({role: w[i], spelling: w[i+1] || undefined});

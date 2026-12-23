@@ -48,4 +48,5 @@ fn main() {
     time("grouped explanation", 5000, || {
         editor.explain(&d, 0, true).unwrap()
     });
+    time("correction", 5000, || editor.correction(&d, 0).unwrap());
 }

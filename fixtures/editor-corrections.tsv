@@ -1,0 +1,16 @@
+Expression	F(1	0	F(1)
+Expression	F(1 /*😀*/	0	F(1) /*😀*/
+Expression	{1,2	0	{1,2}
+Expression	SUM(Sales[Amount] + 1	0	-
+Expression	VAR Revenue = SUM(Sales[Amount])\r\nDIVIDE(Revenue, [Orders])	0	VAR Revenue = SUM(Sales[Amount])\r\nRETURN DIVIDE(Revenue, [Orders])
+Expression	VAR x=1 /* keep */\r\n F(x,	0	VAR x=1 /* keep */\r\n RETURN F(x,
+Expression	VAR x = SUM(S[A] RETURN x	1	-
+Expression	VAR x=1	0	-
+Expression	VAR x=1 RETRUN x	0	-
+Expression	F(a b)	0	-
+Expression	F(G(1	0	-
+Expression	COUNTROWS('Sales)	0	-
+Expression	'Sales	0	'Sales'
+Expression	T[Revenue	0	T[Revenue]
+Query	EVALUATE {1 EVALUATE F(	0	-
+Query	EVALUATE 1 + EVALUATE F(1	1	EVALUATE 1 + EVALUATE F(1)

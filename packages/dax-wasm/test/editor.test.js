@@ -4,6 +4,24 @@ import assert from 'node:assert/strict';
 import {init, DaxDocument} from '@daxparse/wasm';
 
 await init();
+test('verified corrections', () => {
+    for (const [sourceKind, source, i, expected] of cases('corrections')) {
+        const d = new DaxDocument(source, {sourceKind});
+        const other = d.snapshot();
+        try {
+            const p = d.correction(Number(i));
+            assert.equal(d.source, source);
+            if (expected === '-') assert.ok(p.reason, source);
+            else {
+                assert.equal(p.changes.length, 1);
+                assert.throws(() => p.apply(other), {code: 'ForeignDocument'});
+                p.apply(d);
+                assert.equal(d.source, expected);
+                assert.throws(() => p.apply(d), {code: 'StaleRevision'});
+            }
+        } finally { d.free(); other.free(); }
+    }
+});
 test('explanation evidence', () => {
     for (const [source, i, hint, group] of cases('explain')) {
         const d = new DaxDocument(source);

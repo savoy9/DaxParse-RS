@@ -59,6 +59,16 @@ raw indices connected by recovery evidence, not replacements for those rows.
 Two nested missing closers at one gap remain separate. Grouped explanation
 of the missing RETURN in `VAR x=1\r\nF(x)` took 621 ns here.
 
+`correction(index)` separately verifies one candidate (991 ns for the
+same input). Inspect `changes` (Rust `changes()`) and accept with `apply(doc)`
+only after confirmation. Applying the immutable batch twice or to a snapshot
+is a caller error. A `Refusal` instead describes a safety decision with a
+reason and range. The verifier is deliberately conservative: simple lists,
+one identifiable skipped result and simple unclosed names, not binary splits,
+swallowed punctuation, invented bodies or speculative spelling changes.
+It reparses with the original options; a restored result can expose errors
+inside previously skipped text, not elsewhere.
+
 `neighbors()` returns the nearest nonempty spelling on each side (the same
 token twice inside it); `calls()` reports callee spans, zero-based positions
 and slot states, innermost first. A missing slot value in `F()` is not a

@@ -23,5 +23,9 @@ fn main() -> Result<(), dax_core::DocumentError> {
         doc.diagnostics(),
         editor.explain(&doc, 0, true)?
     );
+    if let dax_editor::Decision::Proposed(p) = editor.correction(&doc, 0)? {
+        println!("{:?}", p.changes());
+        p.apply(&mut doc)?;
+    }
     Ok(())
 }

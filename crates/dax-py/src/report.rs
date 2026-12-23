@@ -357,6 +357,17 @@ impl Document {
         )
         .map_err(|e| PyValueError::new_err(e.to_string()))
     }
+    fn correction(&self, revision: u64, index: usize) -> PyResult<Vec<String>> {
+        self.check_revision(revision)?;
+        let decision = dax_editor::bindings::correction(
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            index,
+        )
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(dax_editor::bindings::pack(decision, |s| self.span(s)))
+    }
     fn navigation(&self, revision: u64, pos: u32, question: u32) -> PyResult<Vec<u32>> {
         Ok(dax_editor::bindings::navigation(
             self.index(revision)?,

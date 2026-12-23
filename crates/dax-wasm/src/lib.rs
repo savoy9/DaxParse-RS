@@ -305,6 +305,17 @@ impl DaxDocument {
         )
         .map_err(|e| e.to_string())
     }
+    pub fn correction(&mut self, index: u32) -> Result<Vec<String>, String> {
+        let text = self.buffer.text();
+        let decision = dax_editor::bindings::correction(
+            &self.arena,
+            text.source,
+            self.options,
+            index as usize,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(dax_editor::bindings::pack(decision, |s| text.span(s)))
+    }
     pub fn navigation(&mut self, offset: u32, question: u32) -> Result<Vec<u32>, String> {
         let text = self.buffer.text();
         Ok(dax_editor::bindings::navigation(

@@ -1,5 +1,8 @@
 //! Independent, on-demand questions about one lossless DAX document.
+mod correction;
 mod explain;
+mod proposal;
+pub use proposal::{Change, Decision, Proposal, Reason, Refusal};
 mod grammar;
 pub use explain::Explanation;
 mod scope;
@@ -237,7 +240,9 @@ fn recovered_calls(tree: &ParseArena, byte: u32) -> Fact<Vec<ActiveCall>> {
 #[doc(hidden)]
 #[cfg(feature = "_bindings")]
 pub mod bindings {
+    pub use super::correction::correction;
     pub use super::explain::evidence;
+    pub use super::proposal::pack;
     pub use super::scope::navigation;
     use super::*;
 

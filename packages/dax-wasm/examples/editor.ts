@@ -22,4 +22,9 @@ try {
     console.log(doc.cursor(17).definition(), doc.cursor(doc.source.length).visible());
     doc.update('VAR x=1\r\nF(x)');
     console.log(doc.diagnostics(), doc.explain(0), doc.explain(0, true));
+    const repair = doc.correction(0);
+    if ('changes' in repair) {
+        console.log(repair.changes);
+        repair.apply(doc);
+    }
 } finally { doc.free(); }

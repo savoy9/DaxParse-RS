@@ -60,3 +60,21 @@ def test_explain():
         assert not d.explain(int(i)).grouped
         assert ",".join(map(str, d.explain(int(i), group=True).grouped)) == group.strip("-")
         assert original == d.diagnostics
+
+
+def test_corrections():
+    from dax_parse.editor import Refusal
+    for kind, source, i, expected in cases("corrections"):
+        d = Document(source, source_kind=kind)
+        p = d.correction(int(i))
+        assert d.source == source
+        if expected == "-":
+            assert isinstance(p, Refusal) and p.reason
+        else:
+            assert len(p.changes) == 1
+            with pytest.raises(DocumentError, match="ForeignDocument"):
+                p.apply(d.snapshot())
+            p.apply(d)
+            assert d.source == expected
+            with pytest.raises(DocumentError, match="StaleRevision"):
+                p.apply(d)
