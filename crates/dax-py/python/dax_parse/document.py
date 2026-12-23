@@ -2,7 +2,7 @@
 from typing import NamedTuple
 
 from . import _native
-from .syntax import _node, _token, DocumentError, Edit
+from .syntax import _node, _token, DocumentError, Edit, NodeView
 
 
 def _error(code, message, cls=ValueError):
@@ -188,3 +188,20 @@ class _Analysis:
     def outputs(self):
         return [dict(id=i, start=s, length=n)
                 for i, s, n in self._doc._handle.outputs(self._revision)]
+
+    def declarations(self):
+        return self._doc._handle.declarations(self._revision)
+
+    def occurrences(self):
+        return self._doc._handle.occurrences(self._revision)
+
+    def _key(self, node):
+        if not isinstance(node, NodeView):
+            raise TypeError("expected a syntax node")
+        if node._doc is not self._doc:
+            raise DocumentError("ForeignDocument")
+        node._check()
+        return node._id
+
+    def visible(self, at):
+        return self._doc._handle.visible(self._revision, self._key(at))

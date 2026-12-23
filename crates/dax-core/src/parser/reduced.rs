@@ -83,6 +83,22 @@ impl ReducedReferences {
             N::LambdaExpression | N::VariableExpression => {
                 self.scope.truncate(self.levels.pop().unwrap())
             }
+            N::DefineSection if self.scope.len != 0 => {
+                // A streaming reduction first knows the whole DEFINE group
+                // here. Only unresolved names can acquire a forward binding.
+                for r in &mut self.records {
+                    if r.kind == ReferenceKind::Table {
+                        let name = match r.name {
+                            Value::Source(span) => span.text(source),
+                            Value::Decoded(span) => span.text(&self.decoded),
+                        };
+                        if let Some(id) = self.scope.lookup(name, source) {
+                            r.declaration = Some(id);
+                            r.kind = ReferenceKind::Variable;
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -123,14 +139,23 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 qualifier = Some(out.value(self.source, head));
                 out.value(self.source, tokens[1])
             }
-            N::IdentifierName => {
+            N::IdentifierName | N::QuotedName => {
+                let value = if kind == N::IdentifierName {
+                    Value::Source(head.span)
+                } else {
+                    out.value(self.source, head)
+                };
                 if category == ReferenceKind::Table && out.scope.len != 0 {
-                    declaration = out.scope.lookup(head.span.text(self.source), self.source);
+                    let name = match value {
+                        Value::Source(span) => span.text(self.source),
+                        Value::Decoded(span) => span.text(&out.decoded),
+                    };
+                    declaration = out.scope.lookup(name, self.source);
                     if declaration.is_some() {
                         category = ReferenceKind::Variable;
                     }
                 }
-                Value::Source(head.span)
+                value
             }
             _ => out.value(self.source, head),
         };

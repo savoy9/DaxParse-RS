@@ -434,6 +434,35 @@ export class DaxDocument {
 export interface DaxDocument extends Disposable {}
 if (Symbol.dispose) DaxDocument.prototype[Symbol.dispose] = DaxDocument.prototype.free;
 
+export interface Declaration extends Span {
+    id: number;
+    kind: string;
+    name: string;
+    qualifier?: string;
+    shadowed?: number;
+}
+export interface Occurrence extends Reference {
+    owner: number;
+    target?: number;
+    ambiguous: boolean;
+    argument?: number;
+}
+
+function analysisRows<T>(w: Uint32Array, width: number, decode: (i: number) => T) {
+    const strings = payload(w), rows = [];
+    let cursor = 0;
+    for (let i = header; i < w[0]; i += width) {
+        const start = w[i], length = w[i+1], end = w[i+2], q = w[i+3];
+        const name = strings.slice(cursor, end);
+        const qualifier = q === 0xffffffff ? undefined : strings.slice(end, q);
+        cursor = q === 0xffffffff ? end : q;
+        rows.push({start, length, name, qualifier, ...decode(i+4)});
+    }
+    return rows;
+}
+
+let analysisKey: (doc: DaxDocument, node: NodeView) => number;
+
 class Analysis {
     readonly #doc: DaxDocument;
     readonly #revision: number;
@@ -446,6 +475,18 @@ class Analysis {
         return native(this.#doc);
     }
     release(): void { this.#handle.release_analysis(); }
+    declarations(): Declaration[] {
+        const w = reply(this.#handle.declarations());
+        return analysisRows(w, 8, i => ({kind: label(w[i], w[i+1]), id: w[i+2], shadowed: w[i+3] || undefined}));
+    }
+    occurrences(): Occurrence[] {
+        const w = reply(this.#handle.occurrences());
+        return analysisRows(w, 9, i => ({kind: refKinds[w[i]], owner: w[i+1], target: w[i+2] || undefined,
+            ambiguous: !!w[i+3], argument: w[i+4] === 0xffffffff ? undefined : w[i+4]}));
+    }
+    visible(at: NodeView): number[] {
+        return Array.from(this.#handle.visible(analysisKey(this.#doc, at)));
+    }
     outputs(): (Span & { id: number })[] {
         const w = this.#handle.outputs();
         const rows = [];
@@ -563,6 +604,14 @@ function first<T>(items: Iterable<T>): T | undefined {
 
 type Filter<K> = K extends NamedKind ? { name?: string } : { name?: never };
 class LiveNode extends Editable {
+    static {
+        analysisKey = (doc, node) => {
+            if (!(node instanceof LiveNode)) throw new TypeError('Expected a syntax node');
+            if (node.doc !== doc) throw coded(new Error('Foreign syntax node'), 'ForeignDocument');
+            node.check();
+            return node.id;
+        };
+    }
     readonly #data: Uint32Array;
     /** @internal */
     constructor(doc: DaxDocument, id: number, kind: string, w: Uint32Array) {

@@ -355,6 +355,17 @@ impl DaxDocument {
     pub fn release_analysis(&mut self) {
         self.analysis.take();
     }
+    pub fn declarations(&mut self) -> usize {
+        let text = self.buffer.text();
+        self.wire.declarations(self.analysis.get_or_init(Default::default).declarations(&self.arena, text.source), text)
+    }
+    pub fn occurrences(&mut self) -> usize {
+        let text = self.buffer.text();
+        self.wire.occurrences(self.analysis.get_or_init(Default::default).occurrences(&self.arena, text.source), text)
+    }
+    pub fn visible(&self, at: u32) -> Vec<u32> {
+        self.analysis.get_or_init(Default::default).visible(&self.arena, self.buffer.source(), node(at))
+    }
     pub fn outputs(&mut self) -> Vec<u32> {
         let text = self.buffer.text();
         self.analysis

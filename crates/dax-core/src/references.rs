@@ -212,6 +212,18 @@ impl ReferenceCursor {
         tree: &ParseArena,
         source: &'src str,
     ) -> Option<Reference<'src>> {
+        self.advance_with::<false>(tree, source, |_, _, _| {})
+    }
+
+    // Expose the same activation events to the optional scope index. The
+    // ordinary cursor doesn't compute shadowing or visibility intervals.
+    #[inline(always)]
+    pub fn advance_with<'src, const TRACE: bool>(
+        &mut self,
+        tree: &ParseArena,
+        source: &'src str,
+        mut activated: impl FnMut(NodeId, Option<NodeId>, TextSpan),
+    ) -> Option<Reference<'src>> {
         let mut next = self.next.take();
         loop {
             let Some(node) = next.take() else {
@@ -223,6 +235,21 @@ impl ReferenceCursor {
                         let name = tree.declaration(id).unwrap().name.token().unwrap();
                         let t = tree.tokens[name.index()];
                         if t.state != TokenState::Missing {
+                            if TRACE {
+                                let declaration = tree.nodes[id.index()];
+                                let mut block = tree.nodes[declaration.parent.unwrap().index()];
+                                if declaration.kind == N::Parameter {
+                                    block = tree.nodes[block.parent.unwrap().index()];
+                                }
+                                activated(
+                                    id,
+                                    self.scope.lookup(t.span.text(source), source),
+                                    TextSpan::bounds(
+                                        declaration.full_span.end(),
+                                        block.full_span.end(),
+                                    ),
+                                );
+                            }
                             self.scope.bind(t.span, source, id);
                         }
                     }
@@ -249,7 +276,26 @@ impl ReferenceCursor {
                 N::VariableExpression | N::LambdaExpression => {
                     self.pending.push(Visit::Leave(self.scope.len))
                 }
-                N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter => {
+                N::DefineSection => {
+                    // Query VARs form one simultaneous group, unlike a RETURN block.
+                    for id in tree.children(node).iter().filter_map(|c| c.node()) {
+                        if tree.nodes[id.index()].kind == N::QueryVariableDefinition {
+                            let name = tree.children(id)[1].token().unwrap();
+                            let t = tree.tokens[name.index()];
+                            if t.state != TokenState::Missing {
+                                if TRACE {
+                                    activated(
+                                        id,
+                                        None,
+                                        tree.nodes[tree.root().unwrap().index()].full_span,
+                                    );
+                                }
+                                self.scope.bind(t.span, source, id);
+                            }
+                        }
+                    }
+                }
+                N::VariableDeclaration | N::Parameter => {
                     self.pending.push(Visit::Bind(node));
                 }
                 N::MeasureDefinition
@@ -370,7 +416,8 @@ impl ParseArena {
     }
 
     /// Expression references in source order, excluding definition names,
-    /// declarations and skipped tokens. VARs become visible after their initializer.
+    /// declarations and skipped tokens. Ordinary VARs become visible after their
+    /// initializer; DEFINE variables are visible throughout the query.
     pub fn references<'tree, 'src: 'tree>(
         &'tree self,
         source: &'src str,
@@ -443,7 +490,7 @@ impl ParseArena {
             match n.kind {
                 N::QualifiedName => Column,
                 N::BracketedName => Measure,
-                N::IdentifierName => {
+                N::IdentifierName | N::QuotedName => {
                     declaration = scope.lookup(&name, source);
                     if declaration.is_some() {
                         Variable
@@ -451,7 +498,6 @@ impl ParseArena {
                         Table
                     }
                 }
-                N::QuotedName => Table,
                 _ => return None,
             }
         };

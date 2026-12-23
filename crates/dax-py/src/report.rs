@@ -163,9 +163,38 @@ struct Cursor(views::Cursor);
 type SpanPair = (u32, u32);
 type Proposal = (u32, u32, String, Option<SpanPair>);
 
+#[derive(IntoPyObject)]
+struct Declaration<'a> {
+    id: u32,
+    kind: String,
+    name: &'a str,
+    qualifier: Option<&'a str>,
+    start: u32,
+    length: u32,
+    shadowed: Option<u32>,
+}
+
+#[derive(IntoPyObject)]
+struct Occurrence<'a> {
+    owner: u32,
+    target: Option<u32>,
+    ambiguous: bool,
+    kind: &'static str,
+    name: &'a str,
+    qualifier: Option<&'a str>,
+    start: u32,
+    length: u32,
+    argument: Option<u32>,
+}
+
 pyo3::import_exception!(dax_parse, DocumentError);
 
 impl Document {
+    fn index(&self, revision: u64) -> PyResult<&dax_analysis::bindings::Cache> {
+        self.check_revision(revision)?;
+        Ok(self.2.get_or_init(Default::default))
+    }
+
     fn check_revision(&self, revision: u64) -> PyResult<()> {
         if self.0.revision() != revision {
             return Err(DocumentError::new_err("StaleRevision"));
@@ -284,6 +313,22 @@ impl Document {
         self.check_revision(revision)?;
         self.2.take();
         Ok(())
+    }
+    fn declarations(&self, revision: u64) -> PyResult<Vec<Declaration<'_>>> {
+        Ok(self.index(revision)?.declarations(self.0.arena(), self.source()).iter().map(|d| {
+            let (start, length) = self.span(d.span);
+            Declaration { id: d.id, kind: format!("{:?}",d.kind), name: &d.name, qualifier: d.qualifier.as_deref(), start, length, shadowed: d.shadowed }
+        }).collect())
+    }
+    fn occurrences(&self, revision: u64) -> PyResult<Vec<Occurrence<'_>>> {
+        Ok(self.index(revision)?.occurrences(self.0.arena(), self.source()).iter().map(|u| {
+            let (start, length) = self.span(u.span);
+            Occurrence { owner: u.owner, target: u.target, ambiguous: u.ambiguous, kind: reference_kind(u.kind), name: &u.name, qualifier: u.qualifier.as_deref(), start, length, argument: u.argument }
+        }).collect())
+    }
+    fn visible(&self, revision: u64, id: u32) -> PyResult<Vec<u32>> {
+        let at = self.checked_node(revision, id)?;
+        Ok(self.index(revision)?.visible(self.0.arena(), self.source(), at))
     }
     fn outputs(&self, revision: u64) -> PyResult<Vec<(u32, u32, u32)>> {
         self.check_revision(revision)?;

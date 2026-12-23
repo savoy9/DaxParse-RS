@@ -3,6 +3,10 @@
 //! join keys within a revision, never handles accepted by another analysis.
 use dax_core::{Document, NodeId, NodeKind, ParseArena, Severity, TextSpan, TokenKind, TokenState};
 use std::sync::OnceLock;
+mod scope;
+use dax_core::DocumentError;
+use dax_core::syntax::{NodeView, bindings::checked_id};
+pub use scope::{Declaration, Occurrence};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum InputError<'a> {
@@ -61,6 +65,7 @@ mod cache {
     #[derive(Default)]
     pub struct Cache {
         pub(super) outputs: OnceLock<Vec<Output>>,
+        pub(super) scope: OnceLock<scope::Scope>,
     }
 }
 use cache::Cache;
@@ -77,7 +82,12 @@ impl Cache {
                 tree.children(root)
                     .iter()
                     .filter_map(|c| c.node())
-                    .filter(|n| tree.nodes[n.index()].kind == NodeKind::EvaluateStatement)
+                    .filter(|n| {
+                        matches!(
+                            tree.nodes[n.index()].kind,
+                            NodeKind::EvaluateStatement | NodeKind::VisualShapeClause
+                        )
+                    })
                     .map(output)
                     .collect()
             } else {
@@ -105,6 +115,23 @@ impl<'a> Analysis<'a> {
     pub fn outputs(&self) -> &[Output] {
         self.cache.outputs(self.doc.arena())
     }
+
+    pub fn declarations(&self) -> &[Declaration] {
+        self.cache.declarations(self.doc.arena(), self.doc.source())
+    }
+
+    pub fn occurrences(&self) -> &[Occurrence] {
+        self.cache.occurrences(self.doc.arena(), self.doc.source())
+    }
+
+    /// Visible declaration IDs at entry to this node, in source order.
+    pub fn visible(&self, at: NodeView<'_>) -> Result<Vec<u32>, DocumentError> {
+        Ok(self.cache.visible(
+            self.doc.arena(),
+            self.doc.source(),
+            checked_id(self.doc, at)?,
+        ))
+    }
 }
 
 /// Private bridge for adapters that cannot store a borrow between requests.
@@ -117,6 +144,7 @@ pub mod bindings {
         validate(tree)
     }
     pub use super::cache::Cache;
+
 }
 
 #[cfg(test)]

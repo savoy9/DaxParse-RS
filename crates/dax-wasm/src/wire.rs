@@ -168,6 +168,29 @@ impl Wire {
         self.finish()
     }
 
+    pub(super) fn declarations(&mut self, rows: &[dax_analysis::Declaration], text: Text<'_>) -> usize {
+        self.begin();
+        for d in rows {
+            let (start, length) = text.span(d.span);
+            let kind = node_name(d.kind);
+            let name = self.append(&d.name);
+            let qualifier = d.qualifier.as_ref().map_or(u32::MAX, |q| self.append(q));
+            self.words.extend([start, length, name, qualifier, kind.as_ptr() as u32, kind.len() as u32, d.id, d.shadowed.unwrap_or(0)]);
+        }
+        self.finish()
+    }
+
+    pub(super) fn occurrences(&mut self, rows: &[dax_analysis::Occurrence], text: Text<'_>) -> usize {
+        self.begin();
+        for u in rows {
+            let (start, length) = text.span(u.span);
+            let name = self.append(&u.name);
+            let qualifier = u.qualifier.as_ref().map_or(u32::MAX, |q| self.append(q));
+            self.words.extend([start, length, name, qualifier, u.kind as u32, u.owner, u.target.unwrap_or(0), u.ambiguous as u32, u.argument.unwrap_or(u32::MAX)]);
+        }
+        self.finish()
+    }
+
     pub(super) fn node(&mut self, arena: &ParseArena, text: Text<'_>, id: NodeId) -> usize {
         self.begin();
         let n = arena.nodes[id.index()];
