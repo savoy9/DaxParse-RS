@@ -93,6 +93,22 @@ fn families_exclude_cousins_and_retain_outer_captures() {
 }
 
 #[test]
+fn deep_expression_selects_only_its_own_output_sites() {
+    let source = format!(
+        "DEFINE VAR a=1 EVALUATE {{F(a){}+a}} {}",
+        "+1".repeat(5_000),
+        "EVALUATE {a} ".repeat(5_000)
+    );
+    let doc = document(&source, "Query");
+    let a = Analysis::new(&doc).unwrap();
+    let call = *doc.root().walk::<Call>().next().unwrap();
+    let family = a.traverse(call, Parents).unwrap();
+    assert_eq!(family.edges.len(), 1);
+    assert_eq!(family.edges[0].target, a.declarations()[0].id);
+    assert_eq!(family.edges[0].sites, [1]);
+}
+
+#[test]
 fn independent_query_outputs_and_uncalled_body() {
     use dax_core::syntax::{Evaluate, Lambda};
     let doc = document(

@@ -92,6 +92,13 @@ impl Links {
         }
     }
 
+    fn position(&self, id: u32) -> Option<usize> {
+        self.positions
+            .get(id as usize)
+            .copied()
+            .filter(|&i| i != usize::MAX)
+    }
+
     fn select(&self, roots: Range<usize>, direction: Direction) -> Vec<bool> {
         use Direction::*;
         match direction {
@@ -256,9 +263,7 @@ impl Cache {
     ) -> Graph {
         let Index { links, graph } = self.graph_index(tree, source);
         let root = key(node);
-        if let Some(&i) = links.positions.get(root as usize)
-            && i != usize::MAX
-        {
+        if let Some(i) = links.position(root) {
             return links.report(&graph.edges, i..i + 1, direction);
         }
         if Some(node) == tree.root() {
@@ -268,10 +273,8 @@ impl Cache {
         // in this selection, not the initializers of nested declarations.
         let owner = tree
             .ancestors(node)
-            .find(|&id| {
-                tree.declaration(id).is_some() || self.outputs(tree).iter().any(|o| o.id == key(id))
-            })
-            .map(key);
+            .map(key)
+            .find(|&id| links.position(id).is_some());
         let span = tree.nodes[node.index()].full_span;
         let uses = self.occurrences(tree, source);
         let mut edges = graph.edges.clone();
