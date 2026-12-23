@@ -1,5 +1,65 @@
-use dax_core::Document;
+use dax_core::{
+    Document, TextSpan,
+    syntax::{Call, Lambda, NodeView, Parentheses, RowConstructor, TableConstructor, TokenView},
+};
 use dax_editor::Editor;
+
+fn structural(doc: &Document) -> (usize, usize) {
+    let root = doc.root();
+    let mut pairs = Vec::new();
+    let mut folds = Vec::new();
+    let mut delimiters = |open: TokenView, close: TokenView| {
+        if open.is_missing() || close.is_missing() {
+            return;
+        }
+        pairs.push((open.span(), close.span()));
+        let inside = TextSpan {
+            start: open.span().end(),
+            length: close.span().start - open.span().end(),
+        };
+        if inside.text(doc.source()).contains(['\r', '\n']) {
+            folds.push(inside)
+        }
+    };
+    for n in root.walk::<Call>() {
+        delimiters(n.open(), n.close())
+    }
+    for n in root.walk::<Parentheses>() {
+        delimiters(n.open(), n.close())
+    }
+    for n in root.walk::<RowConstructor>() {
+        delimiters(n.open(), n.close())
+    }
+    for n in root.walk::<TableConstructor>() {
+        delimiters(n.open(), n.close())
+    }
+    for n in root.walk::<Lambda>() {
+        delimiters(n.open(), n.close())
+    }
+    let mut highlights = Vec::new();
+    for t in root.tokens() {
+        for trivia in t.leading_trivia() {
+            highlights.push((trivia.span(), format!("{:?}", trivia.kind())));
+        }
+        if t.span().length != 0 {
+            highlights.push((t.span(), format!("{:?}", t.kind())))
+        }
+        for trivia in t.trailing_trivia() {
+            highlights.push((trivia.span(), format!("{:?}", trivia.kind())));
+        }
+    }
+    let token = doc.token_at(0).unwrap();
+    let mut selection = vec![token.span()];
+    selection.extend(
+        std::iter::once(token.parent())
+            .chain(token.parent().ancestors::<NodeView>())
+            .map(|n| n.span())
+            .filter(|s| s.length > 0),
+    );
+    selection.dedup();
+    println!("{pairs:?} {folds:?} {selection:?} {highlights:?}");
+    (pairs.len(), folds.len())
+}
 
 fn main() -> Result<(), dax_core::DocumentError> {
     let mut doc = Document::parse("F(1, ".into(), Default::default())?;
@@ -31,6 +91,17 @@ fn main() -> Result<(), dax_core::DocumentError> {
     if let dax_editor::Decision::Proposed(p) = editor.rename(&doc, &c, "amount")? {
         println!("{:?}", p.changes());
         p.apply(&mut doc)?;
+    }
+    for line in include_str!("../../../fixtures/editor-structure.tsv").lines() {
+        let mut fields = line.split('\t');
+        doc.update(fields.next().unwrap().replace("\\r\\n", "\r\n"))?;
+        assert_eq!(
+            structural(&doc),
+            (
+                fields.next().unwrap().parse().unwrap(),
+                fields.next().unwrap().parse().unwrap()
+            )
+        );
     }
     Ok(())
 }

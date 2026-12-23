@@ -76,6 +76,23 @@ to a previously external binding also refuses the rename. Quoted local uses
 retain their quotes. The same preview/acceptance contract applies. Renaming
 `x` to `amount` in `VAR x=1 RETURN F(x,'x')` took 3.50 us including reparse.
 
+## Structural consumers
+
+Run `cargo run --locked -p dax-editor --example editor`, `python examples/editor.py`
+with the source wheel installed, or `node --experimental-strip-types examples/editor.ts`
+from the built WASM package (Node 22). The TS example also works in an ESM
+bundler with the module bytes supplied to `init`. No playground is required.
+The examples pair typed `open`/`close` views, fold their multiline interiors,
+expand through progressively larger ancestor spans and highlight nonempty
+tokens and trivia. A skipped run is highlighted as trivia. Neither its apparent
+delimiters nor zero-width missing tokens are offered as real pairs. These
+policies are consumer choices and need no new public tree operations.
+
+On 100 repetitions of `EVALUATE {1,2,3}\n`, a cursor + calls query at byte
+1200 took 41 ns. Traversing all token lengths took 7.04 us in Rust, 1.19 ms
+in CPython and 0.72 ms in Node (100 iterations, warmed). These binding costs
+include creation of live views, not just native traversal.
+
 `neighbors()` returns the nearest nonempty spelling on each side (the same
 token twice inside it); `calls()` reports callee spans, zero-based positions
 and slot states, innermost first. A missing slot value in `F()` is not a

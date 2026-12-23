@@ -52,4 +52,19 @@ fn main() {
     d.update("VAR x=1 RETURN F(x,'x')".into()).unwrap();
     let c = editor.cursor(&d, 4).unwrap();
     time("rename", 5000, || editor.rename(&d, &c, "amount").unwrap());
+    let q = Document::parse(
+        "EVALUATE {1,2,3}\n".repeat(100),
+        dax_core::ParseOptions {
+            source_kind: dax_core::SourceKind::Query,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut editor = Editor::new(&q);
+    time("large cursor", 10000, || {
+        editor.cursor(&q, 1200).unwrap().calls(&q).unwrap()
+    });
+    time("large token traversal", 500, || {
+        q.root().tokens().map(|t| t.span().length).sum::<u32>()
+    });
 }

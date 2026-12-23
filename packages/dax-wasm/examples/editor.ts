@@ -1,4 +1,31 @@
-import { init, DaxDocument } from '@daxparse/wasm';
+import { init, DaxDocument, type Span } from '@daxparse/wasm';
+
+// The consumer decides which ranges to fold, which colors to use, and
+// whether to accept a proposal. No DOM, catalog or framework is required.
+export function structure(doc: DaxDocument, offset: number) {
+    const pairs: [Span, Span][] = [], folds: Span[] = [];
+    for (const kind of ['CallExpression', 'ParenthesizedExpression', 'RowConstructorExpression',
+        'TableConstructorExpression', 'LambdaExpression'] as const) {
+        for (const {open, close} of doc.root.walk(kind)) {
+            if (open.isMissing || close.isMissing) continue;
+            pairs.push([open.span, close.span]);
+            const start = open.span.start + open.span.length, end = close.span.start;
+            if (/[\r\n]/.test(doc.source.slice(start, end))) folds.push({start, length: end - start});
+        }
+    }
+    const highlights = [];
+    for (const token of doc.root.tokens()) {
+        for (const part of [...token.leadingTrivia, token, ...token.trailingTrivia]) {
+            if (part.span.length) highlights.push({kind: part.kind, ...part.span});
+        }
+    }
+    const token = doc.tokenAt(offset);
+    const selection: Span[] = [];
+    for (const item of [token, token.parent, ...token.parent.ancestors()]) {
+        if (item.span.length > (selection.at(-1)?.length ?? 0)) selection.push(item.span);
+    }
+    return {pairs, folds, highlights, selection};
+}
 
 await init();
 const doc = new DaxDocument('F(1, ');
@@ -31,5 +58,9 @@ try {
     if ('changes' in rename) {
         console.log(rename.changes);
         rename.apply(doc);
+    }
+    for (const source of ['F({(1,2),\r\n(3,4)}, G("😀,)"), /* } */ \'a\'\'b\'[x]]y])', 'F(1, G(2)', 'VAR x=1 DIVIDE(x, 2)']) {
+        doc.update(source);
+        console.log(structure(doc, source.indexOf('(')));
     }
 } finally { doc.free(); }
