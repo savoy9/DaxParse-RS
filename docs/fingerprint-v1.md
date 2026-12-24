@@ -291,9 +291,13 @@ event. Capture deduplication and representative selection are consumer work.
 
 ## Rust baseline
 
-Non-normative, synthetic only. From the workspace root run
+Non-normative, synthetic only. For the final, execution-weighted comparison,
+Arrow storage and output decision see [fingerprint costs](fingerprint-costs.md).
+For the historical unweighted shapes, from the workspace root run
 `cargo run --release --locked -j 2 -p dax-bench --example fingerprint`.
-The CSV reports the median of five batches, throughput and one warmed
+The tables below used five batches at the [digest](https://github.com/savoy9/DaxParse-RS/tree/fd9ce560dfdcc9eb3e43e9007ae08618bb50fe21)
+and [inspection](https://github.com/savoy9/DaxParse-RS/tree/279e669c79c6110d6d06601e3310a1618c736f9d) revisions.
+The current CSV reports p50 and p95 over 21 batches, throughput and one warmed
 operation's allocation calls and cumulative requested bytes (not peak RSS).
 Short expressions run separately. The queries use `TREATAS` string lists
 with a non-BMP character in each literal. At each matched UTF-16 length
