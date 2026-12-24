@@ -10,6 +10,7 @@ No model or engine is involved. This is not in the v0.1.1 archives.
 | Open | `let a = Analysis::new(&doc)?;` | `a = doc.analysis()` / `const a = doc.analysis()` |
 | Measure syntax | `a.metrics()` | `a.metrics()` |
 | Group workloads | `a.fingerprints(Digest, Digest)?` | Not exposed |
+| Inspect literals | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | Not exposed |
 | Inspect a destination | `a.visible(*call)?` | `a.visible(call)` |
 | Inspect the document | `a.graph()` | `a.graph()` |
 | Follow one result | `a.traverse(*evaluation, Direction::Above)?` | `a.traverse(evaluation)` |
@@ -63,6 +64,48 @@ distinguishes parser/lexer limits without losing diagnostics. Selecting
 `Skip` twice returns `FingerprintError::NoLevels`. Unsupported syntax or
 encoding limits return `UnsupportedSyntax` or `LimitExceeded`, never partial
 keys. See the [synthetic baseline](fingerprint-v1.md#rust-baseline).
+
+### Literal inspection (Rust only)
+
+Use `inspect_literals` to request `LiteralMode::Inventory`, `Template` or
+`Both`. The first two arguments select L1 and L2 just as for `fingerprints`,
+but here `Skip, Skip` requests no keys. Requested keys and inspection reuse
+the same [v1 roles](fingerprint-v1.md#closed-l2-roles) in one syntax walk.
+No unrequested inventory, template, digest or canonical bytes are built.
+The same whole-revision validation and error rules apply, with no partial
+results on a limit or unsupported syntax.
+
+```rust
+// ROW("Revenue", @P0 + -100)  ->  ROW("Revenue", @P0 + -@p1)
+let out = a.inspect_literals(Skip, Digest, LiteralMode::Both)?;
+let rows = out.inventory.unwrap();
+let t = out.template.unwrap();
+assert_eq!(rows[0].slot, None); // OutputName
+let slot = rows[1].slot.unwrap(); // 0, not the placeholder suffix
+assert_eq!(t.placeholders[slot as usize].text(&t.text), "@p1");
+```
+
+Inventory records borrow the document, **even if cloned**. In source order,
+each `Literal` reports a lexer `category`, exact `spelling`, UTF-8 byte `span`
+and `value` (decoded string/date contents or numeric spelling, no coercion).
+`operator` pairs the immediate operator token kind with `Unary`, `Left` or
+`Right`, ignoring redundant grouping only. `call` pairs the nearest callee's
+source span with its zero-based argument index counting omissions. Neither
+field infers a model binding or semantic filter target. Only `Value` has a
+`slot`; equal values get distinct slots. `OutputName`, `SortDirection` and
+`Uncertain` keep their exact spelling. Unknown or local calls are generic.
+
+Rendering reserves external parameter numbers across the whole revision
+(including `@P0` and trivia after `@`), then emits increasing unused `@pN`
+markers. `placeholders[slot]` is a UTF-8 byte span **in the template**. Use
+that mapping, not text search: marker-like text in comments and quoted
+content is not a parameter. All bytes outside slot spans are copied verbatim.
+Zero slots produce unchanged text and an empty mapping; no literals produce
+an empty inventory. An unrequested product is `None`.
+
+**Values, identifiers and templates are not anonymized.** The template is
+for inspection, not a canonical key, formatter or executable replay. Callers
+choose their own group representative.
 
 ## Identities and uses
 

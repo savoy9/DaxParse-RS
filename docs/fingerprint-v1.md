@@ -330,3 +330,34 @@ Rejected inputs run separately, without hashing. Opening the truncated
 1,791-unit query took 11.06 microseconds; the 1,792-unit malformed query
 took 13.96. Integrated bindings, output storage and wider workload
 characterization are outside this baseline.
+
+### Incremental inspection costs
+
+The same command now also measures [literal inspection](analysis.md#literal-inspection-rust-only)
+on a warmed analysis. Compare `retained_l2` (digest only) to
+`retained_l2_inventory`, `retained_l2_template` and `retained_l2_inspection`
+(digest plus both products). `retained_inventory` requests no key. Timings
+include materializing and dropping outputs, including the template's scan
+for reserved parameters, but not parsing. Synthetic inputs only, with no
+workload weights. The two large `TREATAS` cases check complete inventory
+and placeholder counts before timing.
+
+Microseconds per document, median of three separate runs of the five-batch
+benchmark on x86-64 Windows, rustc 1.100.1. Compare within this table, not
+across runs of the earlier baseline; host scheduling affects small timings.
+
+| Shape | UTF-16 | Slots | L2 | Inventory only | L2 + inventory | L2 + template | L2 + both |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Expression | 3 | 2 | 0.29 | 0.27 | 0.41 | 0.50 | 0.61 |
+| Expression with VAR | 29 | 1 | 0.97 | 0.68 | 1.00 | 1.31 | 1.46 |
+| Narrow | 1,792 | 221 | 13.90 | 12.60 | 16.38 | 18.97 | 26.25 |
+| Wide | 1,792 | 13 | 1.35 | 1.14 | 1.69 | 1.81 | 2.33 |
+| Narrow | 262,144 | 32,765 | 1,917.64 | 3,327.35 | 4,144.92 | 3,085.06 | 5,104.61 |
+| Wide | 262,144 | 2,047 | 104.48 | 114.30 | 183.00 | 168.52 | 218.08 |
+
+L2 alone allocated nothing on the list queries. At 1,792 units, adding both
+products cost 12.35 microseconds and 48,514 cumulative allocated bytes for
+narrow literals versus 0.98 microseconds and 2,674 bytes for wide literals.
+At 262,144 units both products allocated 6,749,826 and 390,786 bytes
+respectively. Inventory borrows unescaped text; these numbers include
+buffer growth, not retained output size or peak memory.
