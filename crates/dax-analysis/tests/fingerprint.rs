@@ -2,7 +2,10 @@ use dax_analysis::{
     Analysis, FingerprintError, FingerprintMode::*, Fingerprints, InputError, LiteralMode,
     LiteralRole, Operand,
 };
-use dax_core::{Document, ParseOptions, SourceKind, SourceKind::*, TokenKind as K};
+use dax_core::{
+    DiagCode, Document, MAX_CANDIDATE_LENGTH, MAX_LEXICAL_ELEMENTS, ParseOptions, SourceKind,
+    SourceKind::*, TokenKind as K,
+};
 use serde_json::Value;
 use xxhash_rust::xxh3::xxh3_128_with_seed;
 
@@ -443,6 +446,27 @@ fn query_clauses_and_annotations_survive_normalization() {
         assert_ne!(original.parameterized, other.parameterized);
     }
     assert_eq!(original, keys(&source.replace("VAL", "val"), Query));
+}
+
+#[test]
+fn lexer_limits_preserve_diagnostics_and_reject_analysis() {
+    let check = |source, expected| {
+        let doc = Document::parse(source, Default::default()).unwrap();
+        let error = Analysis::new(&doc).err().unwrap();
+        assert_eq!(error, InputError::Invalid(doc.diagnostics()));
+        assert!(doc.diagnostics().iter().any(|d| d.code == expected));
+        assert!(error.is_limit_exceeded());
+    };
+
+    check(
+        "x".repeat(MAX_CANDIDATE_LENGTH as usize + 1),
+        DiagCode::CandidateLengthExceeded,
+    );
+    // Alternate trivia kinds to reach the element cap without a million syntax nodes.
+    check(
+        " \n".repeat(MAX_LEXICAL_ELEMENTS as usize / 2) + "1",
+        DiagCode::ElementCountExceeded,
+    );
 }
 
 #[test]
