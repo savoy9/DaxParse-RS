@@ -76,9 +76,14 @@ impl Operation<'_> {
         base: usize,
     ) -> Result<ArrayData, String> {
         match self {
-            Self::Analysis(opts, fields, selection) => {
-                report::analysis::rows(rows, *opts, fields, *selection)
-            }
+            Self::Analysis(opts, fields, selection) => report::analysis::rows(
+                rows,
+                *opts,
+                fields,
+                *selection,
+                #[cfg(test)]
+                None,
+            ),
             Self::Validate(opts) => report::validate_rows(rows, *opts),
             Self::References(opts) => report::reference_rows(rows, *opts, bytes),
             Self::Strip => {

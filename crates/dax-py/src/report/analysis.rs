@@ -225,6 +225,7 @@ pub(crate) fn rows<'a>(
     opts: ParseOptions,
     fields: &[String],
     selection: Option<FingerprintFields>,
+    #[cfg(test)] fail_at: Option<(usize, dax_analysis::FingerprintError)>,
 ) -> Result<ArrayData, String> {
     let mut arena = ParseArena::default();
     let mut status = StringBuilder::with_capacity(rows.len(), rows.len() * 6);
@@ -272,7 +273,13 @@ pub(crate) fn rows<'a>(
         let products = if let Some(selected) = selection
             && ok
         {
-            match selected.read(&cache, &arena, source, opts.source_kind) {
+            let result = selected.read(&cache, &arena, source, opts.source_kind);
+            #[cfg(test)]
+            let result = match fail_at {
+                Some((row, error)) if row == status.len() - 1 => Err(error),
+                _ => result,
+            };
+            match result {
                 Ok(out) => Some(out),
                 Err(e) => {
                     failure = Some(fingerprint::error_name(e));
@@ -441,4 +448,72 @@ pub(crate) fn rows<'a>(
         fingerprint::field(field, opts.source_kind)
     })
     .into_data())
+}
+
+#[test]
+fn fingerprint_failure_preserves_valid_arrow_row() {
+    use arrow_array::{StringArray, cast::AsArray, types::Int64Type};
+    use dax_analysis::FingerprintError::{LimitExceeded, UnsupportedSyntax};
+
+    let products = [
+        "l1",
+        "l2",
+        "l1_canonical",
+        "l2_canonical",
+        "literals",
+        "template",
+    ];
+    let mut selection = FingerprintFields::default();
+    for name in products {
+        assert!(fingerprint::select(&mut selection, name));
+    }
+    let fields: Vec<_> = products
+        .into_iter()
+        .chain(["placeholders", "fingerprint_error", "calls", "occurrences"])
+        .map(String::from)
+        .collect();
+    let batch = |failure| {
+        let sources = ["(a) => a + 1", "(x: Mystery) => ABS(x + 2)", "(b) => b + 3"];
+        let data = rows(
+            sources.into_iter().map(Some),
+            options("UdfBody").unwrap(),
+            &fields,
+            Some(selection),
+            failure,
+        )
+        .unwrap();
+        data.validate_full().unwrap();
+        StructArray::from(data)
+    };
+    let control = batch(None);
+    let column = |name| control.column_by_name(name).unwrap();
+    assert_eq!(column("status").as_string::<i32>().value(1), "valid");
+    assert_eq!(column("fingerprint_error").null_count(), 3);
+    assert_eq!(column("calls").as_primitive::<Int64Type>().value(1), 1);
+    assert_eq!(column("diagnostics").as_list::<i32>().value_length(1), 1);
+    assert!(column("occurrences").as_list::<i32>().value_length(1) > 0);
+
+    for (error, code) in [
+        (UnsupportedSyntax, "UnsupportedSyntax"),
+        (LimitExceeded, "LimitExceeded"),
+    ] {
+        let actual = batch(Some((1, error)));
+        for name in ["status", "diagnostics", "calls", "occurrences"] {
+            assert_eq!(actual.column_by_name(name).unwrap(), column(name), "{name}");
+        }
+        for name in products.into_iter().chain(["placeholders"]) {
+            assert_eq!(column(name).null_count(), 0, "{name}");
+            assert!(actual.column_by_name(name).unwrap().is_null(1), "{name}");
+        }
+        assert_eq!(
+            actual
+                .column_by_name("fingerprint_error")
+                .unwrap()
+                .as_string::<i32>(),
+            &StringArray::from(vec![None, Some(code), None])
+        );
+        for i in [0, 2] {
+            assert_eq!(actual.slice(i, 1), control.slice(i, 1));
+        }
+    }
 }
