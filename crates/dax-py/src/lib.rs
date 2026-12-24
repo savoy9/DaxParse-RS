@@ -57,7 +57,11 @@ fn options(kind: &str) -> PyResult<ParseOptions> {
 }
 
 enum Operation<'a> {
-    Analysis(ParseOptions, &'a [String]),
+    Analysis(
+        ParseOptions,
+        &'a [String],
+        Option<dax_analysis::bindings::FingerprintFields>,
+    ),
     Validate(ParseOptions),
     References(ParseOptions),
     Strip,
@@ -72,7 +76,14 @@ impl Operation<'_> {
         base: usize,
     ) -> Result<ArrayData, String> {
         match self {
-            Self::Analysis(opts, fields) => report::analysis::rows(rows, *opts, fields),
+            Self::Analysis(opts, fields, selection) => report::analysis::rows(
+                rows,
+                *opts,
+                fields,
+                *selection,
+                #[cfg(test)]
+                None,
+            ),
             Self::Validate(opts) => report::validate_rows(rows, *opts),
             Self::References(opts) => report::reference_rows(rows, *opts, bytes),
             Self::Strip => {
@@ -190,9 +201,9 @@ fn capacities(parts: &[&ArrayData]) -> Result<Capacities, String> {
     let child =
         |i: usize| capacities(&parts.iter().map(|p| &p.child_data()[i]).collect::<Vec<_>>());
     Ok(match parts[0].data_type() {
-        DataType::Utf8 | DataType::LargeUtf8 => {
+        DataType::Utf8 | DataType::LargeUtf8 | DataType::Binary => {
             let bytes = parts.iter().map(|p| p.buffers()[1].len()).sum();
-            if parts[0].data_type() == &DataType::Utf8 {
+            if parts[0].data_type() != &DataType::LargeUtf8 {
                 report::offset(bytes)?;
             }
             Capacities::Binary(len, Some(bytes))

@@ -209,10 +209,39 @@ export interface Graph {
     reachable: number[];
     maxChain?: number;
 }
+declare const fingerprintFields: readonly ["l1", "l2", "l1Canonical", "l2Canonical", "literals", "template"];
+export type FingerprintField = typeof fingerprintFields[number];
+declare const roles: readonly ["Value", "OutputName", "SortDirection", "Uncertain"];
+declare const sides: readonly [undefined, "Unary", "Left", "Right"];
+export interface LiteralFact extends Span {
+    slot?: number;
+    category: string;
+    spelling: string;
+    value: string;
+    role: typeof roles[number];
+    operator?: string;
+    side?: typeof sides[number];
+    callStart?: number;
+    callLength?: number;
+    argument?: number;
+}
+export interface Fingerprints {
+    version: number;
+    sourceKind: SourceKind;
+    l1?: Uint8Array;
+    l2?: Uint8Array;
+    l1Canonical?: Uint8Array;
+    l2Canonical?: Uint8Array;
+    literals?: LiteralFact[];
+    template?: string;
+    /** UTF-16 spans in template, indexed by L2 slot. */
+    placeholders?: Span[];
+}
 declare class Analysis {
     #private;
     constructor(doc: DaxDocument);
     release(): void;
+    fingerprints(fields?: readonly FingerprintField[]): Fingerprints;
     declarations(): Declaration[];
     occurrences(): Occurrence[];
     visible(at: NodeView): number[];
@@ -655,7 +684,33 @@ class _Metrics(TypedDict):
     variables: int
     max_scope_depth: int
 
+class _LiteralFact(_Span):
+    slot: Optional[int]
+    category: str
+    spelling: str
+    value: str
+    role: Literal["Value", "OutputName", "SortDirection", "Uncertain"]
+    operator: Optional[str]
+    side: Optional[Literal["Left", "Right", "Unary"]]
+    call_start: Optional[int]
+    call_length: Optional[int]
+    argument: Optional[int]
+
+class _FingerprintContext(TypedDict):
+    version: int
+    source_kind: str
+
+class _Fingerprints(_FingerprintContext, total=False):
+    l1: bytes
+    l2: bytes
+    l1_canonical: bytes
+    l2_canonical: bytes
+    literals: list[_LiteralFact]
+    template: str
+    placeholders: list[_Span]
+
 class _Analysis:
+    def fingerprints(self, fields: Sequence[Literal["l1", "l2", "l1_canonical", "l2_canonical", "literals", "template"]] = ...) -> _Fingerprints: ...
     def outputs(self) -> list[_Output]: ...
     def declarations(self) -> list[_Declaration]: ...
     def occurrences(self) -> list[_Occurrence]: ...

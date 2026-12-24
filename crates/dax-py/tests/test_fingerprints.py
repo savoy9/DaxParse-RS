@@ -1,0 +1,159 @@
+import json
+from pathlib import Path
+
+import pytest
+
+import dax_parse as dax
+
+
+VECTORS = Path(__file__).resolve().parents[3] / "fixtures" / "fingerprint-v1.jsonl"
+FIELDS = ["l1", "l2", "l1_canonical", "l2_canonical", "literals", "template"]
+
+
+def vectors():
+    return [json.loads(line) for line in VECTORS.read_text(encoding="utf8").splitlines()]
+
+
+def test_shared_vectors():
+    groups = {}
+    reverse = {}
+    for row in vectors():
+        if row["source"] is None:
+            continue
+        doc = dax.Document(row["source"], source_kind=row["kind"])
+        if row["status"] == "invalid":
+            with pytest.raises(SyntaxError) as error:
+                doc.analysis()
+            assert error.value.diagnostics == doc.diagnostics
+            continue
+        a = doc.analysis()
+        if row["status"] == "empty":
+            assert a is None
+            continue
+        result = a.fingerprints(FIELDS)
+        assert result["source_kind"] == row["kind"] and result["version"] == 1
+        assert a.fingerprints() == {k: result[k] for k in ("version", "source_kind", "l1", "l2")}
+        for level in ("l1", "l2"):
+            stream, digest = result[level + "_canonical"], result[level]
+            assert type(stream) is bytes and type(digest) is bytes and len(digest) == 16
+            if "golden" in row:
+                assert [stream.hex(), digest.hex()] == row["golden"][level], row["id"]
+            assert groups.setdefault((level, row[level]), (stream, digest)) == (stream, digest)
+            assert reverse.setdefault((level, stream), row[level]) == row[level]
+        assert [(i, r["slot"]) for i, r in enumerate(result["literals"]) if r["slot"] is not None] == [
+            (i, slot) for slot, i in enumerate(row["slots"])
+        ]
+        template = result["template"].encode("utf-16-le")
+        source = row["source"].encode("utf-16-le")
+        assert len(result["placeholders"]) == len(row["slots"])
+        # Undo replacements from right to left, in the template's coordinate space.
+        for slot, i in reversed(list(enumerate(row["slots"]))):
+            literal, marker = result["literals"][i], result["placeholders"][slot]
+            start, size = 2 * literal["start"], 2 * literal["length"]
+            spelling = literal["spelling"].encode("utf-16-le")
+            assert source[start:start + size] == spelling
+            pos, width = 2 * marker["start"], 2 * marker["length"]
+            assert template[pos:pos + width].decode("utf-16-le").startswith("@p")
+            template = template[:pos] + spelling + template[pos + width:]
+        assert template == source, row["id"]
+
+
+def test_detached_inspection_and_revision():
+    source = '/*😀 @p1*/ ROW("😀", @P0 + -"a""😀")'
+    doc = dax.Document(source)
+    a = doc.analysis()
+    out = a.fingerprints(["literals", "template"])
+    assert "l1" not in out and "l2" not in out
+    a.release()
+    assert a.fingerprints(["template"])["template"] == out["template"]
+    for bad in ([], ["l2", "l2"], ["unknown"], "l2"):
+        with pytest.raises(ValueError):
+            a.fingerprints(bad)
+    doc.update("1")
+    with pytest.raises(dax.DocumentError, match="StaleRevision"):
+        a.fingerprints()
+    label, literal = out["literals"]
+    assert label["role"] == "OutputName" and label["slot"] is None
+    assert literal == dict(slot=0, category="StringLiteralToken", spelling='"a""😀"', value='a"😀',
+                           start=28, length=7, role="Value", operator="MinusToken", side="Unary",
+                           call_start=11, call_length=3, argument=1)
+    assert out["template"] == '/*😀 @p1*/ ROW("😀", @P0 + -@p1)'
+    assert out["placeholders"] == [dict(start=28, length=3)]
+
+
+def test_arrow_matches_scalar_vectors_and_diagnostics():
+    import pyarrow as pa
+
+    rows = vectors()
+    for kind in {r["kind"] for r in rows}:
+        cases = [r for r in rows if r["kind"] == kind]
+        inputs = pa.array([r["source"] for r in cases], type=pa.string())
+        reports = dax.analyze_arrow(inputs, FIELDS + ["calls", "occurrences"], kind)
+        reports.validate(full=True)
+        for case, row in zip(cases, reports.to_pylist()):
+            assert row["status"] == case["status"] and row["fingerprint_error"] is None
+            if row["status"] != "valid":
+                assert all(row[k] is None for k in [*FIELDS, "placeholders", "calls", "occurrences"])
+                if row["status"] == "invalid":
+                    assert row["diagnostics"] == dax.Document(case["source"], source_kind=kind).diagnostics
+                else:
+                    assert not row["diagnostics"]
+                continue
+            doc = dax.Document(case["source"], source_kind=kind)
+            a = doc.analysis()
+            selected = a.fingerprints(FIELDS)
+            assert row["diagnostics"] == doc.diagnostics
+            assert row["calls"] == a.metrics()["calls"] and row["occurrences"] == a.occurrences()
+            for key in [*FIELDS, "placeholders"]:
+                assert row[key] == selected[key], (case["id"], key)
+
+
+def test_arrow_selection_context_and_partitioning():
+    import pyarrow as pa
+
+    source = '/*😀 @p1*/ ROW("😀", @P0 + -"a""😀")'
+    values = [None, "/* */", "(", "F()", source]
+    reports = dax.analyze_arrow(pa.array(values), FIELDS)
+    for level in ("l1", "l2"):
+        digest, stream = (reports.type.field(name) for name in (level, level + "_canonical"))
+        assert digest.type == pa.binary(16) and stream.type == pa.binary()
+        assert digest.metadata == stream.metadata == {
+            b"dax.spec": b"DAXFP", b"dax.version": b"1", b"dax.level": level[1].encode(),
+            b"dax.source_kind": b"Expression",
+        }
+    assert reports[3].as_py()["literals"] == reports[3].as_py()["placeholders"] == []
+    assert reports[4].as_py()["placeholders"] == [dict(start=28, length=3)]
+    assert reports[4].as_py()["literals"][1]["start"] == 28
+    batch = pa.record_batch([reports], names=["analysis"])
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, batch.schema) as writer:
+        writer.write_batch(batch)
+    restored = pa.ipc.open_stream(sink.getvalue()).read_next_batch()
+    assert restored.equals(batch, check_metadata=True)
+    for ty in (pa.string(), pa.large_string(), pa.string_view()):
+        data = pa.array(["skip", *values], type=ty).slice(1)
+        split = dax.analyze_arrow(pa.chunked_array([data[:2], data[2:2], data[2:]]), FIELDS)
+        assert [len(c) for c in split.chunks] == [2, 0, 3]
+        assert split.combine_chunks().equals(reports)
+        assert split.type.equals(reports.type, check_metadata=True)
+    for field in FIELDS:
+        single = dax.analyze_arrow(pa.array(values), [field])
+        assert single.type.names == ["status", "diagnostics", field] + (
+            ["placeholders"] if field == "template" else []) + ["fingerprint_error"]
+        assert single.field(field).equals(reports.field(field))
+    parallel = dax.analyze_arrow(pa.array(values * 900), FIELDS)
+    parallel.validate(full=True)
+    assert parallel.equals(pa.concat_arrays([reports] * 900))
+    empty = dax.analyze_arrow(pa.chunked_array([], pa.string()), ["l1"], "measure")
+    assert empty.num_chunks == 0 and empty.type.field("l1").metadata[b"dax.source_kind"] == b"Measure"
+
+
+def test_arrow_limit_keeps_diagnostics_and_next_row():
+    import pyarrow as pa
+
+    deep = "(" * 300 + "1" + ")" * 300
+    rows = dax.analyze_arrow(pa.array([deep, "1"]), ["calls", "l2", "literals"]).to_pylist()
+    assert rows[0]["status"] == "invalid" and rows[0]["fingerprint_error"] == "LimitExceeded"
+    assert rows[0]["diagnostics"] == dax.Document(deep).diagnostics
+    assert rows[0]["l2"] is rows[0]["literals"] is None
+    assert rows[1]["fingerprint_error"] is None and rows[1]["calls"] == 0 and len(rows[1]["l2"]) == 16

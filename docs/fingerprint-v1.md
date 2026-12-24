@@ -1,7 +1,7 @@
 # DAX structural fingerprints, version 1
 
 This is the normative contract for [#6](https://github.com/savoy9/DaxParse-RS/issues/6),
-implemented in [unreleased Rust analysis](analysis.md#structural-fingerprints-rust-only).
+implemented in [unreleased document analysis](analysis.md#structural-fingerprints).
 The [shared vectors](../fixtures/fingerprint-v1.jsonl)
 are synthetic. Rust, Python, TypeScript and Arrow must consume the same file.
 
@@ -333,7 +333,7 @@ characterization are outside this baseline.
 
 ### Incremental inspection costs
 
-The same command now also measures [literal inspection](analysis.md#literal-inspection-rust-only)
+The same command now also measures [literal inspection](analysis.md#literal-inspection)
 on a warmed analysis. Compare `retained_l2` (digest only) to
 `retained_l2_inventory`, `retained_l2_template` and `retained_l2_inspection`
 (digest plus both products). `retained_inventory` requests no key. Timings
