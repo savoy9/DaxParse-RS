@@ -1,0 +1,416 @@
+//! The wire constants and traversal are pinned by docs/fingerprint-v1.md.
+mod roles;
+
+use super::{Analysis, Occurrence, key};
+use dax_core::{
+    NodeId, NodeKind as N, ParseArena, ReferenceKind, SourceKind, Token, TokenId, TokenKind as K,
+    TokenState,
+};
+use roles::Roles;
+use std::collections::BTreeMap;
+use xxhash_rust::xxh3::Xxh3;
+
+const VERSION: u8 = 1;
+
+/// Select each level independently. Canonical includes the digest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FingerprintMode {
+    Skip,
+    Digest,
+    Canonical,
+}
+
+/// Detached identity. Digest equality is probabilistic; compare complete
+/// canonical streams for exact equality, not the optional buffers alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fingerprint {
+    pub version: u8,
+    /// 1 for normalized syntax, 2 for parameterized syntax.
+    pub level: u8,
+    pub source_kind: SourceKind,
+    pub digest: [u8; 16],
+    pub canonical: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fingerprints {
+    pub normalized: Option<Fingerprint>,
+    pub parameterized: Option<Fingerprint>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FingerprintError {
+    NoLevels,
+    UnsupportedSyntax,
+    LimitExceeded,
+}
+
+impl std::fmt::Display for FingerprintError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NoLevels => "select at least one fingerprint level",
+            Self::UnsupportedSyntax => "syntax not supported by fingerprint v1",
+            Self::LimitExceeded => "fingerprint encoding limit exceeded",
+        })
+    }
+}
+
+impl std::error::Error for FingerprintError {}
+
+use FingerprintError::{LimitExceeded, UnsupportedSyntax};
+
+impl Analysis<'_> {
+    /// Fingerprint the entire validated revision in one ordered walk.
+    /// No graph, canonical bytes or digest is cached.
+    ///
+    /// ```
+    /// use dax_analysis::{Analysis, FingerprintMode::*};
+    /// use dax_core::Document;
+    /// let doc = Document::parse("ROW(\"N\", 42)".into(), Default::default())?;
+    /// let keys = Analysis::new(&doc).unwrap().fingerprints(Digest, Canonical)?;
+    /// assert!(keys.normalized.unwrap().canonical.is_none());
+    /// assert!(keys.parameterized.unwrap().canonical.is_some());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn fingerprints(
+        &self,
+        normalized: FingerprintMode,
+        parameterized: FingerprintMode,
+    ) -> Result<Fingerprints, FingerprintError> {
+        let kind = self.doc.options().source_kind;
+        let mut streams = Streams {
+            l1: Stream::new(normalized, 1, kind)?,
+            l2: Stream::new(parameterized, 2, kind)?,
+        };
+        if streams.l1.is_none() && streams.l2.is_none() {
+            return Err(FingerprintError::NoLevels);
+        }
+        self.encode(&mut streams)?;
+        Ok(Fingerprints {
+            normalized: streams.l1.map(Stream::finish),
+            parameterized: streams.l2.map(Stream::finish),
+        })
+    }
+
+    fn encode(&self, streams: &mut Streams) -> Result<(), FingerprintError> {
+        let tree = self.doc.arena();
+        let source = self.doc.source();
+        let root = tree.root().ok_or(UnsupportedSyntax)?;
+        let mut bindings = None;
+        let mut roles = Roles::default();
+        let children = tree.descendant_nodes_and_tokens(root, false);
+        for child in std::iter::once(root.into()).chain(children) {
+            if let Some(id) = child.node() {
+                let kind = tree.nodes[id.index()].kind;
+                match kind {
+                    N::DefineSection | N::VariableExpression | N::LambdaExpression => {
+                        bindings.get_or_insert_with(|| Bindings::new(self));
+                    }
+                    N::ArgumentList if streams.l2.is_some() => {
+                        let call = tree.nodes[id.index()].parent.ok_or(UnsupportedSyntax)?;
+                        let callee = tree.callee(call).ok_or(UnsupportedSyntax)?;
+                        if tree.nodes[callee.index()].kind == N::IdentifierName {
+                            let span = tree.trimmed_span(callee);
+                            let local = bindings
+                                .as_ref()
+                                .and_then(|b| b.at(span.start))
+                                .is_some_and(|r| r.target.is_some() || r.ambiguous);
+                            if !local {
+                                roles.enter(tree, id, span.text(source));
+                            }
+                        }
+                    }
+                    N::Argument | N::OmittedArgument => roles.argument(tree, id),
+                    _ => {}
+                }
+                if let Some(tag) = node_tag(kind)? {
+                    // Grouping replaces one child with one child. Only the
+                    // compilation unit loses a child (its final EOF).
+                    let count = tree.children(id).len() - usize::from(id == root);
+                    streams.write(&header(tag, count.try_into().map_err(|_| LimitExceeded)?))?;
+                }
+                continue;
+            }
+            let id = child.token().ok_or(UnsupportedSyntax)?;
+            let parent = tree.token_parent(id).ok_or(UnsupportedSyntax)?;
+            let token = tree.tokens[id.index()];
+            if token.state != TokenState::Terminated || matches!(token.kind, K::BadToken | K::None)
+            {
+                return Err(UnsupportedSyntax);
+            }
+            if token.kind == K::EndOfFileToken {
+                continue;
+            }
+            match tree.nodes[parent.index()].kind {
+                N::ParenthesizedExpression => continue,
+                N::LiteralExpression => streams.literal(token, source, roles.is_slot(parent))?,
+                N::IdentifierName | N::QuotedName | N::BracketedName => {
+                    let usage = bindings
+                        .as_ref()
+                        .and_then(|b| b.at(token.span.start))
+                        .filter(|r| r.kind == ReferenceKind::Variable);
+                    if let Some(target) = usage.and_then(|r| r.target) {
+                        let ordinal = bindings
+                            .as_ref()
+                            .and_then(|b| b.ordinal(target))
+                            .flatten()
+                            .ok_or(UnsupportedSyntax)?;
+                        streams.write(&header(0x84, ordinal))?;
+                    } else {
+                        let tag = if usage.is_some() {
+                            0x86
+                        } else if token.kind == K::BracketedIdentifierToken {
+                            0x82
+                        } else {
+                            0x81
+                        };
+                        streams.folded(tag, &token.value_text(source))?;
+                    }
+                }
+                N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter
+                    if declaration_name(tree, parent, id) =>
+                {
+                    match bindings
+                        .as_ref()
+                        .and_then(|b| b.ordinal(key(parent)))
+                        .ok_or(UnsupportedSyntax)?
+                    {
+                        Some(ordinal) => streams.write(&header(0x83, ordinal))?,
+                        None => streams.folded(0x85, token.span.text(source))?,
+                    }
+                }
+                kind => {
+                    if kind == N::ArgumentList && token.kind == K::CloseParenToken {
+                        roles.leave(parent);
+                    }
+                    streams.folded(0x80, token.span.text(source))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn declaration_name(tree: &ParseArena, parent: NodeId, token: TokenId) -> bool {
+    tree.declaration(parent)
+        .is_some_and(|d| d.name.token() == Some(token))
+}
+
+/// The map lives only for this walk. Never serialize revision-local join keys.
+struct Bindings<'a> {
+    ordinals: BTreeMap<u32, Option<u32>>,
+    uses: &'a [Occurrence],
+}
+
+impl<'a> Bindings<'a> {
+    fn new(analysis: &'a Analysis<'_>) -> Self {
+        let scope = analysis
+            .cache
+            .scope(analysis.doc.arena(), analysis.doc.source());
+        // Arena IDs are bounded to 31 bits, so all declaration ordinals fit.
+        let ordinals = scope
+            .lexical_declarations()
+            .enumerate()
+            .map(|(i, (id, active))| (id, active.then_some(i as u32)))
+            .collect();
+        Self {
+            ordinals,
+            uses: analysis.occurrences(),
+        }
+    }
+
+    fn ordinal(&self, id: u32) -> Option<Option<u32>> {
+        self.ordinals.get(&id).copied()
+    }
+
+    fn at(&self, start: u32) -> Option<&Occurrence> {
+        self.uses
+            .binary_search_by_key(&start, |r| r.span.start)
+            .ok()
+            .map(|i| &self.uses[i])
+    }
+}
+
+fn header(tag: u8, value: u32) -> [u8; 5] {
+    let [a, b, c, d] = value.to_le_bytes();
+    [tag, a, b, c, d]
+}
+
+struct Stream {
+    hash: Xxh3,
+    key: Fingerprint,
+}
+
+impl Stream {
+    fn new(
+        mode: FingerprintMode,
+        level: u8,
+        kind: SourceKind,
+    ) -> Result<Option<Self>, FingerprintError> {
+        if mode == FingerprintMode::Skip {
+            return Ok(None);
+        }
+        let mut stream = Self {
+            hash: Xxh3::with_seed(0),
+            key: Fingerprint {
+                version: VERSION,
+                source_kind: kind,
+                level,
+                digest: [0; 16],
+                canonical: (mode == FingerprintMode::Canonical).then(Vec::new),
+            },
+        };
+        stream.write(b"DAXFP\0")?;
+        stream.write(&[VERSION, level, source_tag(kind)])?;
+        Ok(Some(stream))
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), FingerprintError> {
+        if let Some(out) = &mut self.key.canonical {
+            out.try_reserve(bytes.len()).map_err(|_| LimitExceeded)?;
+            out.extend_from_slice(bytes);
+        }
+        self.hash.update(bytes);
+        Ok(())
+    }
+
+    fn finish(mut self) -> Fingerprint {
+        self.key.digest = self.hash.digest128().to_be_bytes();
+        self.key
+    }
+}
+
+struct Streams {
+    l1: Option<Stream>,
+    l2: Option<Stream>,
+}
+
+impl Streams {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), FingerprintError> {
+        if let Some(s) = &mut self.l1 {
+            s.write(bytes)?;
+        }
+        if let Some(s) = &mut self.l2 {
+            s.write(bytes)?;
+        }
+        Ok(())
+    }
+
+    fn folded(&mut self, tag: u8, text: &str) -> Result<(), FingerprintError> {
+        self.write(&header(
+            tag,
+            text.len().try_into().map_err(|_| LimitExceeded)?,
+        ))?;
+        let mut scratch = [0; 128];
+        for chunk in text.as_bytes().chunks(scratch.len()) {
+            let bytes = &mut scratch[..chunk.len()];
+            bytes.copy_from_slice(chunk);
+            bytes.make_ascii_lowercase();
+            self.write(bytes)?;
+        }
+        Ok(())
+    }
+
+    fn literal(&mut self, token: Token, source: &str, slot: bool) -> Result<(), FingerprintError> {
+        let category = match token.kind {
+            K::IntegerLiteralToken => 0,
+            K::DecimalLiteralToken => 1,
+            K::ScientificLiteralToken => 2,
+            K::StringLiteralToken => 3,
+            K::DateLiteralToken => 4,
+            _ => return Err(UnsupportedSyntax),
+        };
+        let exact = |stream: &mut Stream| {
+            stream.write(&header(0x90 + category, token.span.length))?;
+            stream.write(token.span.text(source).as_bytes())
+        };
+        if let Some(s) = &mut self.l1 {
+            exact(s)?;
+        }
+        if let Some(s) = &mut self.l2 {
+            if slot {
+                s.write(&[0xa0 + category])?;
+            } else {
+                exact(s)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn source_tag(kind: SourceKind) -> u8 {
+    use SourceKind::*;
+    match kind {
+        Expression => 0x11,
+        Measure => 0x12,
+        CalculatedColumn => 0x13,
+        CalculatedTable => 0x14,
+        CalculationItem => 0x15,
+        FormatStringExpression => 0x16,
+        RowLevelSecurity => 0x17,
+        DetailRows => 0x18,
+        DataCoverage => 0x19,
+        UdfBody => 0x1a,
+        Query => 0x1b,
+        VisualCalculation => 0x1c,
+        FormulaDefinition => 0x1d,
+    }
+}
+
+fn node_tag(kind: N) -> Result<Option<u8>, FingerprintError> {
+    use N::*;
+    Ok(Some(match kind {
+        ParenthesizedExpression
+        | LiteralExpression
+        | IdentifierName
+        | QuotedName
+        | BracketedName => return Ok(None),
+        SkippedTokens | MissingExpression | UnknownStatement => return Err(UnsupportedSyntax),
+        ExpressionCompilationUnit => 0x01,
+        UdfBodyCompilationUnit => 0x02,
+        QueryCompilationUnit => 0x03,
+        VisualCalculationCompilationUnit => 0x04,
+        FormulaDefinitionCompilationUnit => 0x05,
+        PrefixUnaryExpression => 0x10,
+        BinaryExpression => 0x11,
+        MembershipExpression => 0x12,
+        CallExpression => 0x13,
+        VariationExpression => 0x14,
+        QualifiedName => 0x15,
+        DottedName => 0x16,
+        ArgumentList => 0x17,
+        Argument => 0x18,
+        OmittedArgument => 0x19,
+        VariableExpression => 0x1a,
+        VariableDeclaration => 0x1b,
+        ReturnClause => 0x1c,
+        TableConstructorExpression => 0x1d,
+        RowConstructorExpression => 0x1e,
+        LambdaExpression => 0x20,
+        ParameterList => 0x21,
+        Parameter => 0x22,
+        ParameterTypeClause => 0x23,
+        TypeHint => 0x24,
+        SubtypeHint => 0x25,
+        PassingModeHint => 0x26,
+        DefaultValueClause => 0x27,
+        EvaluateStatement => 0x30,
+        OrderByClause => 0x31,
+        OrderByItem => 0x32,
+        StartAtClause => 0x33,
+        DefineSection => 0x34,
+        MeasureDefinition => 0x35,
+        ColumnDefinition => 0x36,
+        TableDefinition => 0x37,
+        QueryVariableDefinition => 0x38,
+        FunctionDefinition => 0x39,
+        MParameterDefinition => 0x3a,
+        EntityDefinition => 0x3b,
+        DefinitionAnnotation => 0x3c,
+        VisualShapeClause => 0x40,
+        VisualAxisClause => 0x41,
+        VisualGroupClause => 0x42,
+        VisualTotalClause => 0x43,
+        VisualDensifyClause => 0x44,
+    }))
+}
