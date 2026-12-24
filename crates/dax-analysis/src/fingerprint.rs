@@ -1,11 +1,14 @@
 //! The wire constants and traversal are pinned by docs/fingerprint-v1.md.
+mod inspection;
 mod roles;
 
 use super::{Analysis, Occurrence, key};
 use dax_core::{
-    NodeId, NodeKind as N, ParseArena, ReferenceKind, SourceKind, Token, TokenId, TokenKind as K,
-    TokenState,
+    NodeId, NodeKind as N, ParseArena, ReferenceKind, SourceKind, TextSpan, Token, TokenId,
+    TokenKind as K, TokenState,
 };
+use inspection::Inspector;
+pub use inspection::{Literal, LiteralInspection, LiteralMode, LiteralRole, Operand, Template};
 use roles::Roles;
 use std::collections::BTreeMap;
 use xxhash_rust::xxh3::Xxh3;
@@ -59,7 +62,7 @@ impl std::error::Error for FingerprintError {}
 
 use FingerprintError::{LimitExceeded, UnsupportedSyntax};
 
-impl Analysis<'_> {
+impl<'a> Analysis<'a> {
     /// Fingerprint the entire validated revision in one ordered walk.
     /// No graph, canonical bytes or digest is cached.
     ///
@@ -77,22 +80,26 @@ impl Analysis<'_> {
         normalized: FingerprintMode,
         parameterized: FingerprintMode,
     ) -> Result<Fingerprints, FingerprintError> {
+        if normalized == FingerprintMode::Skip && parameterized == FingerprintMode::Skip {
+            return Err(FingerprintError::NoLevels);
+        }
+        self.encode(normalized, parameterized, None)
+    }
+
+    fn encode(
+        &self,
+        normalized: FingerprintMode,
+        parameterized: FingerprintMode,
+        mut inspection: Option<&mut Inspector<'a>>,
+    ) -> Result<Fingerprints, FingerprintError> {
         let kind = self.doc.options().source_kind;
         let mut streams = Streams {
             l1: Stream::new(normalized, 1, kind)?,
             l2: Stream::new(parameterized, 2, kind)?,
         };
-        if streams.l1.is_none() && streams.l2.is_none() {
-            return Err(FingerprintError::NoLevels);
-        }
-        self.encode(&mut streams)?;
-        Ok(Fingerprints {
-            normalized: streams.l1.map(Stream::finish),
-            parameterized: streams.l2.map(Stream::finish),
-        })
-    }
-
-    fn encode(&self, streams: &mut Streams) -> Result<(), FingerprintError> {
+        let encoding = streams.l1.is_some() || streams.l2.is_some();
+        let classify = streams.l2.is_some() || inspection.is_some();
+        let inventory = inspection.as_ref().is_some_and(|i| i.inventory.is_some());
         let tree = self.doc.arena();
         let source = self.doc.source();
         let root = tree.root().ok_or(UnsupportedSyntax)?;
@@ -104,26 +111,30 @@ impl Analysis<'_> {
                 let kind = tree.nodes[id.index()].kind;
                 match kind {
                     N::DefineSection | N::VariableExpression | N::LambdaExpression => {
-                        bindings.get_or_insert_with(|| Bindings::new(self));
-                    }
-                    N::ArgumentList if streams.l2.is_some() => {
-                        let call = tree.nodes[id.index()].parent.ok_or(UnsupportedSyntax)?;
-                        let callee = tree.callee(call).ok_or(UnsupportedSyntax)?;
-                        if tree.nodes[callee.index()].kind == N::IdentifierName {
-                            let span = tree.trimmed_span(callee);
-                            let local = bindings
-                                .as_ref()
-                                .and_then(|b| b.at(span.start))
-                                .is_some_and(|r| r.target.is_some() || r.ambiguous);
-                            if !local {
-                                roles.enter(tree, id, span.text(source));
-                            }
+                        // Only DEFINE can shadow a built-in. No ordinal map
+                        // is needed when inspecting without keys.
+                        if encoding || kind == N::DefineSection {
+                            bindings.get_or_insert_with(|| Bindings::new(self, encoding));
                         }
                     }
-                    N::Argument | N::OmittedArgument => roles.argument(tree, id),
+                    N::ArgumentList if classify => {
+                        let call = tree.nodes[id.index()].parent.ok_or(UnsupportedSyntax)?;
+                        let (span, name) = callee(tree, call, source, bindings.as_ref())
+                            .ok_or(UnsupportedSyntax)?;
+                        roles.enter(tree, id, span, name, inventory);
+                    }
+                    N::Argument | N::OmittedArgument if classify => {
+                        roles.argument(tree, id, |call| {
+                            callee(tree, call, source, bindings.as_ref())
+                                .and_then(|(_, name)| name)
+                                .is_some_and(|s| s.eq_ignore_ascii_case("ROLLUPGROUP"))
+                        });
+                    }
                     _ => {}
                 }
-                if let Some(tag) = node_tag(kind)? {
+                if let Some(tag) = node_tag(kind)?
+                    && encoding
+                {
                     // Grouping replaces one child with one child. Only the
                     // compilation unit loses a child (its final EOF).
                     let count = tree.children(id).len() - usize::from(id == root);
@@ -141,9 +152,20 @@ impl Analysis<'_> {
             if token.kind == K::EndOfFileToken {
                 continue;
             }
-            match tree.nodes[parent.index()].kind {
+            let kind = tree.nodes[parent.index()].kind;
+            if kind == N::ArgumentList && token.kind == K::CloseParenToken {
+                roles.leave(parent);
+            }
+            match kind {
                 N::ParenthesizedExpression => continue,
-                N::LiteralExpression => streams.literal(token, source, roles.is_slot(parent))?,
+                N::LiteralExpression => {
+                    let role = roles.role(parent);
+                    streams.literal(token, source, role == LiteralRole::Value)?;
+                    if let Some(out) = inspection.as_deref_mut() {
+                        out.literal(tree, parent, token, source, role, &roles)?;
+                    }
+                }
+                _ if !encoding => continue,
                 N::IdentifierName | N::QuotedName | N::BracketedName => {
                     let usage = bindings
                         .as_ref()
@@ -179,16 +201,30 @@ impl Analysis<'_> {
                         None => streams.folded(0x85, token.span.text(source))?,
                     }
                 }
-                kind => {
-                    if kind == N::ArgumentList && token.kind == K::CloseParenToken {
-                        roles.leave(parent);
-                    }
-                    streams.folded(0x80, token.span.text(source))?;
-                }
+                _ => streams.folded(0x80, token.span.text(source))?,
             }
         }
-        Ok(())
+        Ok(Fingerprints {
+            normalized: streams.l1.map(Stream::finish),
+            parameterized: streams.l2.map(Stream::finish),
+        })
     }
+}
+
+fn callee<'a>(
+    tree: &ParseArena,
+    call: NodeId,
+    source: &'a str,
+    bindings: Option<&Bindings<'_>>,
+) -> Option<(TextSpan, Option<&'a str>)> {
+    let callee = tree.callee(call)?;
+    let span = tree.trimmed_span(callee);
+    let builtin = (tree.nodes[callee.index()].kind == N::IdentifierName
+        && !bindings
+            .and_then(|b| b.at(span.start))
+            .is_some_and(|r| r.target.is_some() || r.ambiguous))
+    .then(|| span.text(source));
+    Some((span, builtin))
 }
 
 fn declaration_name(tree: &ParseArena, parent: NodeId, token: TokenId) -> bool {
@@ -203,16 +239,20 @@ struct Bindings<'a> {
 }
 
 impl<'a> Bindings<'a> {
-    fn new(analysis: &'a Analysis<'_>) -> Self {
+    fn new(analysis: &'a Analysis<'_>, encoding: bool) -> Self {
         let scope = analysis
             .cache
             .scope(analysis.doc.arena(), analysis.doc.source());
         // Arena IDs are bounded to 31 bits, so all declaration ordinals fit.
-        let ordinals = scope
-            .lexical_declarations()
-            .enumerate()
-            .map(|(i, (id, active))| (id, active.then_some(i as u32)))
-            .collect();
+        let ordinals = if encoding {
+            scope
+                .lexical_declarations()
+                .enumerate()
+                .map(|(i, (id, active))| (id, active.then_some(i as u32)))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         Self {
             ordinals,
             uses: analysis.occurrences(),

@@ -4,7 +4,10 @@
 use dax_core::{Document, NodeId, NodeKind, ParseArena, Severity, TextSpan, TokenKind, TokenState};
 use std::sync::OnceLock;
 mod fingerprint;
-pub use fingerprint::{Fingerprint, FingerprintError, FingerprintMode, Fingerprints};
+pub use fingerprint::{
+    Fingerprint, FingerprintError, FingerprintMode, Fingerprints, Literal, LiteralInspection,
+    LiteralMode, LiteralRole, Operand, Template,
+};
 mod graph;
 mod metrics;
 pub use metrics::Metrics;
@@ -215,6 +218,11 @@ mod tests {
         assert!(a.cache.scope.get().is_none());
         let doc = Document::parse("VAR x=1 RETURN x".into(), Default::default()).unwrap();
         let a = Analysis::new(&doc).unwrap();
+        let out = a
+            .inspect_literals(Skip, Skip, LiteralMode::Inventory)
+            .unwrap();
+        assert_eq!(out.inventory.unwrap()[0].slot, Some(0));
+        assert!(a.cache.scope.get().is_none());
         a.fingerprints(Digest, Digest).unwrap();
         assert!(a.cache.scope.get().is_some());
         assert!(a.cache.graph.get().is_none() && a.cache.metrics.get().is_none());

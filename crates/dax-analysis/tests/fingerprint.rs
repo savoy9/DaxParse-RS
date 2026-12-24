@@ -1,5 +1,8 @@
-use dax_analysis::{Analysis, FingerprintError, FingerprintMode::*, Fingerprints, InputError};
-use dax_core::{Document, ParseOptions, SourceKind, SourceKind::*};
+use dax_analysis::{
+    Analysis, FingerprintError, FingerprintMode::*, Fingerprints, InputError, LiteralMode,
+    LiteralRole, Operand,
+};
+use dax_core::{Document, ParseOptions, SourceKind, SourceKind::*, TokenKind as K};
 use serde_json::Value;
 use xxhash_rust::xxh3::xxh3_128_with_seed;
 
@@ -139,6 +142,7 @@ fn shared_v1_vectors() {
                 assert!(actual.is_empty());
             } else {
                 assert_eq!(serde_json::json!(actual), row["slots"], "{id}");
+                check_inspection(&doc, &a, &both, &actual);
             }
         }
         assert_eq!(both, keys(source, kind), "{id}");
@@ -155,6 +159,228 @@ fn shared_v1_vectors() {
             if a1 == b1 {
                 assert_eq!(a2, b2);
             }
+        }
+    }
+}
+
+fn check_inspection(doc: &Document, a: &Analysis<'_>, keys: &Fingerprints, slots: &[usize]) {
+    let source = doc.source();
+    let all = a
+        .inspect_literals(Canonical, Canonical, LiteralMode::Both)
+        .unwrap();
+    assert_eq!(&all.fingerprints, keys, "{source}");
+    let inventory = a
+        .inspect_literals(Skip, Skip, LiteralMode::Inventory)
+        .unwrap();
+    assert!(inventory.template.is_none());
+    assert!(
+        inventory.fingerprints.normalized.is_none()
+            && inventory.fingerprints.parameterized.is_none()
+    );
+    assert_eq!(inventory.inventory, all.inventory);
+    let only = a
+        .inspect_literals(Skip, Skip, LiteralMode::Template)
+        .unwrap();
+    assert!(only.inventory.is_none());
+    assert_eq!(only.template, all.template);
+    let records = all.inventory.unwrap();
+    let template = all.template.unwrap();
+    let tokens: Vec<_> = doc
+        .arena()
+        .tokens
+        .iter()
+        .filter(|t| t.kind.is_literal())
+        .collect();
+    assert_eq!(records.len(), tokens.len());
+    assert_eq!(template.placeholders.len(), slots.len());
+    let mut cursor = 0;
+    let mut rendered = 0;
+    for (index, (r, t)) in records.iter().zip(tokens).enumerate() {
+        assert_eq!(
+            (r.category, r.span, r.spelling),
+            (t.kind, t.span, t.span.text(source))
+        );
+        assert_eq!(
+            r.slot,
+            slots.binary_search(&index).ok().map(|n| n as u32),
+            "{source}"
+        );
+        assert_eq!(r.role == LiteralRole::Value, r.slot.is_some());
+        if let Some(slot) = r.slot {
+            let marker = template.placeholders[slot as usize];
+            assert_eq!(
+                &template.text[rendered..marker.start as usize],
+                &source[cursor..r.span.start as usize]
+            );
+            assert!(
+                marker
+                    .text(&template.text)
+                    .strip_prefix("@p")
+                    .unwrap()
+                    .parse::<u32>()
+                    .is_ok()
+            );
+            cursor = r.span.end() as usize;
+            rendered = marker.end() as usize;
+        }
+    }
+    assert_eq!(&template.text[rendered..], &source[cursor..]);
+}
+
+#[test]
+fn only_slot_spans_change_even_with_late_and_repeated_external_parameters() {
+    let source =
+        " /*😀*/ ROW(\"Revenue\", 100) + -100 + @P0 + @ /*x*/ p2 + @p0 + 'T''s'[A] + 3 // end\r\n";
+    let doc = document(source, Expression);
+    let out = Analysis::new(&doc)
+        .unwrap()
+        .inspect_literals(Skip, Digest, LiteralMode::Both)
+        .unwrap();
+    let rows = out.inventory.unwrap();
+    assert_eq!(rows[0].role, LiteralRole::OutputName);
+    assert_eq!(rows[1].span.start as usize, source.find("100").unwrap());
+    assert_eq!(rows[1].slot, Some(0));
+    assert_eq!(rows[2].slot, Some(1));
+    assert_eq!(rows[2].operator, Some((K::MinusToken, Operand::Unary)));
+    assert_eq!(rows[2].call, None);
+    let t = out.template.unwrap();
+    assert_eq!(
+        t.text,
+        " /*😀*/ ROW(\"Revenue\", @p1) + -@p3 + @P0 + @ /*x*/ p2 + @p0 + 'T''s'[A] + @p4 // end\r\n"
+    );
+    assert_eq!(
+        t.placeholders
+            .iter()
+            .map(|s| s.text(&t.text))
+            .collect::<Vec<_>>(),
+        ["@p1", "@p3", "@p4"]
+    );
+    assert!(out.fingerprints.parameterized.unwrap().canonical.is_none());
+}
+
+#[test]
+fn edited_revision_recomputes_slots_and_reserved_numbers_or_rejects_everything() {
+    let mut doc = document("EVALUATE {1} EVALUATE {@p0}", Query);
+    let template = |doc: &Document| {
+        Analysis::new(doc)
+            .unwrap()
+            .inspect_literals(Skip, Skip, LiteralMode::Template)
+            .unwrap()
+            .template
+            .unwrap()
+            .text
+    };
+    let first = template(&doc);
+    doc.update("EVALUATE {1} EVALUATE {".into()).unwrap();
+    assert_eq!(
+        Analysis::new(&doc).err(),
+        Some(InputError::Invalid(doc.diagnostics()))
+    );
+    doc.update("EVALUATE {1} EVALUATE {1}".into()).unwrap();
+    assert_eq!(first, "EVALUATE {@p1} EVALUATE {@p0}");
+    assert_eq!(template(&doc), "EVALUATE {@p0} EVALUATE {@p1}");
+}
+
+#[test]
+fn nearest_call_and_immediate_operator_do_not_leak_across_expressions() {
+    let source = r#"TOPN(5, F(,TREATAS({"😀""a","😀""a"},T[C]), ((01)) > 1.0, dt"2025-01-01", -2E+3), [C], ((1)))"#;
+    let doc = document(source, Expression);
+    let out = Analysis::new(&doc)
+        .unwrap()
+        .inspect_literals(Skip, Skip, LiteralMode::Both)
+        .unwrap();
+    let rows = out.inventory.unwrap();
+    let calls: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            let (name, i) = r.call.unwrap();
+            (name.text(source), i)
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("TOPN", 0),
+            ("TREATAS", 0),
+            ("TREATAS", 0),
+            ("F", 2),
+            ("F", 2),
+            ("F", 3),
+            ("F", 4),
+            ("TOPN", 3)
+        ]
+    );
+    assert_eq!(rows[1].value, "😀\"a");
+    assert_eq!(rows[1].spelling, "\"😀\"\"a\"");
+    assert_eq!(rows[2].operator, None);
+    assert_eq!(rows[3].operator, Some((K::GreaterThanToken, Operand::Left)));
+    assert_eq!(
+        rows[4].operator,
+        Some((K::GreaterThanToken, Operand::Right))
+    );
+    assert_eq!(rows[3].value, "01");
+    assert_eq!(rows[5].value, "2025-01-01");
+    assert_eq!(rows[6].value, "2E+3");
+    assert_eq!(rows[7].role, LiteralRole::SortDirection);
+    assert_eq!(
+        out.template.unwrap().text,
+        "TOPN(@p0, F(,TREATAS({@p1,@p2},T[C]), ((@p3)) > @p4, @p5, -@p6), [C], ((1)))"
+    );
+}
+
+#[test]
+fn uncertain_roles_are_not_names_or_generic_arguments() {
+    use LiteralRole::*;
+    for (kind, source, expected) in [
+        (
+            Expression,
+            "SELECTCOLUMNS(T,F(1),\"A\",2)",
+            &[Value, Uncertain, Uncertain][..],
+        ),
+        (Expression, "DATATABLE(\"N\",1,2)", &[Uncertain; 3]),
+        (
+            Expression,
+            "ROLLUPADDISSUBTOTAL(,[A],\"A\",ROLLUPGROUP([B]),\"B\",F(),\"C\",[D],\"D\")",
+            &[OutputName, OutputName, Uncertain, Uncertain],
+        ),
+        (
+            Query,
+            "DEFINE FUNCTION ROLLUPGROUP=(x)=>x EVALUATE ROLLUPADDISSUBTOTAL(ROLLUPGROUP([A]),\"A\")",
+            &[Uncertain],
+        ),
+        (
+            Query,
+            "DEFINE FUNCTION ROW=(x)=>x EVALUATE ROW(\"A\")",
+            &[Value],
+        ),
+        (
+            Expression,
+            "Unknown(\"A\") + Demo.ROW(\"B\")",
+            &[Value, Value],
+        ),
+        (Expression, "ROW(\"Revenue\", [Revenue])", &[OutputName]),
+    ] {
+        let doc = document(source, kind);
+        let a = Analysis::new(&doc).unwrap();
+        let out = a
+            .inspect_literals(Skip, Canonical, LiteralMode::Both)
+            .unwrap();
+        let actual: Vec<_> = out.inventory.unwrap().iter().map(|r| r.role).collect();
+        assert_eq!(actual, expected, "{source}");
+        let bytes = out.fingerprints.parameterized.unwrap().canonical.unwrap();
+        let expected_slots = slots(&bytes);
+        assert_eq!(
+            expected_slots,
+            expected
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| (*r == Value).then_some(i))
+                .collect::<Vec<_>>()
+        );
+        if expected_slots.is_empty() {
+            let template = out.template.unwrap();
+            assert_eq!(template.text, source);
+            assert!(template.placeholders.is_empty());
         }
     }
 }
@@ -233,6 +459,16 @@ fn deep_wide_and_rejected_revisions() {
         let bytes = l2.canonical.unwrap();
         assert_eq!(slots(&bytes).len(), 20_001);
         assert_eq!(l2.digest, xxh3_128_with_seed(&bytes, 0).to_be_bytes());
+        let out = a.inspect_literals(Skip, Skip, LiteralMode::Both).unwrap();
+        let rows = out.inventory.unwrap();
+        assert_eq!(rows.len(), 20_001);
+        assert_eq!(rows.last().unwrap().slot, Some(20_000));
+        let template = out.template.unwrap();
+        assert_eq!(template.placeholders.len(), 20_001);
+        assert_eq!(
+            template.placeholders[20_000].text(&template.text),
+            "@p20000"
+        );
     }
     let mut doc = document("VAR a=1 RETURN a", Expression);
     let a = Analysis::new(&doc).unwrap();
