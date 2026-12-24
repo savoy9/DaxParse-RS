@@ -83,6 +83,13 @@ decision: spread/peak L2 14.15/9.66 us, both 16.71/11.38, separate
 29.02/19.67. Small differences between capture regimes are not evidence
 of a cache.
 
+One 12,288-unit `filter_96_6` median was anomalous: retained both took
+141.0 us versus 100.8 us including both canonical streams. Three isolated
+repeats (feed just the last `filter_96_6` line to `--stdin`) gave 78.6,
+77.1 and 78.1 us for both digests. The tables retain the original sample.
+Even without this cell, either single level clears the investigation
+threshold in every other native cell. Do not infer a canonical speedup.
+
 **Keep optional products separate even where time is close.** Example:
 768 units, 24 slots, 96 literal units/block, 128 distinct rows. Arrow
 latencies are us/row. Memory columns show **per row / per batch**, rounded
@@ -117,7 +124,7 @@ Arrow L2 include parsing. Latencies in us/row, p50 / p95.
 | Measure with VAR | 29 | 1 | 0.60 / 0.63 | 1.83 / 1.90 | 1.97 / 4.59 |
 | Nested VAR | 1,115 | 65 | 16.78 / 17.03 | 41.62 / 44.49 | 43.49 / 45.62 |
 | 64 evaluations | 1,664 | 64 | 14.65 / 15.35 | 25.20 / 28.52 | 23.91 / 31.44 |
-| TREATAS | 262,168 | 32,768 | 1,357 / 1,687 | 4,181 / 4,303 | 2,704 / 2,975 |
+| TREATAS | 262,168 | 32,768 | 1,357 / 1,687 | 4,181 / 4,883 | 2,704 / 2,975 |
 
 At 768 units retained L2 takes 3.03 and 3.70 us for 4 and 24 slots
 at the lower literal share; 2.99 and 3.78 at the higher share. Length
