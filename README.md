@@ -35,8 +35,14 @@ variations are retained.
 a bare or single-quoted name for tables, and a bare or dotted name for functions.
 Update exhaustive Rust `DiagCode` matches for `QualifiedDefinitionNameExpected`
 (`DAXP1207`), `TableNameExpected` (`DAXP1208`) and `FunctionNameExpected`
-(`DAXP1209`). Python table renames that would bind to a visible variable
-or parameter now fail. Reacquire live syntax views after document updates.
+(`DAXP1209`).
+
+[Reference extraction](docs/analysis.md#identities-and-uses) now resolves
+standalone quoted names to visible locals and binds `DEFINE VAR` names
+throughout the query. These uses can change from `Table` to `Variable`;
+Python table renames skip them and reject renames that would capture a local.
+Duplicate `DEFINE VAR` names can leave `Reference::declaration` as `None`
+even for a `Variable`. Reacquire live syntax views after document updates.
 
 <a id="install-v011"></a>
 
@@ -273,11 +279,14 @@ splice. Only use IDs, source and tree from the same parse.
 `references` skips definition targets and yields decoded names in source
 order. Without a model, `T[X]` is a column candidate with qualifier `T`,
 `[X]` a measure candidate, and a bare name a table unless bound by `VAR` or
-a lambda. `Reference::declaration` is the exact declaring VAR or lambda parameter
-node for variable uses and `None` otherwise. An initializer sees the previous
-binding before its declaration takes effect. `@p` is an external parameter.
+a lambda. `Reference::declaration` identifies the declaring VAR or lambda
+parameter for an unambiguous variable use and is `None` otherwise. Ordinary
+VARs become visible after their initializer; `DEFINE VAR` names are visible
+throughout the query. `@p` is an external parameter.
 `references_into(root, source, &mut out)` reuses a result vector, resolving
-only declarations inside the supplied subtree.
+only declarations inside the supplied subtree. For `T[X].[Date]`, start
+at the variation or its base, not the suffix: as in v0.2.0, starting this
+low-level walk directly at `[Date]` misclassifies it as a measure.
 `preceding_comments` includes comments after
 introducers such as `,` and `=`; filter their spans for directive markers.
 `without_comments` removes comment trivia, not string contents, and does not

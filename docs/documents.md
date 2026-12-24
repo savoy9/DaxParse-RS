@@ -34,7 +34,7 @@ options are fixed: expression, leading equals off, depth 256 (allowed 0–256).
 Use `allow_leading_equals` and `max_depth` in Rust/Python or `allowLeadingEquals`
 and `maxDepth` in TypeScript. Existing TS `render()` remains usable; prefer
 `source`. See [migration notes](../README.md#changes-since-v020) for
-query diagnostics and rename checks.
+query diagnostics, reference binding and rename checks.
 
 `root` is a live compilation unit. `walk` includes its starting node;
 `ancestors` starts at its parent. In Rust use `root.walk::<Name>().named("net")`
