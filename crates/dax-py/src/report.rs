@@ -328,6 +328,68 @@ impl Document {
     fn snapshot(&self) -> Self {
         Self(self.0.snapshot(), Default::default(), Default::default())
     }
+    fn caret(&self, revision: u64, pos: u32, calls: bool) -> PyResult<Vec<u32>> {
+        self.check_revision(revision)?;
+        let byte = self.byte(pos)?;
+        Ok(if calls {
+            dax_editor::bindings::arguments(self.0.arena(), byte, |s| self.span(s))
+        } else {
+            dax_editor::bindings::adjacent(self.0.arena(), byte)
+        })
+    }
+    fn expectations(&self, revision: u64, pos: u32) -> PyResult<Vec<String>> {
+        self.check_revision(revision)?;
+        Ok(dax_editor::bindings::expectations(
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            self.byte(pos)?,
+        ))
+    }
+    fn explain(&self, index: usize, group: bool) -> PyResult<Vec<String>> {
+        dax_editor::bindings::evidence(
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            index,
+            group,
+            |s| self.span(s),
+        )
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+    fn correction(&self, revision: u64, index: usize) -> PyResult<Vec<String>> {
+        self.check_revision(revision)?;
+        let decision = dax_editor::bindings::correction(
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            index,
+        )
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(dax_editor::bindings::pack(decision, |s| self.span(s)))
+    }
+    fn rename(&self, revision: u64, pos: u32, name: &str) -> PyResult<Vec<String>> {
+        let decision = dax_editor::bindings::rename(
+            self.index(revision)?,
+            self.0.arena(),
+            self.source(),
+            self.0.options(),
+            self.byte(pos)?,
+            name,
+        )
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(dax_editor::bindings::pack(decision, |s| self.span(s)))
+    }
+    fn navigation(&self, revision: u64, pos: u32, question: u32) -> PyResult<Vec<u32>> {
+        Ok(dax_editor::bindings::navigation(
+            self.index(revision)?,
+            self.0.arena(),
+            self.source(),
+            self.byte(pos)?,
+            question,
+            |s| self.span(s),
+        ))
+    }
     fn update(&mut self, source: String) -> PyResult<()> {
         self.0
             .update(source)

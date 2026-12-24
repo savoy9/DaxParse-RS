@@ -360,6 +360,21 @@ export class DaxDocument {
     tokenAt(offset: number): TokenView {
         return tokenView(this, checked(() => this.#doc.point(unit(offset))));
     }
+    cursor(offset: number): Cursor {
+        checkPosition(this.source, unit(offset));
+        return new Cursor(this, offset);
+    }
+    explain(index: number, group = false): Explanation {
+        if (typeof group !== 'boolean') throw coded(new TypeError('Expected a boolean'), 'InvalidOptions');
+        const w = checked(() => this.#doc.explain(unit(index), group));
+        const end = 6 + Number(w[5]);
+        return {hint: w[0], observed: {start: Number(w[1]), length: Number(w[2])},
+            related: Number(w[4]) ? {start: Number(w[3]), length: Number(w[4])} : undefined,
+            grouped: w.slice(6, end).map(Number), expected: expectedWords(w.slice(end))};
+    }
+    correction(index: number): Proposal | Refusal {
+        return decision(this, checked(() => this.#doc.correction(unit(index))));
+    }
     snapshot(): DaxDocument { return new DaxDocument(this.source, this.#options); }
     #checkRevision(): void {
         if (this.#revision === Number.MAX_SAFE_INTEGER) {
@@ -433,6 +448,94 @@ export class DaxDocument {
 
 export interface DaxDocument extends Disposable {}
 if (Symbol.dispose) DaxDocument.prototype[Symbol.dispose] = DaxDocument.prototype.free;
+
+const confidence = ['Complete', 'Partial', 'Unavailable'] as const;
+const slots = [undefined, 'Present', 'Omitted', 'Missing', 'Recovered'] as const;
+export interface Fact<T> { confidence: typeof confidence[number]; value: T }
+export interface ActiveCall { callee: Span; position: number; slot?: typeof slots[number] }
+export interface Expected { role: string; spelling?: string }
+export interface Expectations { canTerminate: boolean; items: Expected[] }
+const resolutions = ['Local', 'External', 'Ambiguous', 'Unknown'] as const;
+export interface Definition { kind: typeof resolutions[number]; span?: Span }
+export interface Explanation {
+    observed: Span; related?: Span; hint: string; expected: Fact<Expectations>; grouped: number[];
+}
+export interface Refusal { reason: string; span: Span }
+let decision: (doc: DaxDocument, w: string[]) => Proposal | Refusal;
+class Proposal {
+    readonly #edits: Edit[];
+    readonly changes: readonly Readonly<TextEdit>[];
+    private constructor(doc: DaxDocument, changes: TextEdit[]) {
+        this.changes = Object.freeze(changes.map(c => Object.freeze(c)));
+        this.#edits = changes.map(c => proposal(doc, c));
+        Object.freeze(this);
+    }
+    static {
+        decision = (doc, w) => {
+            if (w[0]) return {reason: w[0], span: {start: Number(w[1]), length: Number(w[2])}};
+            const changes = [];
+            for (let i = 1; i < w.length; i += 3) {
+                changes.push({start: Number(w[i]), length: Number(w[i+1]), replacement: w[i+2]});
+            }
+            return new Proposal(doc, changes);
+        };
+    }
+    apply(doc: DaxDocument): void { doc.applyEdits(this.#edits); }
+}
+export type { Proposal };
+function expectedWords(w: string[]): Fact<Expectations> {
+    const items: Expected[] = [];
+    for (let i = 2; i < w.length; i += 2) items.push({role: w[i], spelling: w[i+1] || undefined});
+    return {confidence: w[0] as Fact<Expectations>['confidence'], value: {canTerminate: w[1] === 'true', items}};
+}
+
+class Cursor {
+    readonly #doc: DaxDocument;
+    readonly #revision: number;
+    readonly #offset: number;
+    /** @internal */
+    constructor(doc: DaxDocument, offset: number) {
+        this.#doc = doc;
+        this.#revision = doc.revision;
+        this.#offset = offset;
+    }
+    #handle(): wasm.DaxDocument {
+        if (this.#revision !== this.#doc.revision) throw coded(new Error('Stale cursor'), 'StaleRevision');
+        return native(this.#doc);
+    }
+    neighbors(): [TokenView | undefined, TokenView | undefined] {
+        const [left, right] = this.#handle().caret(this.#offset, false);
+        return [left ? tokenView(this.#doc, left) : undefined, right ? tokenView(this.#doc, right) : undefined];
+    }
+    calls(): Fact<ActiveCall[]> {
+        const w = this.#handle().caret(this.#offset, true);
+        const value: ActiveCall[] = [];
+        for (let i = 1; i < w.length; i += 4) {
+            value.push({callee: {start: w[i], length: w[i+1]}, position: w[i+2], slot: slots[w[i+3]]});
+        }
+        return {confidence: confidence[w[0]], value};
+    }
+    expectations(): Fact<Expectations> {
+        return expectedWords(this.#handle().expectations(this.#offset));
+    }
+    #spans(question: number): Fact<Span[]> {
+        const w = this.#handle().navigation(this.#offset, question);
+        const value: Span[] = [];
+        for (let i = 1; i < w.length; i += 2) value.push({start: w[i], length: w[i+1]});
+        return {confidence: confidence[w[0]], value};
+    }
+    visible(): Fact<Span[]> { return this.#spans(0); }
+    definition(): Fact<Definition> {
+        const w = this.#handle().navigation(this.#offset, 1);
+        return {confidence: confidence[w[0]], value: {kind: resolutions[w[1]],
+            span: w[1] === 0 ? {start: w[2], length: w[3]} : undefined}};
+    }
+    references(): Fact<Span[]> { return this.#spans(2); }
+    rename(name: string): Proposal | Refusal {
+        return decision(this.#doc, checked(() => this.#handle().rename(this.#offset, text(name))));
+    }
+}
+export type { Cursor };
 
 export interface Declaration extends Span {
     id: number;

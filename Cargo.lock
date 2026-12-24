@@ -198,6 +198,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dax-editor"
+version = "0.1.1"
+dependencies = [
+ "dax-analysis",
+ "dax-core",
+]
+
+[[package]]
 name = "dax-py"
 version = "0.1.1"
 dependencies = [
@@ -209,6 +217,7 @@ dependencies = [
  "dax-analysis",
  "dax-core",
  "dax-diagnostics",
+ "dax-editor",
  "pyo3",
 ]
 
@@ -219,6 +228,7 @@ dependencies = [
  "dax-analysis",
  "dax-core",
  "dax-diagnostics",
+ "dax-editor",
  "wasm-bindgen",
 ]
 

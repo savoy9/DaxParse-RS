@@ -45,7 +45,7 @@ impl ReducedReferences {
         self.records.clear();
         self.decoded.clear();
         crate::lexer::lex_for_parse(source, LexOptions::default(), diagnostics, false);
-        run::<false, true>(source, options, diagnostics, Some(self));
+        run::<false, true>(source, options, diagnostics, Some(self), ());
         debug_assert!(self.names.is_empty() && self.levels.is_empty() && !self.skipping);
         let decoded = self.decoded.as_str();
         let text = move |value: &Value| {
@@ -123,7 +123,7 @@ impl ReducedReferences {
     }
 }
 
-impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
+impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     pub(super) fn emit_name(&mut self, first: usize, kind: N, mut category: ReferenceKind) {
         let out = self.refs.as_mut().unwrap();
         let tokens = &self.tree.tokens[first..self.index];

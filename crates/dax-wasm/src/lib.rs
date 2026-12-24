@@ -275,6 +275,71 @@ impl DaxDocument {
     pub fn point(&mut self, offset: u32) -> Result<u32, String> {
         token_at(&self.arena, self.buffer.text(), offset).map(token_key)
     }
+    pub fn caret(&mut self, offset: u32, calls: bool) -> Result<Vec<u32>, String> {
+        let text = self.buffer.text();
+        let byte = text.byte_at(offset)?;
+        Ok(if calls {
+            dax_editor::bindings::arguments(&self.arena, byte, |s| text.span(s))
+        } else {
+            dax_editor::bindings::adjacent(&self.arena, byte)
+        })
+    }
+    pub fn expectations(&mut self, offset: u32) -> Result<Vec<String>, String> {
+        let text = self.buffer.text();
+        Ok(dax_editor::bindings::expectations(
+            &self.arena,
+            text.source,
+            self.options,
+            text.byte_at(offset)?,
+        ))
+    }
+    pub fn explain(&mut self, index: u32, group: bool) -> Result<Vec<String>, String> {
+        let text = self.buffer.text();
+        dax_editor::bindings::evidence(
+            &self.arena,
+            text.source,
+            self.options,
+            index as usize,
+            group,
+            |s| text.span(s),
+        )
+        .map_err(|e| e.to_string())
+    }
+    pub fn correction(&mut self, index: u32) -> Result<Vec<String>, String> {
+        let text = self.buffer.text();
+        let decision = dax_editor::bindings::correction(
+            &self.arena,
+            text.source,
+            self.options,
+            index as usize,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(dax_editor::bindings::pack(decision, |s| text.span(s)))
+    }
+    pub fn rename(&mut self, offset: u32, name: &str) -> Result<Vec<String>, String> {
+        let text = self.buffer.text();
+        let decision = dax_editor::bindings::rename(
+            self.analysis.get_or_init(Default::default),
+            &self.arena,
+            text.source,
+            self.options,
+            text.byte_at(offset)?,
+            name,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(dax_editor::bindings::pack(decision, |s| text.span(s)))
+    }
+    pub fn navigation(&mut self, offset: u32, question: u32) -> Result<Vec<u32>, String> {
+        let text = self.buffer.text();
+        Ok(dax_editor::bindings::navigation(
+            self.analysis.get_or_init(Default::default),
+            &self.arena,
+            text.source,
+            text.byte_at(offset)?,
+            question,
+            |s| text.span(s),
+        ))
+    }
     pub fn cursor(&self, id: u32, mode: u32, kind: u32, name: Option<String>) -> Cursor {
         Cursor(views::Cursor::new(&self.arena, node(id), mode, kind, name))
     }

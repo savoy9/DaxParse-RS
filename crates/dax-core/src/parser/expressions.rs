@@ -29,7 +29,7 @@ pub(super) struct List {
 
 use Frame::*;
 
-impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
+impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     fn push(&mut self, frame: Frame) {
         self.work.frames.push(frame);
     }
@@ -66,6 +66,10 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
 
     #[inline]
     fn binary_op(&mut self, max: u8) -> Option<(u8, N)> {
+        if O::ACTIVE && max == EXPR {
+            self.category("BinaryOperator");
+            self.offer(&[InKeyword]);
+        }
         let k = self.kind();
         let prec = k.binary_precedence();
         if !(4..=max).contains(&prec) {
@@ -84,6 +88,37 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     // caller can fold away the other mode's continuation handling.
     #[inline(always)]
     fn operand(&mut self, mark: Mark, max: u8, budget: u8) {
+        if O::ACTIVE {
+            self.category("Expression");
+            self.category("Literal");
+            self.category("Name");
+            self.offer(&[AtToken]);
+            if self.depth < self.options.max_depth {
+                self.offer(&[
+                    VarKeyword,
+                    NotKeyword,
+                    PlusToken,
+                    MinusToken,
+                    OpenParenToken,
+                    OpenBraceToken,
+                ]);
+            }
+            if self.kind() == AtToken {
+                self.lookahead("ParameterReference");
+            }
+            if self.kind() == VarKeyword && max != EXPR && self.depth < self.options.max_depth {
+                self.lookahead("VariableName");
+                if self.index + 2 == self.eof
+                    && matches!(self.peek(1), IdentifierToken | TotalKeyword)
+                {
+                    self.observer.add(frontier::Expected {
+                        role: "Operator",
+                        spelling: EqualsToken.fixed_text(),
+                    });
+                    self.observer.stop(true);
+                }
+            }
+        }
         if max >= NOT && self.kind() == NotKeyword {
             self.prefix(NOT, budget);
             return;
@@ -104,7 +139,8 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
 
     #[inline]
     fn power(&mut self, mark: Mark, budget: u8) {
-        while self.eat_if(CaretToken) {
+        while self.kind() == CaretToken {
+            self.eat();
             if !self.open(false) {
                 self.missing_expr();
                 self.finish_fixed::<3>(mark, N::BinaryExpression);
@@ -119,6 +155,9 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             self.climb(UNARY, budget - 1);
             self.finish_fixed::<3>(mark, N::BinaryExpression);
             self.depth -= 1;
+        }
+        if O::ACTIVE && self.index == self.eof {
+            self.observer.power(self.depth < self.options.max_depth);
         }
     }
 
@@ -186,6 +225,7 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
             self.finish_declaration(decl);
         }
         let ret = self.mark();
+        self.offer(&[VarKeyword]);
         if self.eat_if(ReturnKeyword) {
             if budget == 0 {
                 self.push(AfterReturn(mark, saved, ret));
@@ -309,6 +349,11 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         } else {
             self.resync = Resync::List;
             self.lists += 1;
+            self.offer(&[if table {
+                CloseBraceToken
+            } else {
+                CloseParenToken
+            }]);
             if self.kind()
                 == if table {
                     CloseBraceToken
@@ -327,6 +372,9 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         loop {
             let mark = self.mark();
             let argument = list.kind == N::ArgumentList;
+            if O::ACTIVE && argument {
+                self.offer(&[CommaToken, CloseParenToken]);
+            }
             if argument && matches!(self.kind(), CommaToken | CloseParenToken) {
                 self.finish(mark, N::OmittedArgument);
             } else if budget == 0 {
@@ -400,10 +448,12 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         } else {
             self.atom(N::IdentifierName)
         };
+        self.offer(&[DotToken]);
         if self.kind() != DotToken {
             return (first, N::IdentifierName);
         }
         while self.eat_if(DotToken) {
+            self.category("DottedSegment");
             if self.kind() == IdentifierToken
                 || (self.kind() == TotalKeyword && !self.query_boundary())
             {
@@ -424,6 +474,16 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
         let first = self.index;
         let start = self.span().start;
         let (id, kind) = self.name();
+        if O::ACTIVE {
+            if matches!(kind, N::IdentifierName | N::DottedName)
+                && self.depth < self.options.max_depth
+            {
+                self.offer(&[OpenParenToken]);
+            }
+            if kind != N::DottedName {
+                self.category("BracketedMember");
+            }
+        }
         let span = TextSpan::bounds(start, self.last_end.unwrap());
         match self.kind() {
             BracketedIdentifierToken => {
@@ -432,6 +492,12 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
                 }
                 self.atom(N::BracketedName);
                 self.finish_fixed::<2>(mark, N::QualifiedName);
+                if O::ACTIVE && matches!(kind, N::IdentifierName | N::QuotedName) {
+                    self.offer(&[DotToken]);
+                    if self.kind() == DotToken {
+                        self.lookahead("BracketedVariation");
+                    }
+                }
                 if REFS && kind != N::DottedName {
                     self.emit_name(first, N::QualifiedName, crate::ReferenceKind::Column);
                 }
@@ -475,6 +541,13 @@ impl<const CST: bool, const REFS: bool> Parser<'_, CST, REFS> {
     }
 
     pub(super) fn declaration_name(&mut self, parameter: bool) {
+        if O::ACTIVE {
+            self.category(if parameter {
+                "ParameterName"
+            } else {
+                "VariableName"
+            });
+        }
         let kind = self.kind();
         if REFS {
             let present = if matches!(kind, IdentifierToken | TotalKeyword) {

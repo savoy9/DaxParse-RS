@@ -1,0 +1,47 @@
+Expression	VAR x = 1 | x + 2	0	VAR RETURN	Expression
+Expression	T[X].|	0	BracketedVariation	Expression
+Expression	F(1|	0	) BinaryOperator	RETURN
+Expression	F(1|)	0	) BinaryOperator	^	1
+Expression	F(1|)	0	) ^	RETURN	2
+Expression	1^2|	1	BinaryOperator	^	1
+Expression	1^2|	1	^	RETURN	2
+Expression	F(1^2|)	0	)	^	2
+Expression	F(1 + VAR x |	0	-	=	1
+Expression	F(1 + VAR |	0	-	VariableName	1
+Expression	|	0	= Expression	VAR	0	true
+Expression	=|	0	Expression	=	256	false	Partial
+Measure	= |	0	Expression	=	256	false	Partial
+Query	EVALUATE T foo |	0	EVALUATE	DEFINE	256	false	Partial
+UdfBody	(q : SCALAR SCALAR |	0	)	SCALAR	256	false	Partial
+Query	DEFINE MEASURE T|	0	BracketedMember	=	256	false	Complete
+UdfBody	|	0	-	(	0
+Expression	F(1,|	0	) Expression	RETURN
+Expression	{1,|	0	Expression	}
+Expression	1+2|	1	BinaryOperator	Expression
+Expression	Sales[Re|venue]	0	BracketedName	Expression
+Expression	Sales|[Revenue]	1	BracketedMember	Expression
+Expression	VAR rev = 1 RETURN rev|	1	BinaryOperator	Expression
+Expression	F("😀|")	0	-	Expression
+Expression	F(/*😀|*/1)	0	-	Expression
+Expression	@|	0	ParameterReference	Expression
+Measure	|	0	Expression	=
+CalculatedColumn	|	0	Expression	=
+CalculatedTable	|	0	Expression	=
+CalculationItem	|	0	Expression	=
+FormatStringExpression	|	0	Expression	=
+RowLevelSecurity	|	0	Expression	=
+DetailRows	|	0	Expression	=
+DataCoverage	|	0	Expression	=
+VisualCalculation	|	0	= Expression	DEFINE
+FormulaDefinition	|	0	MEASURE DefinitionTarget	DEFINE
+Query	|	0	DEFINE EVALUATE	Expression
+Query	DEFINE |	0	MPARAMETER ENTITY FUNCTION	Expression
+Query	EVALUATE {1} ORDER BY [X] |	1	ASC DESC START	DEFINE
+Query	EVALUATE {1} ORDER |	0	BY	START
+Query	EVALUATE 1 WITH VISUAL SHAPE AXIS x BLANKS |	1	FIRST LAST	Expression
+Query	DEFINE VAR x=1 WITH |VISUAL SHAPE EVALUATE x	0	VISUAL	EVALUATE
+Query	DEFINE MEASURE T[X]=1 DESCRIPTION="a" DISPLAY_FOLDER |	0	=	VAR
+Expression	1 + VAR x |	0	=	Expression
+UdfBody	(x: |	0	SCALAR ANYVAL	Expression
+UdfBody	(x) |	0	=>	Expression
+Expression	F('x\r\n, |	0	) Expression	RETURN	256	false	Partial

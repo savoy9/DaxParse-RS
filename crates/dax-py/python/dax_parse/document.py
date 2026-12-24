@@ -132,6 +132,33 @@ class Document:
     def references(self):
         return self._handle.references()
 
+    def cursor(self, offset):
+        from .editor import Cursor
+        _range(offset, 0)
+        try:
+            return Cursor(self, offset)
+        except (OverflowError, ValueError) as exc:
+            raise _error("InvalidRange", "invalid UTF-16 offset") from exc
+
+    def explain(self, index, *, group=False):
+        from .editor import Explanation
+        _range(index, 0)
+        if type(group) is not bool:
+            raise _error("InvalidOptions", "expected a boolean")
+        try:
+            return Explanation._read(self._handle.explain(index, group))
+        except ValueError as exc:
+            raise _error("InvalidRange", "invalid diagnostic index") from exc
+
+    def correction(self, index):
+        from .editor import Proposal
+        _range(index, 0)
+        revision = self.revision
+        try:
+            return Proposal._read(self, revision, self._handle.correction(revision, index))
+        except ValueError as exc:
+            raise _error("InvalidRange", "invalid diagnostic index") from exc
+
     def analysis(self):
         """Open lazy analysis of this revision, or return None for trivia alone."""
         status, revision, diagnostics = self._handle.analysis_status()
