@@ -9,7 +9,7 @@
     "test": "npm run node && npm run build && node smoke.js"
   },
   "dependencies": {
-    "@daxparse/wasm": "file:../../../target/cookbook/daxparse-wasm-0.1.1.tgz"
+    "@daxparse/wasm": "file:../../../target/cookbook/daxparse-wasm-0.3.0.tgz"
   },
   "devDependencies": {
     "playwright-core": "1.56.1",

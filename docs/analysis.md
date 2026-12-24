@@ -1,9 +1,9 @@
-# Document-local analysis (unreleased)
+# Document-local analysis
 
 Use the optional `dax-analysis` workspace crate alongside `dax-core`, or
-build the [Python](../crates/dax-py/README.md) or
-[TypeScript](../packages/dax-wasm/README.md) bindings from this checkout.
-No model or engine is involved. This is not in the v0.1.1 archives.
+use the [Python](../crates/dax-py/README.md) or
+[TypeScript](../packages/dax-wasm/README.md) bindings in v0.3.0.
+No model or engine is involved.
 
 | Request | Rust | Python / TypeScript |
 | --- | --- | --- |
@@ -126,4 +126,4 @@ exploding nested lists. Use `extract_references_arrow` for syntax alone.
 
 * [Rust](../crates/dax-analysis/examples/local.rs): `cargo run --locked -p dax-analysis --example local`.
 * [TypeScript](../packages/dax-wasm/examples/analysis.ts): build the package, then `node --experimental-strip-types packages/dax-wasm/examples/analysis.ts` with Node 22.6+.
-* [Python and Arrow](../examples/analysis.py): install the source wheel and PyArrow, then `python examples/analysis.py`. With a compatible Java, PySpark and pandas, add `--spark` to run `mapInArrow` and `explode` locally. Set `PYSPARK_PYTHON` to the same interpreter for workers.
+* [Python and Arrow](../examples/analysis.py): use the [cookbook wheel and PyArrow](../examples/cookbook/README.md#python-names-and-comment-preserving-edits), then `python examples/analysis.py`. With a compatible Java, PySpark and pandas, add `--spark` to run `mapInArrow` and `explode` locally. Set `PYSPARK_PYTHON` to the same interpreter for workers.

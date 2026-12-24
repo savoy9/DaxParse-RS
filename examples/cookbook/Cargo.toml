@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-dax-core = { path = "../../target/cookbook/dax-core-0.1.1" }
+dax-core = { path = "../../target/cookbook/dax-core-0.3.0" }

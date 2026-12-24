@@ -1,4 +1,4 @@
-"""Installed source wheel: scalar, Arrow and optional local Spark consumers."""
+"""Installed wheel: scalar, Arrow and optional local Spark consumers."""
 import sys
 
 import dax_parse as dax

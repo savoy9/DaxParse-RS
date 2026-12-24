@@ -8,6 +8,10 @@ assert reports[2].as_py()["diagnostics"][0]["code"].startswith("DAXP")
 assert reports[3].as_py()["error_count"] > 0
 print(reports.to_pylist())
 
+analysis = dax.analyze_arrow(formulas, ["calls"], "Measure")
+assert analysis.field("status").to_pylist() == ["valid", "null", "invalid", "empty"]
+assert analysis.field("calls").to_pylist() == [0, None, None, None]
+
 # Only rename valid rows: an invalid source would abort the operation.
 valid = formulas.filter(reports.field("valid"))
 renamed = dax.rename_references_arrow(valid, "Measure", "Tax", "VAT")
