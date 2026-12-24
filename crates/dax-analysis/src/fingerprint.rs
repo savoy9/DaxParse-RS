@@ -307,7 +307,10 @@ impl Stream {
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), FingerprintError> {
         if let Some(out) = &mut self.key.canonical {
-            out.try_reserve(bytes.len()).map_err(|_| LimitExceeded)?;
+            let additional = bytes.len();
+            #[cfg(test)]
+            let additional = tests::reservation(self.key.level, out.len(), additional);
+            out.try_reserve(additional).map_err(|_| LimitExceeded)?;
             out.extend_from_slice(bytes);
         }
         self.hash.update(bytes);
@@ -453,4 +456,62 @@ fn node_tag(kind: N) -> Result<Option<u8>, FingerprintError> {
         VisualTotalClause => 0x43,
         VisualDensifyClause => 0x44,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use FingerprintMode::Canonical;
+    use dax_core::Document;
+    use std::cell::Cell;
+
+    thread_local! {
+        static OVERFLOW_L2_AT: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn reservation(level: u8, written: usize, additional: usize) -> usize {
+        if level == 2 && OVERFLOW_L2_AT.get() == Some(written) {
+            OVERFLOW_L2_AT.set(None);
+            // Trigger a real capacity overflow without requesting a large allocation.
+            usize::MAX
+        } else {
+            additional
+        }
+    }
+
+    #[test]
+    fn unsupported_tail_rejects_both_keys() {
+        let doc = Document::parse("1 +".into(), Default::default()).unwrap();
+        assert!(Analysis::new(&doc).is_err());
+        // Bypass validation only here so the encoder sees MissingExpression
+        // after both streams have consumed the left operand and operator.
+        let analysis = Analysis {
+            doc: &doc,
+            cache: Default::default(),
+        };
+        assert_eq!(
+            analysis.fingerprints(Canonical, Canonical),
+            Err(UnsupportedSyntax)
+        );
+    }
+
+    #[test]
+    fn last_l2_reservation_failure_discards_even_the_complete_l1() {
+        let doc = Document::parse("1 + 2".into(), Default::default()).unwrap();
+        let analysis = Analysis::new(&doc).unwrap();
+        let both = || analysis.fingerprints(Canonical, Canonical);
+        let expected = both().unwrap();
+        let l2 = expected
+            .parameterized
+            .as_ref()
+            .unwrap()
+            .canonical
+            .as_ref()
+            .unwrap();
+        // The last integer slot is one byte, written after its exact L1 payload.
+        OVERFLOW_L2_AT.set(Some(l2.len() - 1));
+        assert_eq!(both(), Err(LimitExceeded));
+        assert_eq!(OVERFLOW_L2_AT.get(), None);
+        assert_eq!(both(), Ok(expected));
+    }
 }
