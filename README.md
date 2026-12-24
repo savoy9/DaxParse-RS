@@ -17,25 +17,41 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
 
-**Start here (v0.1.1):** [Choose an API](docs/api.md) ·
-[Run the cookbook](examples/cookbook/README.md) ·
+**Start here (v0.3.0):** [Choose an API](docs/api.md) ·
+[Work with a document](docs/documents.md) ·
 [Check C# syntax compatibility](docs/compatibility.md).
-The cookbook uses the release archives below, including the prebuilt WASM
-and wheel. No model or external dataset is required.
 
-**Unreleased:** [Diagnostic messages and source ranges](docs/api.md#diagnostic-details-unreleased)
-require a build of this checkout. The manifests still say `0.1.1`; the
-published archives have not changed. See [distribution and platform policy](docs/releases.md)
-for the build matrix and package checks.
+## Changes since v0.2.0
 
-## Install v0.1.1
+Rust, Python and TypeScript now support revision-bound documents, typed syntax
+and checked edits. The bindings include [diagnostic formatting](docs/api.md#diagnostic-details),
+[local analysis](docs/analysis.md) and [editor assistance](docs/editor.md).
+Python adds `analyze_arrow` for selected analysis fields. Rust users can add
+`dax-analysis` and `dax-editor` from the same Git tag; the standalone archive
+contains only `dax-core`. Both v0.2.0 fixes for `VAR` operands and column
+variations are retained.
 
-Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.1.1),
-not crates.io, npm or PyPI. To download and verify all four packages in a
+**Migration:** Query `DEFINE` now requires `T[Name]` for measures and columns,
+a bare or single-quoted name for tables, and a bare or dotted name for functions.
+Update exhaustive Rust `DiagCode` matches for `QualifiedDefinitionNameExpected`
+(`DAXP1207`), `TableNameExpected` (`DAXP1208`) and `FunctionNameExpected`
+(`DAXP1209`). Python table renames that would bind to a visible variable
+or parameter now fail. Reacquire live syntax views after document updates.
+
+<a id="install-v011"></a>
+
+The [cookbook](examples/cookbook/README.md) remains pinned to
+[v0.1.1](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.1.1).
+See [distribution and platform policy](docs/releases.md) for wheel compatibility.
+
+## Install v0.3.0
+
+Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0),
+not crates.io, npm or PyPI. To download and verify all five packages in a
 fresh directory with GitHub CLI and GNU coreutils:
 
 ```sh
-gh release download v0.1.1 --repo savoy9/DaxParse-RS
+gh release download v0.3.0 --repo savoy9/DaxParse-RS
 sha256sum --check SHA256SUMS
 ```
 
@@ -43,31 +59,33 @@ sha256sum --check SHA256SUMS
 
 ```toml
 [dependencies]
-dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.1.1" }
+dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.3.0" }
 ```
 
 Commit the consumer's `Cargo.lock` to pin the resolved commit and build with
-`--locked`. Alternatively, extract `tar -xzf dax-core-0.1.1.crate` beside
-`Cargo.toml` and use `dax-core = { path = "dax-core-0.1.1" }` instead.
+`--locked`. Alternatively, extract `tar -xzf dax-core-0.3.0.crate` beside
+`Cargo.toml` and use `dax-core = { path = "dax-core-0.3.0" }` instead.
 
 **JavaScript / TypeScript** (Node 22 or browser ESM): install the tarball
 in your project. It includes the WASM binary, loaders and type declarations.
 Call `await init()` before parsing; see the [binding examples](packages/dax-wasm/README.md).
 
 ```sh
-npm install ./daxparse-wasm-0.1.1.tgz
+npm install ./daxparse-wasm-0.3.0.tgz
 ```
 
-**Python** (standard CPython 3.9+, x86-64): in a virtual environment, install
-one wheel matching your system. For macOS, ARM, musl or older glibc, see
+**Python** (standard CPython 3.9+): in a virtual environment, install
+one wheel matching your system. For other platforms, see
 the [source build options and older-tag caveat](docs/releases.md#consume-the-downloads).
 Only column operations need PyArrow 16+.
 
 ```sh
-# Linux (glibc 2.34+)
-uv pip install ./dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
+# Linux x86-64 (glibc 2.28+)
+uv pip install ./dax_parse-0.3.0-cp39-abi3-manylinux_2_28_x86_64.whl
+# macOS 11+ (Apple silicon)
+uv pip install ./dax_parse-0.3.0-cp39-abi3-macosx_11_0_arm64.whl
 # Windows x64
-uv pip install ./dax_parse-0.1.1-cp39-abi3-win_amd64.whl
+uv pip install ./dax_parse-0.3.0-cp39-abi3-win_amd64.whl
 ```
 
 ## Measured results

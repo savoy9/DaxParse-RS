@@ -2,7 +2,7 @@
 
 [package]
 name = "downstream-wasm"
-version = "0.1.1"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-dax-core = { path = "../../crates/dax-core", version = "=0.1.1" }
+dax-core = { path = "../../crates/dax-core", version = "=0.3.0" }
 wasm-bindgen = "=0.2.130"
 
 [lints.rust]

@@ -3,7 +3,7 @@
 Install the prebuilt package directly from GitHub Releases:
 
 ```sh
-npm install https://github.com/savoy9/DaxParse-RS/releases/download/v0.1.1/daxparse-wasm-0.1.1.tgz
+npm install https://github.com/savoy9/DaxParse-RS/releases/download/v0.3.0/daxparse-wasm-0.3.0.tgz
 ```
 
 Typed ESM for Node and browsers. Call `await init()` once. Node reads the
@@ -28,7 +28,7 @@ try {
 }
 ```
 
-For [local analysis](../../docs/analysis.md) in a source build, use
+For [local analysis](../../docs/analysis.md), use
 `doc.analysis()` and select `metrics()`, `occurrences()` or `graph()`.
 `release()` drops the shared analysis indexes without freeing `doc`.
 
@@ -63,7 +63,7 @@ snapshots and remain valid after edits, other reads or disposal.
 document when its buffer closes. TypeScript 5.2+ callers can also use
 `using doc = new DaxDocument(...)` on runtimes with `Symbol.dispose`.
 
-## Diagnostic details (source build, unreleased)
+## Diagnostic details
 
 `formatDiagnostics` adds the parser's English messages and exclusive end
 positions to `parse`, `lex` or `doc.diagnostics()` results. Pass the **same

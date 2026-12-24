@@ -174,32 +174,32 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "dax-analysis"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "dax-core",
 ]
 
 [[package]]
 name = "dax-bench"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "dax-core",
 ]
 
 [[package]]
 name = "dax-core"
-version = "0.1.1"
+version = "0.3.0"
 
 [[package]]
 name = "dax-diagnostics"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "dax-core",
 ]
 
 [[package]]
 name = "dax-editor"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "dax-analysis",
  "dax-core",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "dax-py"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "dax-wasm"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "dax-analysis",
  "dax-core",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "lex-parity"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "dax-core",
 ]

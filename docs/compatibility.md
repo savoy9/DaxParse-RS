@@ -1,4 +1,4 @@
-# Syntax compatibility: DaxParse-RS v0.1.1
+# Syntax compatibility: DaxParse-RS v0.3.0
 
 [API guide](api.md) · [Cookbook](../examples/cookbook/README.md) ·
 [Detailed parity contract](v1.0.1-spec.md)
@@ -24,25 +24,25 @@ The kind selects the root even on malformed input; it is not inferred.
 
 ## Contract and differences
 
-| Area | Pinned behavior | DaxParse-RS v0.1.1 |
+| Area | Pinned behavior | DaxParse-RS v0.3.0 |
 |---|---|---|
 | Lexing | ASCII bare identifiers; quoted and bracketed names with doubled delimiters; numeric, date and string literals; `//`, `--`, `///`, nested block comments | Same syntax for representable input. Keep the source to recover raw spelling. |
-| Expressions and definitions | Operators including `IN` and right-associative power, calls with omitted arguments, rows, tables, `VAR`/`RETURN`, dotted calls, lambdas in their grammar roles, query definitions and annotations | Same syntax target. See [grammar and recovery](v1.0.1-spec.md#parsing-and-recovery) for boundaries and precedence. |
+| Expressions and definitions | Operators including `IN` and right-associative power, calls with omitted arguments, rows, tables, `VAR`/`RETURN`, dotted calls, lambdas in their grammar roles, query definitions and annotations | Also accepts `VAR` operands and column variation suffixes. Invalid query `DEFINE` targets produce `DAXP1207`–`DAXP1209`. See [differences](v1.0.1-spec.md). |
 | Recovery | Zero-width missing tokens, skipped tokens attached as structured trivia, synchronization at delimiters or statement boundaries | A full Rust parse retains malformed text; diagnostics do not imply failed reconstruction. Validation-only results and bindings do not expose all recovery structure. |
 | Known round-trip exception | Trivia-only nonempty `UdfBody` with `max_depth <= 0` can duplicate EOF trivia | Rust preserves the trivia once, keeping the diagnostic. |
 | Diagnostics | Lexical and parser codes in source order, duplicates retained; `DAXP1063` is a warning, other emitted codes errors | Compare code, severity and span, not prose. [Default messages](../fixtures/messages.tsv) and [recovery examples](../fixtures/diagnostics.tsv). |
 | Limits | Default nesting 256, 1,000,000 lexical elements, 1,048,576 UTF-16 units per candidate including delimiters | Parser uses default lexical limits; custom Rust `LexOptions` affect lexing only. Depth refusal produces `DAXP1007`; a lexical cap produces `DAXL1007` or `DAXL1008` and terminal recovery through EOF. |
-| Parse controls | Leading equals off by default; signed depth | Rust `allow_leading_equals`, `max_depth`; JS `allowLeadingEquals`, integer `maxDepth` 0–256; Python one-shots expose only kind. [Unreleased documents](documents.md) expose all three controls. |
+| Parse controls | Leading equals off by default; signed depth | Rust `allow_leading_equals`, `max_depth`; JS `allowLeadingEquals`, integer `maxDepth` 0–256; Python one-shots expose only kind. [Documents](documents.md) expose all three controls. |
 | Text | .NET strings can contain unpaired UTF-16 surrogates | Rust requires valid UTF-8, with 32-bit byte spans. JS rejects lone surrogates. Unpaired units are outside parity; valid supplementary characters are included. |
 | Coordinates | Zero-based UTF-16 start and length, end exclusive | JS and Python match; Python string indices do not. Rust stores UTF-8 bytes: convert **both endpoints**. Rust `LineIndex` and JS diagnostic line and UTF-16 column are one-based. |
 
 ## Versions and evidence
 
-The [package release](../README.md#install-v011) and the upstream grammar tag
+The [package release](../README.md#install-v030) and the upstream grammar tag
 are separate pins. Use matching release artifacts and their checksums;
 pin the Rust git tag and consumer lockfile if using Git. This matrix describes
-that release. [Source-only diagnostic helpers](api.md#diagnostic-details-unreleased)
-format the same raw codes and spans; they are not in the v0.1.1 packages.
+that release. [Diagnostic helpers](api.md#diagnostic-details)
+format the same raw codes and spans.
 The matrix is not a promise about future API stability, upgrade cadence or
 automatic adoption of later C# or engine features. Check the selected tag's
 contract and package declarations when changing versions.

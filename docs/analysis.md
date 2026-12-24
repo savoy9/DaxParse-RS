@@ -1,9 +1,9 @@
-# Document-local analysis (unreleased)
+# Document-local analysis
 
 Use the optional `dax-analysis` workspace crate alongside `dax-core`, or
-build the [Python](../crates/dax-py/README.md) or
-[TypeScript](../packages/dax-wasm/README.md) bindings from this checkout.
-No model or engine is involved. This is not in the v0.1.1 archives.
+use the [Python](../crates/dax-py/README.md) or
+[TypeScript](../packages/dax-wasm/README.md) bindings in v0.3.0.
+No model or engine is involved.
 
 | Request | Rust | Python / TypeScript |
 | --- | --- | --- |

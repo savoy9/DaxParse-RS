@@ -1,20 +1,22 @@
 # dax-parse
 
 Python 3.9+ bindings to `dax-core`. Download the matching `cp39-abi3` wheel
-from [v0.1.1](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.1.1)
-for standard CPython on Linux x86-64 (glibc 2.34+) or Windows x64.
+from [v0.3.0](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0)
+for standard CPython on Linux x86-64 (glibc 2.28+), macOS 11+ (Apple silicon)
+or Windows x64.
 In a virtual environment, run the command for your platform:
 
 ```sh
 # Linux
-uv pip install ./dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
+uv pip install ./dax_parse-0.3.0-cp39-abi3-manylinux_2_28_x86_64.whl
+# macOS
+uv pip install ./dax_parse-0.3.0-cp39-abi3-macosx_11_0_arm64.whl
 # Windows
-uv pip install ./dax_parse-0.1.1-cp39-abi3-win_amd64.whl
+uv pip install ./dax_parse-0.3.0-cp39-abi3-win_amd64.whl
 ```
 
-For the **unreleased** APIs below, build from `crates/dax-py` in the current
-checkout with Rust and `uv`. Use a fresh output directory and environment:
-the source and release still have the same version number. For example, on Linux:
+To build and test from `crates/dax-py` with Rust and `uv`, use a fresh
+output directory and environment. For example, on Linux:
 
 ```sh
 uv venv --python 3.13
@@ -44,7 +46,7 @@ values = pa.array([source, None])
 assert dax.rename_references_arrow(values, "Measure", "Tax", "VAT")[0].as_py() == updated
 ```
 
-For [local analysis](../../docs/analysis.md) in a source build, use
+For [local analysis](../../docs/analysis.md), use
 `Document(source).analysis()` or `analyze_arrow(values, ["calls", "edges"])`.
 The analysis column reports null inputs via `status="null"` rather than
 nulling the parent struct; it has no scalar one-shot alias.
@@ -95,7 +97,7 @@ can be restricted with `qualifier=`, and `Measure` means an unqualified
 bracketed reference. Definitions, comments, strings and variables are not
 renamed. Renames that conflict with query-local table, column or measure
 definitions (including host tables and columns of local tables) are rejected
-rather than changing only uses. Source builds also reject a standalone table
+rather than changing only uses. The renamer also rejects a standalone table
 rename that would bind to a visible variable or parameter. Bare function arguments may be enum values,
 not tables. The renamer rejects common ambiguous words such as `MONTH`,
 `CURRENCY` and `ASC`; quote table names to distinguish them. These guards
@@ -104,7 +106,7 @@ Invalid syntax before or after renaming raises `ValueError`;
 transformation failures abort the batch and identify the zero-based row in
 its chunk.
 
-## Diagnostic details (source build, unreleased)
+## Diagnostic details
 
 `format_diagnostics` adds English messages and one-based start and exclusive
 end positions to existing diagnostics, in order, without reparsing. Pass the

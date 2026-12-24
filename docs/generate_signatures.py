@@ -13,7 +13,7 @@ if args.source:
     assets = args.source
     archive, = assets.glob("daxparse-wasm-*.tgz")
     version = archive.name.removeprefix("daxparse-wasm-").removesuffix(".tgz")
-    title = "source build, unreleased"
+    title = f"v{version}"
     instruction = "with `--source DIR` pointing to the freshly built npm archive and wheel"
     destination = docs / "source-signatures.md"
 else:

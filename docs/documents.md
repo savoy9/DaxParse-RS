@@ -1,4 +1,4 @@
-# Working with a document (unreleased)
+# Working with a document
 
 Use `dax_core::Document::parse`, `dax_parse.Document` or `new DaxDocument` for
 repeated reads. Keep [one-shot and column operations](api.md) for independent
@@ -33,7 +33,8 @@ The [13 entry kinds](compatibility.md#source-kinds) are unchanged. Effective
 options are fixed: expression, leading equals off, depth 256 (allowed 0–256).
 Use `allow_leading_equals` and `max_depth` in Rust/Python or `allowLeadingEquals`
 and `maxDepth` in TypeScript. Existing TS `render()` remains usable; prefer
-`source`. No low-level Rust, scalar or Arrow migration is required.
+`source`. See [migration notes](../README.md#changes-since-v020) for
+query diagnostics and rename checks.
 
 `root` is a live compilation unit. `walk` includes its starting node;
 `ancestors` starts at its parent. In Rust use `root.walk::<Name>().named("net")`

@@ -1,11 +1,10 @@
-# Choose a DaxParse-RS API (v0.1.1)
+# Choose a DaxParse-RS API (v0.3.0)
 
-[Install](../README.md#install-v011) · [Run the cookbook](../examples/cookbook/README.md) ·
-[Syntax compatibility](compatibility.md) · [Binding signatures](signatures.md)
+[Install](../README.md#install-v030) · [v0.1.1 cookbook](../examples/cookbook/README.md) ·
+[Syntax compatibility](compatibility.md) · [Binding signatures](source-signatures.md)
 
-This guide describes the released packages except for the explicitly marked
-[source-build diagnostics](#diagnostic-details-unreleased). For unreleased
-features see [documents](documents.md) and [local analysis](analysis.md).
+See [documents](documents.md), [local analysis](analysis.md) and
+[editor assistance](editor.md) for revision-bound operations.
 
 Choose **Rust** to walk or transform a complete syntax tree, **TypeScript**
 for a browser or Node editor, or **Python** to check a column of formulas.
@@ -15,12 +14,12 @@ names exist in a model.
 | Task | [Rust](#rust) | [TypeScript and JavaScript](#typescript-and-javascript) | [Python](#python) |
 |---|---|---|---|
 | Check syntax | `validate_into` | `validate` (boolean), `parse` (report) | `validate` (report) |
-| Inspect tokens | `lex`, `lex_into`, trivia | `lex`, `syntaxFacts` | Not exposed |
+| Inspect tokens | `lex`, `lex_into`, trivia | `lex`, `syntaxFacts`, `doc.tokenAt` | `doc.token_at` |
 | List names and function calls | `ReducedReferences::extract` or `ParseArena::references` | `references`, `doc.references()` | `extract_references` |
-| Navigate syntax | Full CST, parents, children and typed views | `doc.nodeAtUtf16`, `doc.syntaxFacts`, `doc.precedingDirective` (point lookups only) | Not exposed |
+| Navigate syntax | Full CST, parents, children and typed views | `doc.root.walk`, `doc.nodeAtUtf16` | `doc.root.walk` |
 | Edit source | `TextEdit`, `apply_edits`, `PatchMap` | `applyEdits`, `doc.applyEdits` | `apply_edits`, `rename_references` |
-| Reuse across revisions | `ParseArena`, `apply_edits_and_parse_into` | `DaxDocument` | No document handle |
-| Process Arrow columns | No built-in adapter | No built-in adapter | Four `_arrow` operations; usable in PySpark |
+| Reuse across revisions | `Document`, `ParseArena`, `apply_edits_and_parse_into` | `DaxDocument` | `Document` |
+| Process Arrow columns | No built-in adapter | No built-in adapter | Five `_arrow` operations including `analyze_arrow` |
 
 ## Shared terms
 
@@ -50,14 +49,11 @@ before relying on results from recovered input.
 
 ## Rust
 
-After [unpacking the crate](../examples/cookbook/README.md#setup), run from the repository root:
+From the v0.3.0 checkout or [extracted crate](releases.md#consume-the-downloads), run:
 
 ```sh
-cargo doc --manifest-path examples/cookbook/Cargo.toml --locked -p dax-core --open
+cargo doc --locked -p dax-core --no-deps --open
 ```
-
-This generates the searchable public rustdoc from the **released crate**.
-For the checked-out workspace instead, run `cargo doc -p dax-core --no-deps --open`.
 
 | Entry point | Result and lifetime |
 |---|---|
@@ -75,7 +71,7 @@ See [core](../README.md#core) and [rewrite details](../README.md#rewriting-and-e
 
 ## TypeScript and JavaScript
 
-[Generated declarations](signatures.md#typescript) · [WASM package](../packages/dax-wasm/README.md)
+[Generated declarations](source-signatures.md#typescript) · [WASM package](../packages/dax-wasm/README.md)
 
 Import from `@daxparse/wasm` and `await init()` once before use. Node ESM
 reads the packaged binary. In a browser, keep it relative to the module
@@ -101,7 +97,7 @@ escape names and values. `stripComments` adds no spaces; tokens can fuse.
 
 ## Python
 
-[Wheel type stubs](signatures.md#python) · [Python package](../crates/dax-py/README.md)
+[Wheel type stubs](source-signatures.md#python) · [Python package](../crates/dax-py/README.md)
 
 Import `dax_parse`. `validate` returns a dict with `valid`, `error_count`,
 `warning_count` and `diagnostics`. `extract_references` returns a list of
@@ -124,16 +120,17 @@ give arrays; column streams give `ChunkedArray`. Nulls stay null. Invalid
 syntax is report data for validation, but a failed transformation aborts
 the batch. Validate and separate invalid rows before renaming.
 
-## Diagnostic details (unreleased)
+<a id="diagnostic-details-unreleased"></a>
 
-Build the current checkout, not the v0.1.1 tag. The [source signatures](source-signatures.md)
-include the following additions; the [released signatures](signatures.md) do not.
+## Diagnostic details
+
+These helpers are included in v0.3.0, not the [v0.1.1 cookbook packages](signatures.md).
 
 | API | Example and result |
 |---|---|
 | Rust | Iterate `DiagCode::ALL` in catalog order. Use `as_str()` for wire codes and `default_message()` for English text. |
-| [JavaScript](../packages/dax-wasm/README.md#diagnostic-details-source-build-unreleased) | After `init()`, call `diagnosticCatalog()` or `formatDiagnostics(source, parse(source).diagnostics, { includeExcerpt: true })`. |
-| [Python](../crates/dax-py/README.md#diagnostic-details-source-build-unreleased) | Call `diagnostic_catalog()` or `format_diagnostics(source, validate(source)["diagnostics"], include_excerpt=True)`. |
+| [JavaScript](../packages/dax-wasm/README.md#diagnostic-details) | After `init()`, call `diagnosticCatalog()` or `formatDiagnostics(source, parse(source).diagnostics, { includeExcerpt: true })`. |
+| [Python](../crates/dax-py/README.md#diagnostic-details) | Call `diagnostic_catalog()` or `format_diagnostics(source, validate(source)["diagnostics"], include_excerpt=True)`. |
 
 Use the exact source revision that produced the diagnostics. The formatters
 preserve order and spans, adding messages, one-based line and UTF-16 column
