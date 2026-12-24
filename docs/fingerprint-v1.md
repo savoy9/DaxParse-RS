@@ -1,7 +1,8 @@
 # DAX structural fingerprints, version 1
 
 This is the normative contract for [#6](https://github.com/savoy9/DaxParse-RS/issues/6),
-not a shipped API. The [shared vectors](../fixtures/fingerprint-v1.jsonl)
+implemented in [unreleased Rust analysis](analysis.md#structural-fingerprints-rust-only).
+The [shared vectors](../fixtures/fingerprint-v1.jsonl)
 are synthetic. Rust, Python, TypeScript and Arrow must consume the same file.
 
 Two accepted documents belong to the same workload at a level **if and only
@@ -287,3 +288,45 @@ Use the same expectations for scalar and batch inputs, not regenerated
 snapshots. The four rows `event-1` through `event-4` represent four events,
 three exact texts, two valid L1 groups, one valid L2 group and one rejected
 event. Capture deduplication and representative selection are consumer work.
+
+## Rust baseline
+
+Non-normative, synthetic only. From the workspace root run
+`cargo run --release --locked -j 2 -p dax-bench --example fingerprint`.
+The CSV reports the median of five batches, throughput and one warmed
+operation's allocation calls and cumulative requested bytes (not peak RSS).
+Short expressions run separately. The queries use `TREATAS` string lists
+with a non-BMP character in each literal. At each matched UTF-16 length
+from 64 to 12,288, vary literal width and hence slot count. These cases
+are not weighted or representative workload estimates.
+
+Example run, rustc 1.100.1, x86-64 Windows, microseconds per document.
+Validate and parse reuse separate arenas. Retained measures only digest
+work on a warmed `Analysis`. Combined includes copying source, parsing a
+fresh owned `Document`, opening analysis, resolving any scopes, hashing
+and dropping the document. `open` in the CSV omits hashing and resolution.
+
+| Shape | UTF-16 | Slots | Validate | Parse | Retained L1 / L2 / both | Combined L1 / L2 / both |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Expression | 3 | 2 | 0.05 | 0.07 | 0.21 / 0.21 / 0.29 | 0.73 / 0.69 / 0.78 |
+| Expression with VAR | 29 | 1 | 0.21 | 0.31 | 0.75 / 0.73 / 1.01 | 2.68 / 2.71 / 2.80 |
+| Narrow | 896 | 109 | 3.90 | 4.34 | 5.82 / 5.02 / 7.77 | 12.26 / 10.59 / 13.54 |
+| Wide | 896 | 6 | 0.41 | 0.50 | 0.86 / 0.76 / 1.14 | 2.32 / 1.83 / 2.23 |
+| Narrow | 1,792 | 221 | 8.79 | 10.43 | 12.76 / 10.56 / 14.81 | 23.54 / 21.56 / 29.75 |
+| Wide | 1,792 | 13 | 0.69 | 0.81 | 1.19 / 1.38 / 1.54 | 2.78 / 3.03 / 3.86 |
+| Narrow | 3,584 | 445 | 15.24 | 16.95 | 22.04 / 18.80 / 28.97 | 44.35 / 42.50 / 50.59 |
+| Wide | 3,584 | 27 | 1.38 | 1.38 | 2.03 / 1.58 / 2.71 | 4.69 / 5.26 / 5.14 |
+| Narrow | 12,288 | 1,533 | 62.36 | 57.57 | 76.84 / 66.88 / 100.44 | 173.34 / 149.88 / 186.62 |
+| Wide | 12,288 | 95 | 4.03 | 4.42 | 11.44 / 4.45 / 7.73 | 12.72 / 10.67 / 14.11 |
+
+At 1,792 units the retained pair processed about 67,500 narrow or 651,000
+wide queries/s. Both used zero allocations, as did warmed validation and
+parsing across these inputs. The combined pair allocated 58,106 bytes in
+18 calls and 10,058 bytes in 12 calls respectively. The retained VAR case
+allocated 192 bytes in two calls for the transient ordinal map. Small
+timing differences can reverse between samples; compare shapes, not ranks.
+
+Rejected inputs run separately, without hashing. Opening the truncated
+1,791-unit query took 11.06 microseconds; the 1,792-unit malformed query
+took 13.96. Integrated bindings, output storage and wider workload
+characterization are outside this baseline.

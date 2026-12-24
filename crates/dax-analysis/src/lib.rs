@@ -3,6 +3,8 @@
 //! join keys within a revision, never handles accepted by another analysis.
 use dax_core::{Document, NodeId, NodeKind, ParseArena, Severity, TextSpan, TokenKind, TokenState};
 use std::sync::OnceLock;
+mod fingerprint;
+pub use fingerprint::{Fingerprint, FingerprintError, FingerprintMode, Fingerprints};
 mod graph;
 mod metrics;
 pub use metrics::Metrics;
@@ -16,6 +18,17 @@ pub use scope::{Declaration, Occurrence};
 pub enum InputError<'a> {
     Empty,
     Invalid(&'a [dax_core::Diagnostic]),
+}
+
+impl InputError<'_> {
+    /// A parser or lexer limit rejected the revision. Keep all the original
+    /// diagnostics, including any other syntax errors, in `Invalid`.
+    pub fn is_limit_exceeded(&self) -> bool {
+        use dax_core::DiagCode::*;
+        matches!(self, Self::Invalid(ds) if ds.iter().any(|d| matches!(
+            d.code, CandidateLengthExceeded | ElementCountExceeded | MaximumNestingDepthExceeded
+        )))
+    }
 }
 
 impl std::fmt::Display for InputError<'_> {
@@ -192,6 +205,22 @@ pub mod bindings {
 mod tests {
     use super::*;
     use dax_core::{ParseOptions, SourceKind};
+
+    #[test]
+    fn fingerprinting_shares_only_lexical_work() {
+        use FingerprintMode::*;
+        let doc = Document::parse("ROW(\"N\", 1)".into(), Default::default()).unwrap();
+        let a = Analysis::new(&doc).unwrap();
+        a.fingerprints(Digest, Digest).unwrap();
+        assert!(a.cache.scope.get().is_none());
+        let doc = Document::parse("VAR x=1 RETURN x".into(), Default::default()).unwrap();
+        let a = Analysis::new(&doc).unwrap();
+        a.fingerprints(Digest, Digest).unwrap();
+        assert!(a.cache.scope.get().is_some());
+        assert!(a.cache.graph.get().is_none() && a.cache.metrics.get().is_none());
+        drop(a);
+        assert!(Analysis::new(&doc).unwrap().cache.scope.get().is_none());
+    }
 
     #[test]
     fn costs_are_independent() {

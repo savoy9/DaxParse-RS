@@ -7,6 +7,10 @@ publish = false
 
 [dependencies]
 dax-core = { path = "../dax-core", features = ["_bindings"] }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+
+[dev-dependencies]
+serde_json = "1"
 
 [features]
 _bindings = []
