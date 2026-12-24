@@ -115,8 +115,10 @@ every event, and inspect representatives separately. For exact grouping,
 verify all candidate matches with complete canonical bytes in the same
 version, level and source kind. See the [worked example](../examples/fingerprints.py).
 
-**Short and stress controls.** Single shapes, not weighted. Native and
-Arrow L2 include parsing. Latencies in us/row, p50 / p95.
+**Short and stress controls.** Single shapes, not weighted. Native
+**Retained L2** reuses a warmed analysis and excludes parsing. Native
+**Open + L2** and **Arrow L2** both include parsing. Latencies in us/row,
+p50 / p95.
 
 | Shape | UTF-16 | Slots | Retained L2 | Open + L2 | Arrow L2 |
 | --- | ---: | ---: | ---: | ---: | ---: |
