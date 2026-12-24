@@ -63,7 +63,7 @@ There is no subtree, foreign handle or null input to this operation.
 distinguishes parser/lexer limits without losing diagnostics. Selecting
 `Skip` twice returns `FingerprintError::NoLevels`. Unsupported syntax or
 encoding limits return `UnsupportedSyntax` or `LimitExceeded`, never partial
-keys. See the [synthetic baseline](fingerprint-v1.md#rust-baseline).
+keys. See [measured costs and output selection](fingerprint-costs.md).
 
 ### Literal inspection
 
@@ -178,6 +178,14 @@ groups, one L2 group and one unclassified event. Deduplicate exact sources
 within a source kind and parse configuration, join back to **every** event,
 and explode literal details separately from execution metrics. The first
 valid event by ID supplies the representative template here, not the digest.
+
+For workload grouping start with `["l2"]` (`Skip, Digest` in Rust). Add
+`"l1"` in the **same** request when tracking normalized variants. Persist
+context and diagnostics. Fetch templates and literals only for chosen
+representatives or detail rows. For exact grouping, compare canonical bytes
+for **all distinct captures** in a candidate group, not just its representative.
+The [cost study](fingerprint-costs.md) explains why the two levels and
+variable-size products remain independently selectable.
 
 ## Identities and uses
 
