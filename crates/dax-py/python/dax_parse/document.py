@@ -239,5 +239,9 @@ class _Analysis:
     def metrics(self):
         return self._doc._handle.metrics(self._revision)
 
+    def fingerprints(self, fields=("l1", "l2")):
+        """Select workload keys and inspection facts from this revision."""
+        return self._doc._handle.fingerprints(self._revision, list(_items(fields)))
+
     def traverse(self, root, direction="above"):
         return self._doc._handle.traverse(self._revision, self._key(root), direction)

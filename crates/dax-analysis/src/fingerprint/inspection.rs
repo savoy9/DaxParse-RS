@@ -80,13 +80,24 @@ impl<'a> Analysis<'a> {
         parameterized: FingerprintMode,
         mode: LiteralMode,
     ) -> Result<LiteralInspection<'a>, FingerprintError> {
-        let source = self.doc.source();
+        self.input().inspect(normalized, parameterized, mode)
+    }
+}
+
+impl<'a> super::Input<'a, '_> {
+    pub(crate) fn inspect(
+        &self,
+        normalized: FingerprintMode,
+        parameterized: FingerprintMode,
+        mode: LiteralMode,
+    ) -> Result<LiteralInspection<'a>, FingerprintError> {
+        let source = self.source;
         let mut out = Inspector {
             inventory: (mode != LiteralMode::Template).then(Vec::new),
             renderer: if mode == LiteralMode::Inventory {
                 None
             } else {
-                Some(Renderer::new(self.doc.arena(), source)?)
+                Some(Renderer::new(self.tree, source)?)
             },
             slots: 0,
         };

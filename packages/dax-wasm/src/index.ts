@@ -211,7 +211,7 @@ function checked<T>(operation: () => T): T {
     try { return operation(); } catch (error) {
         if (typeof error === 'string') throw coded(new RangeError(error),
             error === 'overlapping edits' ? 'Conflict' :
-            ['UnsupportedSplice', 'InvalidOptions', 'LimitExceeded'].includes(error) ? error : 'InvalidRange');
+            ['UnsupportedSplice', 'UnsupportedSyntax', 'InvalidOptions', 'LimitExceeded'].includes(error) ? error : 'InvalidRange');
         throw error;
     }
 }
@@ -590,6 +590,72 @@ function readGraph(w: Uint32Array): Graph {
     return {edges, cycles, reachable, maxChain: w[3] === 0xffffffff ? undefined : w[3]};
 }
 
+const fingerprintFields = ['l1', 'l2', 'l1Canonical', 'l2Canonical', 'literals', 'template'] as const;
+export type FingerprintField = typeof fingerprintFields[number];
+const roles = ['Value', 'OutputName', 'SortDirection', 'Uncertain'] as const;
+const sides = [undefined, 'Unary', 'Left', 'Right'] as const;
+export interface LiteralFact extends Span {
+    slot?: number;
+    category: string;
+    spelling: string;
+    value: string;
+    role: typeof roles[number];
+    operator?: string;
+    side?: typeof sides[number];
+    callStart?: number;
+    callLength?: number;
+    argument?: number;
+}
+export interface Fingerprints {
+    version: number;
+    sourceKind: SourceKind;
+    l1?: Uint8Array;
+    l2?: Uint8Array;
+    l1Canonical?: Uint8Array;
+    l2Canonical?: Uint8Array;
+    literals?: LiteralFact[];
+    template?: string;
+    /** UTF-16 spans in template, indexed by L2 slot. */
+    placeholders?: Span[];
+}
+
+function readFingerprints(w: Uint32Array, mask: number, sourceKind: SourceKind): Fingerprints {
+    let i = header, cursor = 0;
+    const out: Fingerprints = {version: w[i++], sourceKind};
+    function binary() {
+        const length = w[i++];
+        const bytes = new Uint8Array(w.buffer, w.byteOffset + i * 4, length).slice();
+        i += Math.ceil(length / 4);
+        return bytes;
+    }
+    if (mask & 1) out.l1 = binary();
+    if (mask & 4) out.l1Canonical = binary();
+    if (mask & 2) out.l2 = binary();
+    if (mask & 8) out.l2Canonical = binary();
+    const strings = payload(w);
+    if (mask & 16) {
+        out.literals = [];
+        for (let n = w[i++]; n > 0; n--, i += 14) {
+            const slot = w[i+6], argument = w[i+13], call = argument !== 0xffffffff;
+            out.literals.push({
+                start: w[i], length: w[i+1], spelling: strings.slice(cursor, w[i+2]),
+                value: strings.slice(w[i+2], w[i+3]), category: label(w[i+4], w[i+5]),
+                slot: slot === 0xffffffff ? undefined : slot, role: roles[w[i+7]],
+                operator: w[i+9] ? label(w[i+8], w[i+9]) : undefined, side: sides[w[i+10]],
+                callStart: call ? w[i+11] : undefined, callLength: call ? w[i+12] : undefined,
+                argument: call ? argument : undefined,
+            });
+            cursor = w[i+3];
+        }
+    }
+    if (mask & 32) {
+        out.template = strings.slice(cursor);
+        out.placeholders = [];
+        for (; i < w[0]; i += 2) out.placeholders.push({start: w[i], length: w[i+1]});
+    }
+    return out;
+}
+
 class Analysis {
     readonly #doc: DaxDocument;
     readonly #revision: number;
@@ -602,6 +668,21 @@ class Analysis {
         return native(this.#doc);
     }
     release(): void { this.#handle.release_analysis(); }
+    fingerprints(fields: readonly FingerprintField[] = ['l1', 'l2']): Fingerprints {
+        if (!Array.isArray(fields) || !fields.length) {
+            throw coded(new TypeError('Expected fingerprint fields'), 'InvalidOptions');
+        }
+        let mask = 0;
+        for (const field of fields) {
+            const index = fingerprintFields.indexOf(field);
+            if (index < 0 || (mask & (1 << index))) {
+                throw coded(new RangeError('Invalid or duplicate fingerprint field'), 'InvalidOptions');
+            }
+            mask |= 1 << index;
+        }
+        const sourceKind = this.#doc.options.sourceKind;
+        return readFingerprints(reply(checked(() => this.#handle.fingerprints(mask))), mask, sourceKind);
+    }
     declarations(): Declaration[] {
         const w = reply(this.#handle.declarations());
         return analysisRows(w, 8, i => ({kind: label(w[i], w[i+1]), id: w[i+2], shadowed: w[i+3] || undefined}));
