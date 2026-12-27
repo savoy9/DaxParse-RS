@@ -81,6 +81,41 @@ def test_detached_inspection_and_revision():
     assert out["placeholders"] == [dict(start=28, length=3)]
 
 
+@pytest.mark.parametrize("fields", ["l2", None])
+def test_fingerprints_check_revision_before_selector_validation(fields):
+    doc = dax.Document("1")
+    analysis = doc.analysis()
+    with pytest.raises(ValueError) as error:
+        analysis.fingerprints(fields)
+    assert error.value.code == "InvalidInput"
+
+    doc.update("2")
+    with pytest.raises(dax.DocumentError, match="StaleRevision"):
+        analysis.fingerprints(fields)
+
+
+def test_stale_fingerprints_leave_selector_iterator_untouched():
+    doc = dax.Document("1")
+    analysis = doc.analysis()
+    fields = iter(["l2"])
+    doc.update("2")
+    with pytest.raises(dax.DocumentError, match="StaleRevision"):
+        analysis.fingerprints(fields)
+    assert doc.analysis().fingerprints(fields) == doc.analysis().fingerprints(["l2"])
+
+
+def test_fingerprints_recheck_revision_after_selector_iteration():
+    doc = dax.Document("1")
+    analysis = doc.analysis()
+
+    def fields():
+        yield "l2"
+        doc.update("2")
+
+    with pytest.raises(dax.DocumentError, match="StaleRevision"):
+        analysis.fingerprints(fields())
+
+
 def test_arrow_matches_scalar_vectors_and_diagnostics():
     import pyarrow as pa
 

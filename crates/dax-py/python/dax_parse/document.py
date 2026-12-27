@@ -241,6 +241,8 @@ class _Analysis:
 
     def fingerprints(self, fields=("l1", "l2")):
         """Select workload keys and inspection facts from this revision."""
+        if self._revision != self._doc.revision:
+            raise DocumentError("StaleRevision")
         return self._doc._handle.fingerprints(self._revision, list(_items(fields)))
 
     def traverse(self, root, direction="above"):
