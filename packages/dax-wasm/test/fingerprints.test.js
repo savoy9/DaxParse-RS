@@ -65,13 +65,39 @@ test('inspection uses UTF-16 ranges and owns its bytes after edits and disposal'
     assert.deepEqual(out.placeholders, [{start: out.template.lastIndexOf('@p1'), length: 3}]);
     a.release();
     assert.deepEqual(a.fingerprints(['template']).placeholders, out.placeholders);
-    for (const bad of [[], 'l1', ['bad'], ['l1', 'l1']]) {
-        assert.throws(() => a.fingerprints(bad), {code: 'InvalidOptions'});
-    }
     doc.update('1');
     assert.throws(() => a.fingerprints(), {code: 'StaleRevision'});
     doc.analysis().fingerprints(fields);
     doc.free();
     assert.throws(() => a.fingerprints(), {code: 'Disposed'});
     assert.deepEqual(out.l2Canonical, saved);
+});
+
+test('fingerprint selector errors apply only to live analyses', () => {
+    const doc = new DaxDocument('1'), a = doc.analysis();
+    const invalid = [[], 'l1', ['bad'], ['l1', 'l1']];
+    function check(code) {
+        for (const bad of invalid) assert.throws(() => a.fingerprints(bad), {code});
+    }
+    check('InvalidOptions');
+    doc.update('2');
+    check('StaleRevision');
+    doc.free();
+    check('Disposed');
+});
+
+test('fingerprints recheck the analysis after selector iteration', () => {
+    for (const [code, invalidate] of [
+        ['StaleRevision', doc => doc.update('2')],
+        ['Disposed', doc => doc.free()],
+    ]) {
+        const doc = new DaxDocument('1'), a = doc.analysis();
+        const selectors = ['l1'];
+        selectors[Symbol.iterator] = function* () {
+            yield 'l1';
+            invalidate(doc);
+        };
+        assert.throws(() => a.fingerprints(selectors), {code});
+        doc.free();
+    }
 });

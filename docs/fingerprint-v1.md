@@ -335,6 +335,10 @@ and dropping the document. `open` in the CSV omits hashing and resolution.
 | Narrow | 12,288 | 1,533 | 62.36 | 57.57 | 76.84 / 66.88 / 100.44 | 173.34 / 149.88 / 186.62 |
 | Wide | 12,288 | 95 | 4.03 | 4.42 | 11.44 / 4.45 / 7.73 | 12.72 / 10.67 / 14.11 |
 
+**Preliminary:** The wide `TREATAS` row at 12,288 UTF-16 units used only
+32 iterations per batch. Retained L1 alone took 11.44 µs versus 7.73 µs
+for both levels. Exclude this row from output-selection cost comparisons.
+
 At 1,792 units the retained pair processed about 67,500 narrow or 651,000
 wide queries/s. Both used zero allocations, as did warmed validation and
 parsing across these inputs. The combined pair allocated 58,106 bytes in
