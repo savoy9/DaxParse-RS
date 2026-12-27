@@ -133,10 +133,11 @@ final unpaired label is retained. Protect the label, not the value.
 
 * `SELECTCOLUMNS`: skip table 0. At each step consume a column alone
   (implicit name) or a label pair (explicit name). Anything else is uncertain.
-* `SUMMARIZE` and `GROUPBY`: skip table 0. `SUMMARIZECOLUMNS`: start at 0.
-  Skip the initial run of supplied nonliteral arguments (grouping and/or
-  filters), then consume label pairs only. An omission in the prefix or
-  anything other than a direct string at a label position is uncertain.
+* `GROUPBY`, `SUMMARIZE` and `SUMMARIZECOLUMNS`: first consume only the
+  prefix specified below. Then consume label pairs only. At any expected
+  label, an omission or anything other than a direct string makes the
+  remaining suffix uncertain. Never skip an unrecognized argument to find
+  a later label or resume the prefix after a label pair.
 * `ROLLUPADDISSUBTOTAL`: a group key is a column or a recognized bare
   `ROLLUPGROUP(...)` (same callee exclusion rule). Consume repeated
   `key, direct-string-name` pairs with an optional filter before each pair
@@ -145,6 +146,17 @@ final unpaired label is retained. Protect the label, not the value.
   pair at the current position; otherwise consume one filter and try a
   pair immediately after it. A sole remaining filter ends the scan. If
   neither pattern fits, the remainder is uncertain. Protect each name.
+
+| Callee | Grouping and filter prefix (after removing redundant grouping) |
+| --- | --- |
+| [GROUPBY](https://learn.microsoft.com/en-us/dax/groupby-function-dax) | Skip table slot 0. Consume zero or more consecutive columns only. |
+| [SUMMARIZE](https://learn.microsoft.com/en-us/dax/summarize-function-dax) | Skip table slot 0. Consume zero or more consecutive columns, then at most one recognized bare [ROLLUP](https://learn.microsoft.com/en-us/dax/rollup-function-dax) call. Apply the same callee exclusions as above: dotted, local and ambiguously local calls do not qualify. Test the callee, not the types of its arguments. |
+| [SUMMARIZECOLUMNS](https://learn.microsoft.com/en-us/dax/summarizecolumns-function-dax) | Start at 0. Consume the initial run of supplied nonliteral arguments as possible grouping or table-filter expressions. Do not infer their result types. |
+
+For example, `GROUPBY(T,[C],F(),"v","A",1)` stops at `F()`. The strings
+and `1` are all retained, so changing `"A"` to `"B"` changes L2. In
+`SUMMARIZECOLUMNS(T[C],F(7),"v","A")`, `F(7)` is a possible filter:
+`"v"` is a label, while `7` and `"A"` are ordinary.
 
 Everything else is ordinary, including `FORMAT` format/locale strings,
 counts, offsets, ranking values, delimiters and `TREATAS` elements. Number
