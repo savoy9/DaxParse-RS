@@ -109,18 +109,14 @@ impl Analysis<'_> {
                     N::ArgumentList if streams.l2.is_some() => {
                         let call = tree.nodes[id.index()].parent.ok_or(UnsupportedSyntax)?;
                         let callee = tree.callee(call).ok_or(UnsupportedSyntax)?;
-                        if tree.nodes[callee.index()].kind == N::IdentifierName {
-                            let span = tree.trimmed_span(callee);
-                            let local = bindings
-                                .as_ref()
-                                .and_then(|b| b.at(span.start))
-                                .is_some_and(|r| r.target.is_some() || r.ambiguous);
-                            if !local {
-                                roles.enter(tree, id, span.text(source));
-                            }
+                        if let Some(name) = builtin_name(tree, callee, source, bindings.as_ref()) {
+                            roles.enter(tree, id, name);
                         }
                     }
-                    N::Argument | N::OmittedArgument => roles.argument(tree, id),
+                    N::Argument | N::OmittedArgument => roles.argument(tree, id, |callee| {
+                        builtin_name(tree, callee, source, bindings.as_ref())
+                            .is_some_and(|name| name.eq_ignore_ascii_case("ROLLUP"))
+                    }),
                     _ => {}
                 }
                 if let Some(tag) = node_tag(kind)? {
@@ -189,6 +185,22 @@ impl Analysis<'_> {
         }
         Ok(())
     }
+}
+
+fn builtin_name<'a>(
+    tree: &ParseArena,
+    callee: NodeId,
+    source: &'a str,
+    bindings: Option<&Bindings<'_>>,
+) -> Option<&'a str> {
+    if tree.nodes[callee.index()].kind != N::IdentifierName {
+        return None;
+    }
+    let span = tree.trimmed_span(callee);
+    let local = bindings
+        .and_then(|b| b.at(span.start))
+        .is_some_and(|r| r.target.is_some() || r.ambiguous);
+    (!local).then(|| span.text(source))
 }
 
 fn declaration_name(tree: &ParseArena, parent: NodeId, token: TokenId) -> bool {

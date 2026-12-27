@@ -6,7 +6,9 @@ enum Rule {
     Alternating(usize),
     Rank,
     Select,
-    Groups,
+    GroupBy,
+    Summarize,
+    SummarizeColumns,
     Labels,
     Retain,
 }
@@ -66,8 +68,12 @@ impl Roles {
             }
         } else if is("SELECTCOLUMNS") {
             Select
-        } else if is("SUMMARIZE") || is("GROUPBY") || is("SUMMARIZECOLUMNS") {
-            Groups
+        } else if is("GROUPBY") {
+            GroupBy
+        } else if is("SUMMARIZE") {
+            Summarize
+        } else if is("SUMMARIZECOLUMNS") {
+            SummarizeColumns
         } else if is("ROLLUPADDISSUBTOTAL") {
             // Keys and filters cannot be direct literals. Every direct literal
             // is therefore either a subtotal name or in the uncertain suffix.
@@ -75,7 +81,7 @@ impl Roles {
         } else {
             return;
         };
-        let skip_table = matches!(rule, Select | Groups) && !is("SUMMARIZECOLUMNS");
+        let skip_table = matches!(rule, Select | GroupBy | Summarize);
         if let Some(outer) = self.current.replace(Scan {
             list,
             rule,
@@ -86,7 +92,12 @@ impl Roles {
         }
     }
 
-    pub(super) fn argument(&mut self, tree: &ParseArena, id: NodeId) {
+    pub(super) fn argument(
+        &mut self,
+        tree: &ParseArena,
+        id: NodeId,
+        is_rollup: impl FnOnce(NodeId) -> bool,
+    ) {
         let Some(scan) = &mut self.current else {
             return;
         };
@@ -94,7 +105,7 @@ impl Roles {
             return;
         }
         let expr = tree.expression(id).map(|n| direct(tree, n));
-        if scan.retain(tree, expr) {
+        if scan.retain(tree, expr, is_rollup) {
             self.protected = expr.filter(|n| tree.nodes[n.index()].kind == N::LiteralExpression);
         }
     }
@@ -111,7 +122,12 @@ impl Roles {
 }
 
 impl Scan {
-    fn retain(&mut self, tree: &ParseArena, expr: Option<NodeId>) -> bool {
+    fn retain(
+        &mut self,
+        tree: &ParseArena,
+        expr: Option<NodeId>,
+        is_rollup: impl FnOnce(NodeId) -> bool,
+    ) -> bool {
         use Rule::*;
         let i = self.position;
         self.position += 1;
@@ -123,7 +139,7 @@ impl Scan {
             Alternating(start) => return i >= start && (i - start).is_multiple_of(2),
             Rank => return i == 3,
             Retain => return true,
-            Select
+            Select | GroupBy | Summarize
                 if matches!(
                     kind,
                     Some(N::BracketedName | N::QualifiedName | N::VariationExpression)
@@ -131,8 +147,14 @@ impl Scan {
             {
                 return false;
             }
-            Groups if kind.is_some() && kind != Some(N::LiteralExpression) => return false,
-            Groups => self.rule = Labels,
+            Summarize if expr.and_then(|id| tree.callee(id)).is_some_and(is_rollup) => {
+                self.rule = Labels;
+                return false;
+            }
+            SummarizeColumns if kind.is_some() && kind != Some(N::LiteralExpression) => {
+                return false;
+            }
+            GroupBy | Summarize | SummarizeColumns => self.rule = Labels,
             Select | Labels => {}
         }
         if let Some(id) = expr
