@@ -669,6 +669,8 @@ class Analysis {
     }
     release(): void { this.#handle.release_analysis(); }
     fingerprints(fields: readonly FingerprintField[] = ['l1', 'l2']): Fingerprints {
+        // Reject invalid handles first, then recheck before WASM because iteration can edit or free the document.
+        this.#handle;
         if (!Array.isArray(fields) || !fields.length) {
             throw coded(new TypeError('Expected fingerprint fields'), 'InvalidOptions');
         }
