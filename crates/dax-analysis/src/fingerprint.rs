@@ -124,10 +124,10 @@ impl<'a> Analysis<'a> {
                         roles.enter(tree, id, span, name, inventory);
                     }
                     N::Argument | N::OmittedArgument if classify => {
-                        roles.argument(tree, id, |call| {
+                        roles.argument(tree, id, |call, expected| {
                             callee(tree, call, source, bindings.as_ref())
                                 .and_then(|(_, name)| name)
-                                .is_some_and(|s| s.eq_ignore_ascii_case("ROLLUPGROUP"))
+                                .is_some_and(|name| name.eq_ignore_ascii_case(expected))
                         });
                     }
                     _ => {}

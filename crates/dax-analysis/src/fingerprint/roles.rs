@@ -8,7 +8,9 @@ enum Rule {
     Alternating(usize, LiteralRole),
     Rank,
     Select,
-    Groups,
+    GroupBy,
+    Summarize,
+    SummarizeColumns,
     Labels,
     Rollup { prefix: u8, key: bool },
     Retain,
@@ -79,8 +81,12 @@ impl Roles {
             }
         } else if is("SELECTCOLUMNS") {
             Select
-        } else if is("SUMMARIZE") || is("GROUPBY") || is("SUMMARIZECOLUMNS") {
-            Groups
+        } else if is("GROUPBY") {
+            GroupBy
+        } else if is("SUMMARIZE") {
+            Summarize
+        } else if is("SUMMARIZECOLUMNS") {
+            SummarizeColumns
         } else if is("ROLLUPADDISSUBTOTAL") {
             if inventory {
                 Rollup {
@@ -95,7 +101,7 @@ impl Roles {
         } else {
             return;
         };
-        let skip_table = matches!(rule, Select | Groups) && !is("SUMMARIZECOLUMNS");
+        let skip_table = matches!(rule, Select | GroupBy | Summarize);
         if let Some(outer) = self.current.replace(Scan {
             list,
             callee,
@@ -111,7 +117,7 @@ impl Roles {
         &mut self,
         tree: &ParseArena,
         id: NodeId,
-        is_group: impl Fn(NodeId) -> bool,
+        is_builtin: impl Fn(NodeId, &str) -> bool,
     ) {
         let Some(scan) = &mut self.current else {
             return;
@@ -123,7 +129,7 @@ impl Roles {
         scan.position += 1;
         if !matches!(scan.rule, Rule::Generic) {
             let expr = tree.expression(id).map(|n| direct(tree, n));
-            let role = scan.role(tree, expr, i, is_group);
+            let role = scan.role(tree, expr, i, is_builtin);
             if role != LiteralRole::Value {
                 self.protected = expr.map(|n| (n, role));
             }
@@ -155,7 +161,7 @@ impl Scan {
         tree: &ParseArena,
         expr: Option<NodeId>,
         i: usize,
-        is_group: impl Fn(NodeId) -> bool,
+        is_builtin: impl Fn(NodeId, &str) -> bool,
     ) -> LiteralRole {
         use LiteralRole::*;
         use Rule::*;
@@ -174,6 +180,7 @@ impl Scan {
                         == K::StringLiteralToken
             })
         };
+        let calls = |name| expr.is_some_and(|id| is_builtin(id, name));
         match self.rule {
             Generic => return Value,
             Alternating(start, role) => {
@@ -198,16 +205,21 @@ impl Scan {
                 }
                 if *prefix < 2 && kind != Some(N::LiteralExpression) {
                     *prefix += 1;
-                    *key =
-                        column || (kind == Some(N::CallExpression) && expr.is_some_and(is_group));
+                    *key = column || calls("ROLLUPGROUP");
                     return Value;
                 }
                 self.rule = Retain;
                 return Uncertain;
             }
-            Select if column => return Value,
-            Groups if kind.is_some() && kind != Some(N::LiteralExpression) => return Value,
-            Groups => self.rule = Labels,
+            Select | GroupBy | Summarize if column => return Value,
+            Summarize if calls("ROLLUP") => {
+                self.rule = Labels;
+                return Value;
+            }
+            SummarizeColumns if kind.is_some() && kind != Some(N::LiteralExpression) => {
+                return Value;
+            }
+            GroupBy | Summarize | SummarizeColumns => self.rule = Labels,
             Select | Labels => {}
         }
         if string() {
