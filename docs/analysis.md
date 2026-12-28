@@ -9,6 +9,7 @@ No model or engine is involved. This is not in the v0.1.1 archives.
 | --- | --- | --- |
 | Open | `let a = Analysis::new(&doc)?;` | `a = doc.analysis()` / `const a = doc.analysis()` |
 | Measure syntax | `a.metrics()` | `a.metrics()` |
+| Group workloads | `a.fingerprints(Digest, Digest)?` | Not exposed |
 | Inspect a destination | `a.visible(*call)?` | `a.visible(call)` |
 | Inspect the document | `a.graph()` | `a.graph()` |
 | Follow one result | `a.traverse(*evaluation, Direction::Above)?` | `a.traverse(evaluation)` |
@@ -33,6 +34,35 @@ and semantic errors do not block analysis. Continue using
 ordering, argument slots and comment trivia. A `TOPN` call is not evidence
 of paging. For raw inventories without a document, keep using
 `ReducedReferences`, `extract_references` or `references`.
+
+## Structural fingerprints (Rust only)
+
+On a validated `Analysis`, import `dax_analysis::FingerprintMode::*` and
+choose `Skip`, `Digest` or `Canonical` for each level, normalized first:
+
+```rust
+let keys = a.fingerprints(Digest, Canonical)?;
+let l1 = keys.normalized.unwrap();    // 16-byte digest, no canonical buffer
+let l2 = keys.parameterized.unwrap(); // digest plus exact canonical bytes
+```
+
+Each detached key carries `version`, `level`, `source_kind` and `digest`.
+Use the digest for probabilistic grouping. For exact equality request
+`Canonical` on both documents and compare the complete bytes at the same
+level. Absence of a buffer is not evidence of equality. These are not
+semantic cache keys or anonymized text. See the [v1 contract](fingerprint-v1.md)
+for literal exceptions, lexical identity, encoding and migration.
+
+The two levels share one walk of the retained syntax. Scopes are resolved
+on demand and shared with other analysis operations; no graph, canonical
+stream or digest is cached. Only requested byte buffers are materialized.
+Drop the analysis before editing and open a new one for the next revision.
+There is no subtree, foreign handle or null input to this operation.
+`Analysis::new` rejects the entire input as above; `InputError::is_limit_exceeded()`
+distinguishes parser/lexer limits without losing diagnostics. Selecting
+`Skip` twice returns `FingerprintError::NoLevels`. Unsupported syntax or
+encoding limits return `UnsupportedSyntax` or `LimitExceeded`, never partial
+keys. See the [synthetic baseline](fingerprint-v1.md#rust-baseline).
 
 ## Identities and uses
 
