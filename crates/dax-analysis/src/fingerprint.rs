@@ -2,7 +2,7 @@
 mod inspection;
 mod roles;
 
-use super::{Analysis, Occurrence, key};
+use super::{Analysis, Cache, Occurrence, key};
 use dax_core::{
     NodeId, NodeKind as N, ParseArena, ReferenceKind, SourceKind, TextSpan, Token, TokenId,
     TokenKind as K, TokenState,
@@ -13,7 +13,7 @@ use roles::Roles;
 use std::collections::BTreeMap;
 use xxhash_rust::xxh3::Xxh3;
 
-const VERSION: u8 = 1;
+pub(super) const VERSION: u8 = 1;
 
 /// Select each level independently. Canonical includes the digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +80,33 @@ impl<'a> Analysis<'a> {
         normalized: FingerprintMode,
         parameterized: FingerprintMode,
     ) -> Result<Fingerprints, FingerprintError> {
+        self.input().keys(normalized, parameterized)
+    }
+
+    fn input(&self) -> Input<'a, '_> {
+        Input {
+            tree: self.doc.arena(),
+            source: self.doc.source(),
+            kind: self.doc.options().source_kind,
+            cache: &self.cache,
+        }
+    }
+}
+
+// Adapters retain the same revision as separate arena, buffer and lazy cache.
+pub(super) struct Input<'a, 'c> {
+    pub(super) tree: &'a ParseArena,
+    pub(super) source: &'a str,
+    pub(super) kind: SourceKind,
+    pub(super) cache: &'c Cache,
+}
+
+impl<'a> Input<'a, '_> {
+    pub(super) fn keys(
+        &self,
+        normalized: FingerprintMode,
+        parameterized: FingerprintMode,
+    ) -> Result<Fingerprints, FingerprintError> {
         if normalized == FingerprintMode::Skip && parameterized == FingerprintMode::Skip {
             return Err(FingerprintError::NoLevels);
         }
@@ -92,7 +119,7 @@ impl<'a> Analysis<'a> {
         parameterized: FingerprintMode,
         mut inspection: Option<&mut Inspector<'a>>,
     ) -> Result<Fingerprints, FingerprintError> {
-        let kind = self.doc.options().source_kind;
+        let kind = self.kind;
         let mut streams = Streams {
             l1: Stream::new(normalized, 1, kind)?,
             l2: Stream::new(parameterized, 2, kind)?,
@@ -100,8 +127,8 @@ impl<'a> Analysis<'a> {
         let encoding = streams.l1.is_some() || streams.l2.is_some();
         let classify = streams.l2.is_some() || inspection.is_some();
         let inventory = inspection.as_ref().is_some_and(|i| i.inventory.is_some());
-        let tree = self.doc.arena();
-        let source = self.doc.source();
+        let tree = self.tree;
+        let source = self.source;
         let root = tree.root().ok_or(UnsupportedSyntax)?;
         let mut bindings = None;
         let mut roles = Roles::default();
@@ -239,10 +266,8 @@ struct Bindings<'a> {
 }
 
 impl<'a> Bindings<'a> {
-    fn new(analysis: &'a Analysis<'_>, encoding: bool) -> Self {
-        let scope = analysis
-            .cache
-            .scope(analysis.doc.arena(), analysis.doc.source());
+    fn new(input: &Input<'_, 'a>, encoding: bool) -> Self {
+        let scope = input.cache.scope(input.tree, input.source);
         // Arena IDs are bounded to 31 bits, so all declaration ordinals fit.
         let ordinals = if encoding {
             scope
@@ -255,7 +280,7 @@ impl<'a> Bindings<'a> {
         };
         Self {
             ordinals,
-            uses: analysis.occurrences(),
+            uses: input.cache.occurrences(input.tree, input.source),
         }
     }
 

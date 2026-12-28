@@ -109,7 +109,33 @@ class _Metrics(TypedDict):
     variables: int
     max_scope_depth: int
 
+class _LiteralFact(_Span):
+    slot: Optional[int]
+    category: str
+    spelling: str
+    value: str
+    role: Literal["Value", "OutputName", "SortDirection", "Uncertain"]
+    operator: Optional[str]
+    side: Optional[Literal["Left", "Right", "Unary"]]
+    call_start: Optional[int]
+    call_length: Optional[int]
+    argument: Optional[int]
+
+class _FingerprintContext(TypedDict):
+    version: int
+    source_kind: str
+
+class _Fingerprints(_FingerprintContext, total=False):
+    l1: bytes
+    l2: bytes
+    l1_canonical: bytes
+    l2_canonical: bytes
+    literals: list[_LiteralFact]
+    template: str
+    placeholders: list[_Span]
+
 class _Analysis:
+    def fingerprints(self, fields: Sequence[Literal["l1", "l2", "l1_canonical", "l2_canonical", "literals", "template"]] = ...) -> _Fingerprints: ...
     def outputs(self) -> list[_Output]: ...
     def declarations(self) -> list[_Declaration]: ...
     def occurrences(self) -> list[_Occurrence]: ...

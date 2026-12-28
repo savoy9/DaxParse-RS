@@ -9,8 +9,8 @@ No model or engine is involved. This is not in the v0.1.1 archives.
 | --- | --- | --- |
 | Open | `let a = Analysis::new(&doc)?;` | `a = doc.analysis()` / `const a = doc.analysis()` |
 | Measure syntax | `a.metrics()` | `a.metrics()` |
-| Group workloads | `a.fingerprints(Digest, Digest)?` | Not exposed |
-| Inspect literals | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | Not exposed |
+| Group workloads | `a.fingerprints(Digest, Digest)?` | `a.fingerprints()` |
+| Inspect literals | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | `a.fingerprints(["literals", "template"])` |
 | Inspect a destination | `a.visible(*call)?` | `a.visible(call)` |
 | Inspect the document | `a.graph()` | `a.graph()` |
 | Follow one result | `a.traverse(*evaluation, Direction::Above)?` | `a.traverse(evaluation)` |
@@ -36,7 +36,7 @@ ordering, argument slots and comment trivia. A `TOPN` call is not evidence
 of paging. For raw inventories without a document, keep using
 `ReducedReferences`, `extract_references` or `references`.
 
-## Structural fingerprints (Rust only)
+## Structural fingerprints
 
 On a validated `Analysis`, import `dax_analysis::FingerprintMode::*` and
 choose `Skip`, `Digest` or `Canonical` for each level, normalized first:
@@ -65,7 +65,7 @@ distinguishes parser/lexer limits without losing diagnostics. Selecting
 encoding limits return `UnsupportedSyntax` or `LimitExceeded`, never partial
 keys. See the [synthetic baseline](fingerprint-v1.md#rust-baseline).
 
-### Literal inspection (Rust only)
+### Literal inspection
 
 Use `inspect_literals` to request `LiteralMode::Inventory`, `Template` or
 `Both`. The first two arguments select L1 and L2 just as for `fingerprints`,
@@ -106,6 +106,78 @@ an empty inventory. An unrequested product is `None`.
 **Values, identifiers and templates are not anonymized.** The template is
 for inspection, not a canonical key, formatter or executable replay. Callers
 choose their own group representative.
+
+### Fingerprints in Python, TypeScript and Arrow
+
+On a live analysis, `a.fingerprints()` selects both digests. Pass a nonempty
+list of distinct fields **instead** to control which products cross the
+binding. A single operation can request both levels and inspection in one
+walk. The result includes the DAXFP `version` and `source_kind` (`sourceKind`)
+and only the requested products. Field names identify the level. Binary
+values are detached Python `bytes` or JS `Uint8Array` (compare contents, not
+object references). After an edit reopen analysis; old handles reject reads
+with `StaleRevision`, but detached results remain usable.
+
+| Python / `analyze_arrow` | TypeScript | Product |
+| --- | --- | --- |
+| `l1`, `l2` | `l1`, `l2` | 16-byte digest; Arrow fixed-size binary |
+| `l1_canonical`, `l2_canonical` | `l1Canonical`, `l2Canonical` | Complete canonical binary stream for exact comparison |
+| `literals` | `literals` | Source-ordered list of literal records, including protected literals |
+| `template` | `template` | Source-preserving text **and** a `placeholders` list indexed by slot |
+
+Literal records have `slot`, `category` (lexer token kind), `spelling`,
+`value`, `role`, `start`, `length`, `operator` (token kind), `side`,
+`call_start`, `call_length` and `argument` (`callStart`, `callLength` in
+TypeScript). Absent context or slots use nulls (`None` / `undefined`).
+All ranges here use UTF-16 code units: literal and callee spans address the
+original source; each `{start, length}` in `placeholders` addresses the
+**template**. Do not slice a Python string by UTF-16 indices:
+
+```python
+import dax_parse as dax
+
+a = dax.Document('ROW("😀", @P0 + 42)').analysis()
+out = a.fingerprints(["l2", "literals", "template"])
+span = out["placeholders"][out["literals"][1]["slot"]]
+i, n = span["start"], span["length"]
+assert out["template"].encode("utf-16-le")[2*i:2*(i+n)].decode("utf-16-le") == "@p1"
+```
+
+In Arrow, mix these selectors with other facts, e.g.
+`dax.analyze_arrow(values, ["calls", "l2", "literals"], "Query")`.
+Each non-null row is parsed once. Digests alone do not build canonical
+buffers, inventories, templates or a graph. After the requested fields,
+`template` adds `placeholders`; any fingerprint selection adds a nullable
+`fingerprint_error` string. Rejected rows retain `status` and diagnostics,
+including limit codes such as `DAXP1007`; parser limits also set
+`fingerprint_error="LimitExceeded"`. If fingerprinting itself fails,
+`UnsupportedSyntax` or `LimitExceeded` nulls the selected fingerprint
+products together, **not** other valid analysis facts or parse status.
+Scalar computation raises `DocumentError` (JS: a coded `RangeError`) with
+that code; parse rejection remains `SyntaxError` with diagnostics. Arrow
+buffer offset overflow rejects the batch; use smaller chunks. No repaired
+or text-based keys. Valid empty inventories and mappings are `[]`, not null.
+
+Each Arrow product field carries `dax.spec=DAXFP`, `dax.version=1`,
+`dax.level=1` or `2` (inspection describes L2) and `dax.source_kind`.
+Read `report.type.field("l2").metadata` **before** extracting the array.
+Persist those fields in an Arrow schema or keep the four values in a table
+manifest per key column. Spark uses `binary` for the digest and may discard
+metadata during projections or writes. The example copies metadata onto
+Spark fields; for sinks that drop it, persist the manifest separately. Never
+pool unlike contexts. Group across models or add tenant/model columns to
+group within them; neither is part of the DAX identity.
+
+Run the [Python/Arrow example](../examples/fingerprints.py) with
+`python examples/fingerprints.py` (add `--spark` with PySpark 4, pandas,
+a full Java 17 runtime and the same worker Python), or the
+[TypeScript example](../packages/dax-wasm/examples/fingerprints.ts) with
+`node --experimental-strip-types packages/dax-wasm/examples/fingerprints.ts`
+after building from source. Four executions give three exact texts, two L1
+groups, one L2 group and one unclassified event. Deduplicate exact sources
+within a source kind and parse configuration, join back to **every** event,
+and explode literal details separately from execution metrics. The first
+valid event by ID supplies the representative template here, not the digest.
 
 ## Identities and uses
 
@@ -188,8 +260,9 @@ Python and Arrow names; TypeScript uses camelCase.
 returns a struct array or chunked struct column. It always includes `status`
 and a list of `diagnostics` matching the scalar format. Select any nonempty
 combination of the structural fields, `outputs`, `declarations`, `occurrences`,
-`edges`, `cycles`, `reachable` and `max_chain`. The last four require the
-graph. Lists of facts contain structs; cycles, reachable IDs and edge sites
+`edges`, `cycles`, `reachable`, `max_chain` and the fingerprint fields above.
+Only `edges`, `cycles`, `reachable` and `max_chain` require the graph.
+Lists of facts contain structs; cycles, reachable IDs and edge sites
 are lists of integers. The input order, row count and chunk boundaries stay
 intact. `null`, `empty` and `invalid` rows have null analysis values; `valid`
 rows keep actual zeros and empty lists. Include the input row key when

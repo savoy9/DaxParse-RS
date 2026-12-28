@@ -191,6 +191,57 @@ pub mod bindings {
     }
     pub use super::cache::Cache;
 
+    pub const FINGERPRINT_VERSION: u8 = fingerprint::VERSION;
+
+    #[derive(Default, Clone, Copy)]
+    pub struct FingerprintFields {
+        pub l1: bool,
+        pub l2: bool,
+        pub l1_canonical: bool,
+        pub l2_canonical: bool,
+        pub literals: bool,
+        pub template: bool,
+    }
+
+    impl FingerprintFields {
+        /// Call only after checking the entire revision, like the other cache reads.
+        pub fn read<'a>(
+            self,
+            cache: &Cache,
+            tree: &'a ParseArena,
+            source: &'a str,
+            kind: dax_core::SourceKind,
+        ) -> Result<LiteralInspection<'a>, FingerprintError> {
+            use FingerprintMode::*;
+            let input = fingerprint::Input {
+                tree,
+                source,
+                kind,
+                cache,
+            };
+            let mode = |digest, canonical| match (digest, canonical) {
+                (_, true) => Canonical,
+                (true, false) => Digest,
+                _ => Skip,
+            };
+            let l1 = mode(self.l1, self.l1_canonical);
+            let l2 = mode(self.l2, self.l2_canonical);
+            let inspect = match (self.literals, self.template) {
+                (true, true) => LiteralMode::Both,
+                (true, false) => LiteralMode::Inventory,
+                (false, true) => LiteralMode::Template,
+                (false, false) => {
+                    return Ok(LiteralInspection {
+                        fingerprints: input.keys(l1, l2)?,
+                        inventory: None,
+                        template: None,
+                    });
+                }
+            };
+            input.inspect(l1, l2, inspect)
+        }
+    }
+
     pub fn direction(value: &str) -> Option<Direction> {
         use Direction::*;
         Some(match value {

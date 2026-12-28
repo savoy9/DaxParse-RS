@@ -98,7 +98,7 @@ def validate_arrow(array, source_kind="Expression"):
 
 
 def analyze_arrow(array, fields, source_kind="Expression"):
-    """Return status, diagnostics and selected metrics or local facts per row."""
+    """Return status, diagnostics and selected metrics, local facts or fingerprints per row."""
     if isinstance(fields, (str, bytes)):
         raise TypeError("expected a sequence of field names")
     return _map(array, _native.analyze_arrow, source_kind, list(fields))

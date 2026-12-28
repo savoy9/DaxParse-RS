@@ -1,10 +1,10 @@
 //! Append only requested facts to Arrow buffers. One arena per worker,
 //! one strict revision per non-null row; no per-row language objects.
 use super::*;
-use arrow_array::builder::ListBuilder;
+use arrow_array::builder::{BinaryBuilder, FixedSizeBinaryBuilder, ListBuilder};
 use dax_analysis::{
     InputError,
-    bindings::{Cache, check},
+    bindings::{Cache, FingerprintFields, check},
 };
 
 #[pyfunction]
@@ -12,16 +12,22 @@ pub(crate) fn analyze_arrow(
     py: Python<'_>,
     array: Column,
     source_kind: String,
-    fields: Vec<String>,
+    mut fields: Vec<String>,
 ) -> PyResult<Column> {
     if fields.is_empty() {
         return Err(PyValueError::new_err("select at least one analysis field"));
     }
+    let mut selection = FingerprintFields::default();
+    let mut fingerprints = false;
     for (i, name) in fields.iter().enumerate() {
         if fields[..i].contains(name) {
             return Err(PyValueError::new_err(format!(
                 "duplicate analysis field: {name}"
             )));
+        }
+        if fingerprint::select(&mut selection, name) {
+            fingerprints = true;
+            continue;
         }
         if !matches!(
             name.as_str(),
@@ -41,10 +47,20 @@ pub(crate) fn analyze_arrow(
             )));
         }
     }
+    if selection.template {
+        fields.push("placeholders".into());
+    }
+    if fingerprints {
+        fields.push("fingerprint_error".into());
+    }
     batch(
         py,
         array,
-        Operation::Analysis(options(&source_kind)?, &fields),
+        Operation::Analysis(
+            options(&source_kind)?,
+            &fields,
+            fingerprints.then_some(selection),
+        ),
     )
 }
 
@@ -142,6 +158,12 @@ fn append_ids(
 }
 
 enum Selected {
+    Digest(FixedSizeBinaryBuilder),
+    Canonical(BinaryBuilder),
+    Literals(Box<fingerprint::Literals>),
+    Template(StringBuilder),
+    Placeholders(Vec<i32>, Ranges),
+    Failure(StringBuilder),
     Metric(usize, Int64Builder),
     Chain(Int64Builder),
     Ids(ListBuilder<Int64Builder>),
@@ -151,6 +173,12 @@ enum Selected {
 impl Selected {
     fn new(name: &str) -> Self {
         match name {
+            "l1" | "l2" => Self::Digest(FixedSizeBinaryBuilder::new(16)),
+            "l1_canonical" | "l2_canonical" => Self::Canonical(Default::default()),
+            "literals" => Self::Literals(Box::new(fingerprint::Literals::new())),
+            "template" => Self::Template(Default::default()),
+            "placeholders" => Self::Placeholders(vec![0], Ranges::default()),
+            "fingerprint_error" => Self::Failure(Default::default()),
             "cycles" | "reachable" => Self::Ids(Default::default()),
             "max_chain" => Self::Chain(Default::default()),
             "outputs" | "declarations" | "occurrences" | "edges" => {
@@ -169,8 +197,22 @@ impl Selected {
         }
     }
 
-    fn finish(self, name: &str, nulls: Option<NullBuffer>) -> ArrayRef {
+    fn finish(
+        self,
+        name: &str,
+        nulls: Option<NullBuffer>,
+        product_nulls: Option<NullBuffer>,
+    ) -> ArrayRef {
         match self {
+            Self::Digest(mut b) => Arc::new(b.finish()),
+            Self::Canonical(mut b) => Arc::new(b.finish()),
+            Self::Literals(b) => b.finish(product_nulls),
+            Self::Template(mut b) | Self::Failure(mut b) => Arc::new(b.finish()),
+            Self::Placeholders(offsets, ranges) => {
+                let mut fields = Vec::new();
+                ranges.finish(&mut fields);
+                Arc::new(lists(structure(fields, None), offsets, product_nulls))
+            }
             Self::Metric(_, mut b) | Self::Chain(mut b) => Arc::new(b.finish()),
             Self::Ids(mut b) => Arc::new(b.finish()),
             Self::Facts(r) => r.finish(name, nulls),
@@ -182,22 +224,33 @@ pub(crate) fn rows<'a>(
     rows: impl ExactSizeIterator<Item = Option<&'a str>>,
     opts: ParseOptions,
     fields: &[String],
+    selection: Option<FingerprintFields>,
+    #[cfg(test)] fail_at: Option<(usize, dax_analysis::FingerprintError)>,
 ) -> Result<ArrayData, String> {
     let mut arena = ParseArena::default();
     let mut status = StringBuilder::with_capacity(rows.len(), rows.len() * 6);
     let mut valid = NullBufferBuilder::new(rows.len());
+    let mut product_valid = selection
+        .filter(|f| f.literals || f.template)
+        .map(|_| NullBufferBuilder::new(rows.len()));
     let mut codes = StringBuilder::new();
     let mut severity = StringBuilder::new();
     let mut diagnostics = Ranges::default();
     let mut offsets = vec![0];
     let mut builders: Vec<_> = fields.iter().map(|name| Selected::new(name)).collect();
     for row in rows {
+        let mut failure = None;
         let state = if let Some(source) = row {
             parse_into(source, opts, &mut arena);
             match check(&arena) {
                 Ok(()) => "valid",
                 Err(InputError::Empty) => "empty",
-                Err(InputError::Invalid(_)) => "invalid",
+                Err(e @ InputError::Invalid(_)) => {
+                    if selection.is_some() && e.is_limit_exceeded() {
+                        failure = Some("LimitExceeded");
+                    }
+                    "invalid"
+                }
             }
         } else {
             "null"
@@ -217,8 +270,89 @@ pub(crate) fn rows<'a>(
         }
         offsets.push(offset(codes.len())?);
         let cache = Cache::default();
+        let products = if let Some(selected) = selection
+            && ok
+        {
+            let result = selected.read(&cache, &arena, source, opts.source_kind);
+            #[cfg(test)]
+            let result = match fail_at {
+                Some((row, error)) if row == status.len() - 1 => Err(error),
+                _ => result,
+            };
+            match result {
+                Ok(out) => Some(out),
+                Err(e) => {
+                    failure = Some(fingerprint::error_name(e));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(valid) = &mut product_valid {
+            valid.append(products.is_some());
+        }
+        let products = products.as_ref();
         for (name, builder) in fields.iter().zip(&mut builders) {
             match builder {
+                Selected::Digest(b) => {
+                    if let Some(out) = products {
+                        let keys = &out.fingerprints;
+                        let key = if name == "l1" {
+                            &keys.normalized
+                        } else {
+                            &keys.parameterized
+                        };
+                        b.append_value(key.as_ref().unwrap().digest)
+                            .map_err(|e| e.to_string())?;
+                    } else {
+                        b.append_null();
+                    }
+                }
+                Selected::Canonical(b) => {
+                    if let Some(out) = products {
+                        let keys = &out.fingerprints;
+                        let key = if name == "l1_canonical" {
+                            &keys.normalized
+                        } else {
+                            &keys.parameterized
+                        };
+                        let bytes = key.as_ref().unwrap().canonical.as_ref().unwrap();
+                        offset(b.values_slice().len() + bytes.len())?;
+                        b.append_value(bytes);
+                    } else {
+                        b.append_null();
+                    }
+                }
+                Selected::Literals(b) => b.push(
+                    products
+                        .and_then(|out| out.inventory.as_deref())
+                        .unwrap_or_default(),
+                    span,
+                )?,
+                Selected::Template(b) => {
+                    if let Some(t) = products.and_then(|out| out.template.as_ref()) {
+                        append(b, &t.text)?;
+                    } else {
+                        b.append_null();
+                    }
+                }
+                Selected::Placeholders(offsets, ranges) => {
+                    if let Some(t) = products.and_then(|out| out.template.as_ref()) {
+                        let position = utf16_spans(&t.text);
+                        for &s in &t.placeholders {
+                            ranges.push(position(s));
+                        }
+                    }
+                    offsets.push(offset(ranges.starts.len())?);
+                }
+                Selected::Failure(b) => {
+                    if let Some(error) = failure {
+                        append(b, error)?;
+                    } else {
+                        b.append_null();
+                    }
+                }
                 Selected::Metric(i, b) => b.append_option(
                     ok.then(|| i64::from(metric_fields(cache.metrics(&arena))[*i].1)),
                 ),
@@ -303,8 +437,83 @@ pub(crate) fn rows<'a>(
         ),
     ];
     let nulls = valid.finish();
+    let product_nulls = product_valid.and_then(|mut b| b.finish());
     for (name, builder) in fields.iter().zip(builders) {
-        columns.push((name, builder.finish(name, nulls.clone())));
+        columns.push((
+            name,
+            builder.finish(name, nulls.clone(), product_nulls.clone()),
+        ));
     }
-    Ok(structure(columns, None).into_data())
+    Ok(structure_with(columns, None, |field| {
+        fingerprint::field(field, opts.source_kind)
+    })
+    .into_data())
+}
+
+#[test]
+fn fingerprint_failure_preserves_valid_arrow_row() {
+    use arrow_array::{StringArray, cast::AsArray, types::Int64Type};
+    use dax_analysis::FingerprintError::{LimitExceeded, UnsupportedSyntax};
+
+    let products = [
+        "l1",
+        "l2",
+        "l1_canonical",
+        "l2_canonical",
+        "literals",
+        "template",
+    ];
+    let mut selection = FingerprintFields::default();
+    for name in products {
+        assert!(fingerprint::select(&mut selection, name));
+    }
+    let fields: Vec<_> = products
+        .into_iter()
+        .chain(["placeholders", "fingerprint_error", "calls", "occurrences"])
+        .map(String::from)
+        .collect();
+    let batch = |failure| {
+        let sources = ["(a) => a + 1", "(x: Mystery) => ABS(x + 2)", "(b) => b + 3"];
+        let data = rows(
+            sources.into_iter().map(Some),
+            options("UdfBody").unwrap(),
+            &fields,
+            Some(selection),
+            failure,
+        )
+        .unwrap();
+        data.validate_full().unwrap();
+        StructArray::from(data)
+    };
+    let control = batch(None);
+    let column = |name| control.column_by_name(name).unwrap();
+    assert_eq!(column("status").as_string::<i32>().value(1), "valid");
+    assert_eq!(column("fingerprint_error").null_count(), 3);
+    assert_eq!(column("calls").as_primitive::<Int64Type>().value(1), 1);
+    assert_eq!(column("diagnostics").as_list::<i32>().value_length(1), 1);
+    assert!(column("occurrences").as_list::<i32>().value_length(1) > 0);
+
+    for (error, code) in [
+        (UnsupportedSyntax, "UnsupportedSyntax"),
+        (LimitExceeded, "LimitExceeded"),
+    ] {
+        let actual = batch(Some((1, error)));
+        for name in ["status", "diagnostics", "calls", "occurrences"] {
+            assert_eq!(actual.column_by_name(name).unwrap(), column(name), "{name}");
+        }
+        for name in products.into_iter().chain(["placeholders"]) {
+            assert_eq!(column(name).null_count(), 0, "{name}");
+            assert!(actual.column_by_name(name).unwrap().is_null(1), "{name}");
+        }
+        assert_eq!(
+            actual
+                .column_by_name("fingerprint_error")
+                .unwrap()
+                .as_string::<i32>(),
+            &StringArray::from(vec![None, Some(code), None])
+        );
+        for i in [0, 2] {
+            assert_eq!(actual.slice(i, 1), control.slice(i, 1));
+        }
+    }
 }
