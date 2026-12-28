@@ -1,6 +1,6 @@
 use dax_core::{
-    LineIndex, ParseArena, ParseOptions, ReducedReferences, ReferenceKind, Severity, SourceKind,
-    TextEdit, apply_edits_and_parse_into, parse_into, validate_into,
+    Document, LineIndex, ParseArena, ParseOptions, ReducedReferences, ReferenceKind, Severity,
+    SourceKind, TextEdit, apply_edits_and_parse_into, parse_into, syntax::Call, validate_into,
 };
 
 fn main() {
@@ -63,4 +63,12 @@ fn main() {
     assert!(arena.diagnostics().next().is_none());
     assert_eq!(arena.to_full_string(updated, &output), output);
     println!("{output}");
+
+    let mut doc = Document::parse("DIVIDE([Net], [Units], /* keep */ 0)".into(), measure).unwrap();
+    let call = doc.root().walk::<Call>().named("DIVIDE").next().unwrap();
+    let fallback = call.arguments().get(2).unwrap().expression().unwrap();
+    doc.apply_edits(&[fallback.replace_with("BLANK()")])
+        .unwrap();
+    assert!(doc.is_valid());
+    assert_eq!(doc.source(), "DIVIDE([Net], [Units], /* keep */ BLANK())");
 }

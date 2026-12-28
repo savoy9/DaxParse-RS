@@ -7,8 +7,8 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 | Module | Use |
 |---|---|
 | [`dax-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
-| [`dax-analysis`](docs/analysis.md) | Optional, revision-bound local uses, dependency families, structural metrics and workload fingerprints (source build) |
-| [`dax-editor`](docs/editor.md) | Optional caret context, grammar, local navigation, recovery explanations and verified edit proposals (source build) |
+| [`dax-analysis`](docs/analysis.md) | Optional, revision-bound local uses, dependency families and structural metrics (v0.3.0 Git tag, not the core archive); [workload fingerprints](docs/analysis.md#structural-fingerprints) require a build of main |
+| [`dax-editor`](docs/editor.md) | Optional caret context, grammar, local navigation, recovery explanations and verified edit proposals (v0.3.0 Git tag, not the core archive) |
 | [`dax-diagnostics`](crates/dax-diagnostics) | Internal source-build helper for shared Python and WASM diagnostic ranges and excerpts |
 | [`dax-wasm`](packages/dax-wasm/README.md) | Typed browser/Node ESM, one-shot operations and reusable `DaxDocument` |
 | [`dax-py`](crates/dax-py/README.md) | CPython 3.9+ stable-ABI wheel, scalar helpers, Arrow columns and PySpark examples |
@@ -17,25 +17,46 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
 
-**Start here (v0.1.1):** [Choose an API](docs/api.md) ·
+**Start here (v0.3.0):** [Choose an API](docs/api.md) ·
 [Run the cookbook](examples/cookbook/README.md) ·
+[Work with a document](docs/documents.md) ·
 [Check C# syntax compatibility](docs/compatibility.md).
-The cookbook uses the release archives below, including the prebuilt WASM
-and wheel. No model or external dataset is required.
 
-**Unreleased:** [Diagnostic messages and source ranges](docs/api.md#diagnostic-details-unreleased)
-require a build of this checkout. The manifests still say `0.1.1`; the
-published archives have not changed. See [distribution and platform policy](docs/releases.md)
-for the build matrix and package checks.
+The cookbook uses the published packages, not the workspace manifests.
+Compare the [released declarations](docs/signatures.md) with the
+[source-build declarations](docs/source-signatures.md) when working from main.
 
-## Install v0.1.1
+## Changes since v0.2.0
 
-Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.1.1),
-not crates.io, npm or PyPI. To download and verify all four packages in a
+Rust, Python and TypeScript now support revision-bound documents, typed syntax
+and checked edits. The bindings include [diagnostic formatting](docs/api.md#diagnostic-details),
+[local analysis](docs/analysis.md) and [editor assistance](docs/editor.md).
+Python adds `analyze_arrow` for selected analysis fields. Rust users can add
+`dax-analysis` and `dax-editor` from the same Git tag; the standalone archive
+contains only `dax-core`. Both v0.2.0 fixes for `VAR` operands and column
+variations are retained.
+
+**Migration:** Query `DEFINE` now requires `T[Name]` for measures and columns,
+a bare or single-quoted name for tables, and a bare or dotted name for functions.
+Update exhaustive Rust `DiagCode` matches for `QualifiedDefinitionNameExpected`
+(`DAXP1207`), `TableNameExpected` (`DAXP1208`) and `FunctionNameExpected`
+(`DAXP1209`).
+
+[Reference extraction](docs/analysis.md#identities-and-uses) now resolves
+standalone quoted names to visible locals and binds `DEFINE VAR` names
+throughout the query. These uses can change from `Table` to `Variable`;
+Python table renames skip them and reject renames that would capture a local.
+Duplicate `DEFINE VAR` names can leave `Reference::declaration` as `None`
+even for a `Variable`. Reacquire live syntax views after document updates.
+
+## Install v0.3.0
+
+Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0),
+not crates.io, npm or PyPI. To download and verify all five packages in a
 fresh directory with GitHub CLI and GNU coreutils:
 
 ```sh
-gh release download v0.1.1 --repo savoy9/DaxParse-RS
+gh release download v0.3.0 --repo savoy9/DaxParse-RS
 sha256sum --check SHA256SUMS
 ```
 
@@ -43,31 +64,33 @@ sha256sum --check SHA256SUMS
 
 ```toml
 [dependencies]
-dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.1.1" }
+dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.3.0" }
 ```
 
 Commit the consumer's `Cargo.lock` to pin the resolved commit and build with
-`--locked`. Alternatively, extract `tar -xzf dax-core-0.1.1.crate` beside
-`Cargo.toml` and use `dax-core = { path = "dax-core-0.1.1" }` instead.
+`--locked`. Alternatively, extract `tar -xzf dax-core-0.3.0.crate` beside
+`Cargo.toml` and use `dax-core = { path = "dax-core-0.3.0" }` instead.
 
 **JavaScript / TypeScript** (Node 22 or browser ESM): install the tarball
 in your project. It includes the WASM binary, loaders and type declarations.
 Call `await init()` before parsing; see the [binding examples](packages/dax-wasm/README.md).
 
 ```sh
-npm install ./daxparse-wasm-0.1.1.tgz
+npm install ./daxparse-wasm-0.3.0.tgz
 ```
 
-**Python** (standard CPython 3.9+, x86-64): in a virtual environment, install
-one wheel matching your system. For macOS, ARM, musl or older glibc, see
-the [source build options and older-tag caveat](docs/releases.md#consume-the-downloads).
+**Python** (standard CPython 3.9+): in a virtual environment, install
+one wheel matching your system. For other platforms, see
+the [platform policy and source build options](docs/releases.md).
 Only column operations need PyArrow 16+.
 
 ```sh
-# Linux (glibc 2.34+)
-uv pip install ./dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
+# Linux x86-64 (glibc 2.28+)
+uv pip install ./dax_parse-0.3.0-cp39-abi3-manylinux_2_28_x86_64.whl
+# macOS 11+ (Apple silicon)
+uv pip install ./dax_parse-0.3.0-cp39-abi3-macosx_11_0_arm64.whl
 # Windows x64
-uv pip install ./dax_parse-0.1.1-cp39-abi3-win_amd64.whl
+uv pip install ./dax_parse-0.3.0-cp39-abi3-win_amd64.whl
 ```
 
 ## Measured results
@@ -255,11 +278,14 @@ splice. Only use IDs, source and tree from the same parse.
 `references` skips definition targets and yields decoded names in source
 order. Without a model, `T[X]` is a column candidate with qualifier `T`,
 `[X]` a measure candidate, and a bare name a table unless bound by `VAR` or
-a lambda. `Reference::declaration` is the exact declaring VAR or lambda parameter
-node for variable uses and `None` otherwise. An initializer sees the previous
-binding before its declaration takes effect. `@p` is an external parameter.
+a lambda. `Reference::declaration` identifies the declaring VAR or lambda
+parameter for an unambiguous variable use and is `None` otherwise. Ordinary
+VARs become visible after their initializer; `DEFINE VAR` names are visible
+throughout the query. `@p` is an external parameter.
 `references_into(root, source, &mut out)` reuses a result vector, resolving
-only declarations inside the supplied subtree.
+only declarations inside the supplied subtree. For `T[X].[Date]`, start
+at the variation or its base, not the suffix: as in v0.2.0, starting this
+low-level walk directly at `[Date]` misclassifies it as a measure.
 `preceding_comments` includes comments after
 introducers such as `,` and `=`; filter their spans for directive markers.
 `without_comments` removes comment trivia, not string contents, and does not

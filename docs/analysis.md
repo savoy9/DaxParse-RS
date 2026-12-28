@@ -1,16 +1,21 @@
-# Document-local analysis (unreleased)
+# Document-local analysis
 
 Use the optional `dax-analysis` workspace crate alongside `dax-core`, or
-build the [Python](../crates/dax-py/README.md) or
-[TypeScript](../packages/dax-wasm/README.md) bindings from this checkout.
-No model or engine is involved. This is not in the v0.1.1 archives.
+use the [Python](../crates/dax-py/README.md) or
+[TypeScript](../packages/dax-wasm/README.md) bindings in v0.3.0.
+No model or engine is involved.
+
+**Source only:** [Structural fingerprints](#structural-fingerprints), literal
+inspection and their Arrow selectors require a build of main. They are not in
+the v0.3.0 tag or packages. Compare the [source-build declarations](source-signatures.md)
+with the [released declarations](signatures.md).
 
 | Request | Rust | Python / TypeScript |
 | --- | --- | --- |
 | Open | `let a = Analysis::new(&doc)?;` | `a = doc.analysis()` / `const a = doc.analysis()` |
 | Measure syntax | `a.metrics()` | `a.metrics()` |
-| Group workloads | `a.fingerprints(Digest, Digest)?` | `a.fingerprints()` |
-| Inspect literals | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | `a.fingerprints(["literals", "template"])` |
+| Group workloads (source only) | `a.fingerprints(Digest, Digest)?` | `a.fingerprints()` |
+| Inspect literals (source only) | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | `a.fingerprints(["literals", "template"])` |
 | Inspect a destination | `a.visible(*call)?` | `a.visible(call)` |
 | Inspect the document | `a.graph()` | `a.graph()` |
 | Follow one result | `a.traverse(*evaluation, Direction::Above)?` | `a.traverse(evaluation)` |
@@ -37,6 +42,8 @@ of paging. For raw inventories without a document, keep using
 `ReducedReferences`, `extract_references` or `references`.
 
 ## Structural fingerprints
+
+Build from main for this section, including the [Python, TypeScript and Arrow examples](#fingerprints-in-python-typescript-and-arrow).
 
 On a validated `Analysis`, import `dax_analysis::FingerprintMode::*` and
 choose `Skip`, `Digest` or `Canonical` for each level, normalized first:
@@ -168,12 +175,14 @@ Spark fields; for sinks that drop it, persist the manifest separately. Never
 pool unlike contexts. Group across models or add tenant/model columns to
 group within them; neither is part of the DAX identity.
 
-Run the [Python/Arrow example](../examples/fingerprints.py) with
+Install the [Python wheel built from main](../crates/dax-py/README.md) and
+PyArrow, then run the [Python/Arrow example](../examples/fingerprints.py) with
 `python examples/fingerprints.py` (add `--spark` with PySpark 4, pandas,
-a full Java 17 runtime and the same worker Python), or the
+a full Java 17 runtime and the same worker Python). For the
+[WASM package built from main](../packages/dax-wasm/README.md#build-and-measure), run the
 [TypeScript example](../packages/dax-wasm/examples/fingerprints.ts) with
-`node --experimental-strip-types packages/dax-wasm/examples/fingerprints.ts`
-after building from source. Four executions give three exact texts, two L1
+`node --experimental-strip-types packages/dax-wasm/examples/fingerprints.ts`.
+Four executions give three exact texts, two L1
 groups, one L2 group and one unclassified event. Deduplicate exact sources
 within a source kind and parse configuration, join back to **every** event,
 and explode literal details separately from execution metrics. The first
@@ -268,7 +277,8 @@ Python and Arrow names; TypeScript uses camelCase.
 returns a struct array or chunked struct column. It always includes `status`
 and a list of `diagnostics` matching the scalar format. Select any nonempty
 combination of the structural fields, `outputs`, `declarations`, `occurrences`,
-`edges`, `cycles`, `reachable`, `max_chain` and the fingerprint fields above.
+`edges`, `cycles`, `reachable` and `max_chain`. Builds from main also support
+the [fingerprint fields](#fingerprints-in-python-typescript-and-arrow).
 Only `edges`, `cycles`, `reachable` and `max_chain` require the graph.
 Lists of facts contain structs; cycles, reachable IDs and edge sites
 are lists of integers. The input order, row count and chunk boundaries stay
@@ -280,4 +290,4 @@ exploding nested lists. Use `extract_references_arrow` for syntax alone.
 
 * [Rust](../crates/dax-analysis/examples/local.rs): `cargo run --locked -p dax-analysis --example local`.
 * [TypeScript](../packages/dax-wasm/examples/analysis.ts): build the package, then `node --experimental-strip-types packages/dax-wasm/examples/analysis.ts` with Node 22.6+.
-* [Python and Arrow](../examples/analysis.py): install the source wheel and PyArrow, then `python examples/analysis.py`. With a compatible Java, PySpark and pandas, add `--spark` to run `mapInArrow` and `explode` locally. Set `PYSPARK_PYTHON` to the same interpreter for workers.
+* [Python and Arrow](../examples/analysis.py): use the [cookbook wheel and PyArrow](../examples/cookbook/README.md#python-names-and-comment-preserving-edits), then `python examples/analysis.py`. With a compatible Java, PySpark and pandas, add `--spark` to run `mapInArrow` and `explode` locally. Set `PYSPARK_PYTHON` to the same interpreter for workers.

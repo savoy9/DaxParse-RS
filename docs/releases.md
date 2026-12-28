@@ -5,7 +5,7 @@ not crates.io, npm or PyPI. Choose a published tag. The commands below use
 Bash (Git Bash on Windows), GitHub CLI and a fresh download directory.
 
 ```sh
-tag=v0.1.1
+tag=v0.3.0
 v=${tag#v}
 mkdir downloads && cd downloads
 gh release download "$tag" --repo savoy9/DaxParse-RS
@@ -18,7 +18,7 @@ Actions artifact here instead and set `v` to its version.
 
 ## Platform policy
 
-The **new workflow** targets the following hosts. These are build and smoke-test
+The **v0.3.0 Distribution workflow** targets the following hosts. These are build and smoke-test
 targets, not a claim that a particular run passed. Check the Distribution run
 for the selected revision. The `.crate` and `.tgz` are platform-independent;
 only wheels vary by host.
@@ -35,8 +35,8 @@ There are no planned wheels here for musl, older glibc, Linux/Windows ARM,
 Intel Macs, 32-bit systems, PyPy or free-threaded CPython. Other Rust targets,
 JS runtimes and browsers are not covered by this matrix.
 
-**Historical v0.1.1** has Windows x64 and Linux x86-64 **glibc 2.34+** wheels
-only. It has no macOS wheel. This workflow does not replace old assets.
+**Historical v0.1.1 and v0.2.0** have Windows x64 and Linux x86-64 **glibc 2.34+**
+wheels only. Neither has a macOS wheel. This workflow does not replace old assets.
 
 ## Consume the downloads
 
@@ -56,7 +56,7 @@ tar -xzf "dax-core-$v.crate" -C consumer
 
 Keep the extracted dependency with the project and commit the consumer lockfile.
 For a source dependency instead, use
-`dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.1.1" }`
+`dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.3.0" }`
 with the selected tag. CI tests the extracted archive path, not a future remote tag.
 
 **npm** installs the actual tarball without a Rust compiler or build scripts.
@@ -76,9 +76,9 @@ uses esbuild's binary loader and runs the minified ESM in Chrome.
 
 ```sh
 suffix=win_amd64                        # Windows x64
-# suffix=manylinux_2_34_x86_64          # Linux v0.1.1
-# suffix=manylinux_2_28_x86_64          # Linux, new workflow
-# suffix=macosx_11_0_arm64              # Apple silicon, new workflow
+# suffix=manylinux_2_34_x86_64          # Linux v0.1.1 and v0.2.0
+# suffix=manylinux_2_28_x86_64          # Linux v0.3.0
+# suffix=macosx_11_0_arm64              # Apple silicon v0.3.0
 uv venv --python 3.13
 uv pip install --no-index "./dax_parse-$v-cp39-abi3-$suffix.whl"
 uv run --no-project python -I -c "import dax_parse as d; print(d.validate('[x]'))"
@@ -108,7 +108,7 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    [cookbook](../examples/cookbook/README.md) pinned to its published release
    until deliberately retargeting it.
    Python derives its version from `dax-py`. Keep both packaged `LICENSE`
-   copies identical to the root MIT text. Keep the crate's two diagnostic TSVs
+   copies identical to the root MIT text. Keep the crate's four fixture TSVs
    and their license in sync with `fixtures/` so extracted crate tests work
    offline. Run `python3 tools/release/verify.py`
    with Python 3.11+ to check versions. Only `vMAJOR.MINOR.PATCH` is accepted.
@@ -119,20 +119,22 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    workflow compares the public pinned .NET oracle with both Rust replay
    streams, runs locked native and downstream builds, packs all bindings and
    installs them in a temporary directory on each OS. It checks the
-   [unreleased signatures](source-signatures.md) against the new tarball and
+   [source-build signatures](source-signatures.md) against the new tarball and
    wheel; refresh with `python docs/generate_signatures.py --source assets`
    after building both in `assets`. No private corpus is
    needed. Linux supplies the common archives. The final artifact contains
    five packages and `SHA256SUMS`; inspect and verify it before proceeding.
-3. Before publishing, protect release tags and configure the `github-release`
-   environment with required reviewers, prevention of self-review and a `v*`
-   tag-only deployment rule. These are repository settings, **not** created by
-   YAML. Use a reviewed, immutable tag pointing at the intended commit. Run the
+3. Before tagging, verify `v*` tags cannot be updated or deleted, with no
+   bypass. The `github-release` environment must allow only `v*` tags and
+   require manual approval by `@savoy9`, with administrator bypass disabled.
+   The solo maintainer may approve their own run; automation must never
+   approve it. These are repository settings, **not** created by YAML.
+   Use a reviewed, immutable tag pointing at the intended commit. Run the
    same workflow on that tag with `publish_tag` set to the exact tag name
    (for example, `gh workflow run distribution.yml --ref "$tag" -f publish_tag="$tag"`).
    This is a new build. Review **that run's** assembled artifact before approving
-   the environment. Without configured reviewers the typed dispatch is the
-   only manual approval; do not rely on an environment name alone.
+   the environment. If required reviewer protection is missing, stop:
+   the typed dispatch alone is not approval.
 4. Only the publish job has write access. It rechecks checksums and the remote
    tag commit, serializes publishes per tag, rejects existing releases including
    drafts and uses `gh release create --verify-tag` without overwrite flags.

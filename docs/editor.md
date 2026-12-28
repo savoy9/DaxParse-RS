@@ -85,10 +85,11 @@ retain their quotes. The same preview/acceptance contract applies. Renaming
 
 ## Structural consumers
 
-Run `cargo run --locked -p dax-editor --example editor`, `python examples/editor.py`
-with the source wheel installed, or `node --experimental-strip-types examples/editor.ts`
-from the built WASM package (Node 22). The TS example also works in an ESM
-bundler with the module bytes supplied to `init`. No playground is required.
+From the repository root, run `cargo run --locked -p dax-editor --example editor`
+or `python examples/editor.py` with the [v0.3.0 wheel](../README.md#install-v030).
+For the TypeScript example, build the [WASM package](../packages/dax-wasm/README.md#build-and-measure)
+and run `node --experimental-strip-types examples/editor.ts` from its directory
+(Node 22.6+). For the prebuilt tarball, see the [Node and browser recipes](../examples/cookbook/README.md#node-and-browser).
 The examples pair typed `open`/`close` views, fold their multiline interiors,
 expand through progressively larger ancestor spans and highlight nonempty
 tokens and trivia. A skipped run is highlighted as trivia. Neither its apparent

@@ -1,4 +1,4 @@
-# Binding signatures (v0.1.1)
+# Binding signatures (v0.3.0)
 
 [API guide and Rust reference](api.md) · [Cookbook](../examples/cookbook/README.md)
 
@@ -34,6 +34,22 @@ export interface Diagnostic extends Span {
     /** One-based line and UTF-16 column. */
     line: number;
     column: number;
+}
+export interface DiagnosticDefault {
+    code: string;
+    severity: Diagnostic['severity'];
+    message: string;
+}
+export interface FormattedDiagnostic extends Diagnostic, DiagnosticDefault {
+    /** One-based, exclusive end position. */
+    endLine: number;
+    endColumn: number;
+    /** Absolute UTF-16 start, with a highlight relative to the excerpt text. */
+    excerpt: {
+        start: number;
+        text: string;
+        highlight: Span;
+    } | null;
 }
 export interface ParseResult {
     valid: boolean;
@@ -74,23 +90,442 @@ export interface SyntaxFacts extends Token {
     isRightAssociative: boolean;
     binaryPrecedence: number;
 }
+/** A detached snapshot of the parser's English diagnostic defaults. */
+export declare function diagnosticCatalog(): DiagnosticDefault[];
+/** Enrich diagnostics from parse, lex or a document using the same source revision. */
+export declare function formatDiagnostics(source: string, issues: readonly Diagnostic[], { includeExcerpt }?: {
+    includeExcerpt?: boolean | undefined;
+}): FormattedDiagnostic[];
+declare class Edit {
+    #private;
+    private constructor();
+}
+export type { Edit };
 export declare function applyEdits(source: string, edits: readonly TextEdit[]): string;
+export declare function applyEditsInSpan(source: string, span: Span, edits: readonly TextEdit[], ownership: 'Neither' | 'Start' | 'End' | 'Both'): string;
 export declare class DaxDocument {
     #private;
-    constructor(source: string, options?: ParseOptions);
+    constructor(source: string, options?: ParseOptions & {
+        strict?: boolean;
+    });
+    get revision(): number;
+    get options(): Readonly<Required<ParseOptions>>;
+    get source(): string;
+    get root(): NodeView;
+    tokenAt(offset: number): TokenView;
+    cursor(offset: number): Cursor;
+    explain(index: number, group?: boolean): Explanation;
+    correction(index: number): Proposal | Refusal;
+    snapshot(): DaxDocument;
     free(): void;
     update(source: string): void;
-    applyEdits(edits: readonly TextEdit[]): void;
+    applyEdits(edits: readonly (TextEdit | Edit)[]): void;
     render(): string;
     valid(): boolean;
     diagnostics(): Diagnostic[];
     references(): Reference[];
+    analysis(): Analysis | undefined;
     nodeAtUtf16(offset: number): SyntaxNode;
     syntaxFacts(offset: number): SyntaxFacts;
     precedingDirective(offset: number, marker?: string): Directive | undefined;
 }
 export interface DaxDocument extends Disposable {
 }
+declare const confidence: readonly ["Complete", "Partial", "Unavailable"];
+declare const slots: readonly [undefined, "Present", "Omitted", "Missing", "Recovered"];
+export interface Fact<T> {
+    confidence: typeof confidence[number];
+    value: T;
+}
+export interface ActiveCall {
+    callee: Span;
+    position: number;
+    slot?: typeof slots[number];
+}
+export interface Expected {
+    role: string;
+    spelling?: string;
+}
+export interface Expectations {
+    canTerminate: boolean;
+    items: Expected[];
+}
+declare const resolutions: readonly ["Local", "External", "Ambiguous", "Unknown"];
+export interface Definition {
+    kind: typeof resolutions[number];
+    span?: Span;
+}
+export interface Explanation {
+    observed: Span;
+    related?: Span;
+    hint: string;
+    expected: Fact<Expectations>;
+    grouped: number[];
+}
+export interface Refusal {
+    reason: string;
+    span: Span;
+}
+declare class Proposal {
+    #private;
+    readonly changes: readonly Readonly<TextEdit>[];
+    private constructor();
+    apply(doc: DaxDocument): void;
+}
+export type { Proposal };
+declare class Cursor {
+    #private;
+    neighbors(): [TokenView | undefined, TokenView | undefined];
+    calls(): Fact<ActiveCall[]>;
+    expectations(): Fact<Expectations>;
+    visible(): Fact<Span[]>;
+    definition(): Fact<Definition>;
+    references(): Fact<Span[]>;
+    rename(name: string): Proposal | Refusal;
+}
+export type { Cursor };
+export interface Declaration extends Span {
+    id: number;
+    kind: string;
+    name: string;
+    qualifier?: string;
+    shadowed?: number;
+}
+export interface Occurrence extends Reference {
+    owner: number;
+    target?: number;
+    ambiguous: boolean;
+    argument?: number;
+}
+declare const directions: readonly ["parents", "children", "above", "below", "full"];
+export type Direction = typeof directions[number];
+export interface Graph {
+    edges: {
+        owner: number;
+        target: number;
+        sites: number[];
+    }[];
+    cycles: number[];
+    reachable: number[];
+    maxChain?: number;
+}
+declare class Analysis {
+    #private;
+    constructor(doc: DaxDocument);
+    release(): void;
+    declarations(): Declaration[];
+    occurrences(): Occurrence[];
+    visible(at: NodeView): number[];
+    graph(): Graph;
+    metrics(): {
+        calls: number;
+        maxCallDepth: number;
+        maxExpressionDepth: number;
+        argumentSlots: number;
+        supplied: number;
+        omitted: number;
+        references: number;
+        variables: number;
+        maxScopeDepth: number;
+    };
+    traverse(root: NodeView, direction?: Direction): Graph;
+    outputs(): (Span & {
+        id: number;
+    })[];
+}
+declare class LiveView {
+    #private;
+    get kind(): string;
+    get span(): Readonly<Span>;
+    get text(): string;
+}
+declare class LiveTrivia extends LiveView {
+    #private;
+    get structure(): NodeView | undefined;
+}
+type TriviaView = LiveTrivia;
+export type { LiveTrivia as TriviaView };
+declare class Editable extends LiveView {
+    replaceWith(replacement: string): Edit;
+}
+declare class LiveToken extends Editable {
+    #private;
+    get facts(): Readonly<SyntaxFacts>;
+    get valueText(): string;
+    get parent(): NodeView;
+    get isMissing(): boolean;
+    get leadingTrivia(): IterableIterator<TriviaView>;
+    get trailingTrivia(): IterableIterator<TriviaView>;
+}
+type TokenView = LiveToken;
+export type { LiveToken as TokenView };
+type Filter<K> = K extends NamedKind ? {
+    name?: string;
+} : {
+    name?: never;
+};
+declare class LiveNode extends Editable {
+    #private;
+    sameNode(other: NodeView): boolean;
+    get fullSpan(): Span;
+    get containsDiagnostics(): boolean;
+    get containsRecovery(): boolean;
+    get parent(): NodeView | undefined;
+    get ownerToken(): TokenView | undefined;
+    get children(): IterableIterator<NodeView>;
+    tokens(): IterableIterator<TokenView>;
+    walk(): IterableIterator<NodeView>;
+    walk<K extends keyof SyntaxMap>(kind: K, options?: Filter<K>): IterableIterator<SyntaxMap[K]>;
+    ancestors(): IterableIterator<NodeView>;
+    ancestors<K extends keyof SyntaxMap>(kind: K, options?: Filter<K>): IterableIterator<SyntaxMap[K]>;
+}
+type NodeView = LiveNode;
+export type { LiveNode as NodeView };
+declare class LiveName extends LiveNode {
+    get name(): string;
+    get qualifier(): LiveName | undefined;
+    get member(): LiveName;
+}
+declare class ReferenceUse extends LiveName {
+    private readonly candidate;
+    private readonly binding;
+    get referenceKind(): Reference['kind'];
+    get declaration(): NodeView | undefined;
+}
+declare class Argument extends LiveNode {
+    get expression(): NodeView | undefined;
+    get state(): 'Omitted' | 'Missing' | 'Recovered' | 'Present';
+}
+declare class Separated<T> implements Iterable<T> {
+    #private;
+    private readonly size;
+    private readonly item;
+    splice(start: number, count: number, texts: readonly string[]): Edit;
+    get length(): number;
+    at(i: number): T | undefined;
+    [Symbol.iterator](): IterableIterator<T>;
+}
+export type { LiveName as Name, ReferenceUse, Argument, Separated };
+declare class ExpressionUnit extends LiveNode {
+    get body(): NodeView;
+}
+declare class VisualCalculation extends LiveNode {
+    get body(): NodeView;
+}
+declare class UdfBody extends LiveNode {
+    get body(): Lambda;
+}
+declare class FormulaDefinition extends LiveNode {
+    get target(): LiveName | undefined;
+    get body(): NodeView;
+}
+declare class Query extends LiveNode {
+    get statements(): IterableIterator<NodeView>;
+    get define(): Define | undefined;
+    get shape(): VisualShape | undefined;
+    get evaluations(): IterableIterator<Evaluate>;
+}
+declare class Define extends LiveNode {
+    get definitions(): IterableIterator<NodeView>;
+}
+declare class Evaluate extends LiveNode {
+    get table(): NodeView;
+    get shape(): VisualShape | undefined;
+    get orderBy(): OrderBy | undefined;
+    get startAt(): StartAt | undefined;
+}
+declare class OrderBy extends LiveNode {
+    get items(): IterableIterator<OrderItem>;
+}
+declare class OrderItem extends LiveNode {
+    get expression(): NodeView;
+    get direction(): TokenView | undefined;
+}
+declare class StartAt extends LiveNode {
+    get expressions(): IterableIterator<NodeView>;
+}
+declare class VisualShape extends LiveNode {
+    get axes(): IterableIterator<Axis>;
+    get densify(): Densify | undefined;
+}
+declare class Axis extends LiveNode {
+    get axis(): NodeView;
+    get groups(): IterableIterator<Group>;
+    get totals(): IterableIterator<Total>;
+    get orderBy(): OrderBy | undefined;
+}
+declare class Group extends LiveNode {
+    get expressions(): IterableIterator<NodeView>;
+}
+declare class Total extends LiveNode {
+    get expressions(): IterableIterator<NodeView>;
+}
+declare class Densify extends LiveNode {
+    get expression(): NodeView;
+}
+declare class Variables extends LiveNode {
+    get declarations(): IterableIterator<Variable>;
+    get returnClause(): Return;
+}
+declare class Variable extends LiveNode {
+    get name(): TokenView;
+    get initializer(): NodeView;
+}
+declare class QueryVariable extends LiveNode {
+    get name(): TokenView;
+    get initializer(): NodeView;
+}
+declare class Return extends LiveNode {
+    get expression(): NodeView;
+}
+declare class Lambda extends LiveNode {
+    get open(): TokenView;
+    get parameters(): Separated<Parameter>;
+    get close(): TokenView;
+    get body(): NodeView;
+}
+declare class Parameter extends LiveNode {
+    get name(): TokenView;
+    get hints(): IterableIterator<NodeView>;
+    get defaultValue(): NodeView | undefined;
+}
+declare class Measure extends LiveNode {
+    get name(): LiveName;
+    get initializer(): NodeView;
+    get annotations(): IterableIterator<Annotation>;
+}
+declare class Function extends LiveNode {
+    get name(): LiveName;
+    get body(): Lambda;
+    get annotations(): IterableIterator<Annotation>;
+}
+declare class Annotation extends LiveNode {
+    get name(): TokenView;
+    get value(): NodeView;
+}
+declare class Call extends LiveNode {
+    get callee(): LiveName;
+    get open(): TokenView;
+    get arguments(): Separated<Argument>;
+    get close(): TokenView;
+}
+declare class Literal extends LiveNode {
+    get literal(): TokenView;
+}
+declare class Variation extends LiveNode {
+    get base(): LiveName;
+    get dot(): TokenView;
+    get suffix(): LiveName;
+}
+declare class Unary extends LiveNode {
+    get operator(): TokenView;
+    get operand(): NodeView;
+}
+declare class Parentheses extends LiveNode {
+    get open(): TokenView;
+    get expression(): NodeView;
+    get close(): TokenView;
+}
+declare class ColumnDefinition extends LiveNode {
+    get name(): LiveName;
+    get initializer(): NodeView;
+    get annotations(): IterableIterator<Annotation>;
+}
+declare class TableDefinition extends LiveNode {
+    get name(): LiveName;
+    get initializer(): NodeView;
+    get annotations(): IterableIterator<Annotation>;
+}
+declare class MParameterDefinition extends LiveNode {
+    get name(): LiveName;
+    get initializer(): NodeView;
+    get annotations(): IterableIterator<Annotation>;
+}
+declare class EntityDefinition extends LiveNode {
+    get name(): LiveName;
+    get initializer(): NodeView;
+    get annotations(): IterableIterator<Annotation>;
+}
+declare class RowConstructor extends LiveNode {
+    get open(): TokenView;
+    get elements(): Separated<NodeView>;
+    get close(): TokenView;
+}
+declare class TableConstructor extends LiveNode {
+    get open(): TokenView;
+    get elements(): Separated<NodeView>;
+    get close(): TokenView;
+}
+declare class Binary extends LiveNode {
+    get left(): NodeView;
+    get operator(): TokenView;
+    get right(): NodeView;
+}
+declare class Membership extends LiveNode {
+    get left(): NodeView;
+    get operator(): TokenView;
+    get right(): NodeView;
+}
+export type { ExpressionUnit, VisualCalculation, UdfBody, FormulaDefinition, Query, Define, Evaluate, OrderBy, OrderItem, StartAt, VisualShape, Axis, Group, Total, Densify, Variables, Variable, QueryVariable, Return, Lambda, Parameter, Measure, Function, Annotation, Call, Literal, Variation, Unary, Parentheses, ColumnDefinition, TableDefinition, MParameterDefinition, EntityDefinition, RowConstructor, TableConstructor, Binary, Membership, };
+export interface SyntaxMap {
+    Name: LiveName;
+    ReferenceUse: ReferenceUse;
+    ParenthesizedExpression: Parentheses;
+    PrefixUnaryExpression: Unary;
+    BinaryExpression: Binary;
+    MembershipExpression: Membership;
+    CallExpression: Call;
+    LiteralExpression: Literal;
+    VariationExpression: Variation;
+    IdentifierName: LiveName;
+    QuotedName: LiveName;
+    BracketedName: LiveName;
+    QualifiedName: LiveName;
+    DottedName: LiveName;
+    ArgumentList: NodeView;
+    Argument: Argument;
+    OmittedArgument: Argument;
+    VariableExpression: Variables;
+    VariableDeclaration: Variable;
+    ReturnClause: Return;
+    TableConstructorExpression: TableConstructor;
+    RowConstructorExpression: RowConstructor;
+    LambdaExpression: Lambda;
+    ParameterList: NodeView;
+    Parameter: Parameter;
+    ParameterTypeClause: NodeView;
+    TypeHint: NodeView;
+    SubtypeHint: NodeView;
+    PassingModeHint: NodeView;
+    DefaultValueClause: NodeView;
+    ExpressionCompilationUnit: ExpressionUnit;
+    UdfBodyCompilationUnit: UdfBody;
+    QueryCompilationUnit: Query;
+    VisualCalculationCompilationUnit: VisualCalculation;
+    FormulaDefinitionCompilationUnit: FormulaDefinition;
+    EvaluateStatement: Evaluate;
+    OrderByClause: OrderBy;
+    OrderByItem: OrderItem;
+    StartAtClause: StartAt;
+    DefineSection: Define;
+    MeasureDefinition: Measure;
+    ColumnDefinition: ColumnDefinition;
+    TableDefinition: TableDefinition;
+    QueryVariableDefinition: QueryVariable;
+    FunctionDefinition: Function;
+    MParameterDefinition: MParameterDefinition;
+    EntityDefinition: EntityDefinition;
+    DefinitionAnnotation: Annotation;
+    VisualShapeClause: VisualShape;
+    VisualAxisClause: Axis;
+    VisualGroupClause: Group;
+    VisualTotalClause: Total;
+    VisualDensifyClause: Densify;
+    SkippedTokens: NodeView;
+    MissingExpression: NodeView;
+    UnknownStatement: NodeView;
+}
+type NamedKind = 'Name' | 'ReferenceUse' | 'CallExpression' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName' | 'VariableDeclaration' | 'QueryVariableDefinition' | 'Parameter' | 'MeasureDefinition' | 'FunctionDefinition' | 'DefinitionAnnotation' | 'ColumnDefinition' | 'TableDefinition' | 'MParameterDefinition' | 'EntityDefinition';
 export declare function parse(source: string, options?: ParseOptions): ParseResult;
 export declare function validate(source: string, options?: ParseOptions): boolean;
 export declare function references(source: string, options?: ParseOptions): Reference[];
@@ -101,7 +536,6 @@ export declare function stripComments(source: string): string;
 export declare function quoteTableName(value: string): string;
 export declare function quoteBracketedName(value: string): string;
 export declare function quoteStringLiteral(value: string): string;
-export {};
 ```
 
 ## Python
@@ -110,15 +544,66 @@ export {};
 see the [Python guide](api.md#python) for runtime behavior.
 
 ```python
-from typing import Literal, Optional, Protocol, Sequence, TypedDict, overload
+from typing import Literal, NamedTuple, Optional, Protocol, Sequence, TypedDict, Union, overload
 
 import pyarrow as pa
+from .syntax import DocumentError as DocumentError, Edit, NodeView, Token
+from .editor import Cursor, Explanation, Proposal, Refusal
 
-class _Issue(TypedDict):
-    code: str
-    severity: Literal["Error", "Warning", "Info", "Hidden"]
+class _Options(NamedTuple):
+    source_kind: str
+    allow_leading_equals: bool
+    max_depth: int
+
+class Document:
+    @property
+    def root(self) -> NodeView: ...
+    def token_at(self, offset: int) -> Token: ...
+    def cursor(self, offset: int) -> Cursor: ...
+    def explain(self, index: int, *, group: bool = ...) -> Explanation: ...
+    def correction(self, index: int) -> Union[Proposal, Refusal]: ...
+    def references(self) -> list[_Reference]: ...
+    def analysis(self) -> Optional[_Analysis]: ...
+    def __init__(self, source: str, *, source_kind: str = ..., allow_leading_equals: bool = ...,
+                 max_depth: int = ..., strict: bool = ...) -> None: ...
+    @property
+    def source(self) -> str: ...
+    @property
+    def revision(self) -> int: ...
+    @property
+    def options(self) -> _Options: ...
+    @property
+    def diagnostics(self) -> list[_Issue]: ...
+    @property
+    def is_valid(self) -> bool: ...
+    def snapshot(self) -> Document: ...
+    def update(self, source: str) -> None: ...
+    def apply_edits(self, edits: Sequence[Union[Edit, tuple[int, int, str]]]) -> None: ...
+
+class _Span(TypedDict):
     start: int
     length: int
+
+class _Issue(_Span):
+    code: str
+    severity: Literal["Error", "Warning", "Info", "Hidden"]
+
+class _DiagnosticDefault(TypedDict):
+    code: str
+    severity: Literal["Error", "Warning", "Info", "Hidden"]
+    message: str
+
+class _Excerpt(TypedDict):
+    start: int
+    text: str
+    highlight: _Span
+
+class _FormattedDiagnostic(_DiagnosticDefault, _Span):
+    line: int
+    column: int
+    end_line: int
+    end_column: int
+    excerpt: Optional[_Excerpt]
 
 class _Summary(TypedDict):
     valid: bool
@@ -133,6 +618,53 @@ class _Reference(TypedDict):
     start: int
     length: int
 
+class _Output(_Span):
+    id: int
+
+class _Declaration(_Output):
+    kind: str
+    name: str
+    qualifier: Optional[str]
+    shadowed: Optional[int]
+
+class _Occurrence(_Reference):
+    owner: int
+    target: Optional[int]
+    ambiguous: bool
+    argument: Optional[int]
+
+class _Edge(TypedDict):
+    owner: int
+    target: int
+    sites: list[int]
+
+class _Graph(TypedDict):
+    edges: list[_Edge]
+    cycles: list[int]
+    reachable: list[int]
+    max_chain: Optional[int]
+
+class _Metrics(TypedDict):
+    calls: int
+    max_call_depth: int
+    max_expression_depth: int
+    argument_slots: int
+    supplied: int
+    omitted: int
+    references: int
+    variables: int
+    max_scope_depth: int
+
+class _Analysis:
+    def outputs(self) -> list[_Output]: ...
+    def declarations(self) -> list[_Declaration]: ...
+    def occurrences(self) -> list[_Occurrence]: ...
+    def visible(self, at: NodeView) -> list[int]: ...
+    def graph(self) -> _Graph: ...
+    def traverse(self, root: NodeView, direction: Literal["parents", "children", "above", "below", "full"] = ...) -> _Graph: ...
+    def metrics(self) -> _Metrics: ...
+    def release(self) -> None: ...
+
 class _Array(Protocol):
     def __arrow_c_array__(self, requested_schema: object = ...) -> object: ...
 
@@ -140,9 +672,15 @@ class _Stream(Protocol):
     def __arrow_c_stream__(self, requested_schema: object = ...) -> object: ...
 
 def validate(source: str, source_kind: str = ...) -> _Summary: ...
+def diagnostic_catalog() -> list[_DiagnosticDefault]: ...
+def format_diagnostics(
+    source: str, diagnostics: Sequence[_Issue], *, include_excerpt: bool = ...,
+) -> list[_FormattedDiagnostic]: ...
 def extract_references(source: str, source_kind: str = ...) -> list[_Reference]: ...
 def strip_comments(source: str) -> str: ...
 def apply_edits(source: str, edits: Sequence[tuple[int, int, str]]) -> str: ...
+def apply_edits_in_span(source: str, span: tuple[int, int], edits: Sequence[tuple[int, int, str]],
+                        ownership: Literal["Neither", "Start", "End", "Both"]) -> str: ...
 def quote_table_name(value: str) -> str: ...
 def quote_bracketed_name(value: str) -> str: ...
 def quote_string_literal(value: str) -> str: ...
@@ -151,6 +689,10 @@ def rename_references(
     *, qualifier: Optional[str] = ...,
 ) -> str: ...
 
+@overload
+def analyze_arrow(array: _Array, fields: Sequence[str], source_kind: str = ...) -> pa.StructArray: ...
+@overload
+def analyze_arrow(array: _Stream, fields: Sequence[str], source_kind: str = ...) -> pa.ChunkedArray: ...
 @overload
 def validate_arrow(array: _Array, source_kind: str = ...) -> pa.StructArray: ...
 @overload
@@ -173,4 +715,421 @@ def rename_references_arrow(
     array: _Stream, kind: str, old_name: str, new_name: str, source_kind: str = ...,
     *, qualifier: Optional[str] = ...,
 ) -> pa.ChunkedArray: ...
+```
+
+The following sections show annotated members and functions from the wheel,
+not constructors or implementation details. Obtain views and cursors from a
+[document](documents.md). Read `DocumentError.code` for failures and
+`Fact.confidence` and `Fact.value` for [editor results](editor.md).
+
+### dax_parse.syntax
+
+```python
+class DocumentError(Exception):
+    code: str
+
+class Span(NamedTuple):
+    start: int
+    length: int
+
+class Edit:
+    ...
+
+class Trivia:
+    @property
+    def kind(self) -> str: ...
+    @property
+    def span(self) -> Span: ...
+    @property
+    def text(self) -> str: ...
+    @property
+    def structure(self) -> Optional[NodeView]: ...
+
+class Token:
+    @property
+    def kind(self) -> str: ...
+    @property
+    def span(self) -> Span: ...
+    @property
+    def text(self) -> str: ...
+    def replace_with(self, replacement: str) -> Edit: ...
+    @property
+    def parent(self) -> NodeView: ...
+    @property
+    def is_missing(self) -> bool: ...
+    @property
+    def value_text(self) -> str: ...
+    @property
+    def leading_trivia(self) -> Iterator[Trivia]: ...
+    @property
+    def trailing_trivia(self) -> Iterator[Trivia]: ...
+
+_T = TypeVar('_T', bound='NodeView')
+
+class NodeView:
+    @property
+    def kind(self) -> str: ...
+    @property
+    def span(self) -> Span: ...
+    @property
+    def text(self) -> str: ...
+    def replace_with(self, replacement: str) -> Edit: ...
+    @property
+    def full_span(self) -> Span: ...
+    @property
+    def parent(self) -> Optional[NodeView]: ...
+    @property
+    def contains_diagnostics(self) -> bool: ...
+    @property
+    def contains_recovery(self) -> bool: ...
+    @property
+    def owner_token(self) -> Optional[Token]: ...
+    @overload
+    def walk(self) -> Iterator[NodeView]: ...
+    @overload
+    def walk(self, view: Type[_T], *, name: Optional[str]=...) -> Iterator[_T]: ...
+    @overload
+    def ancestors(self) -> Iterator[NodeView]: ...
+    @overload
+    def ancestors(self, view: Type[_T], *, name: Optional[str]=...) -> Iterator[_T]: ...
+    @property
+    def children(self) -> Iterator[NodeView]: ...
+    def tokens(self) -> Iterator[Token]: ...
+
+class Name(NodeView):
+    @property
+    def name(self) -> str: ...
+    @property
+    def qualifier(self) -> Optional[Name]: ...
+    @property
+    def member(self) -> Name: ...
+
+class ReferenceUse(Name):
+    @property
+    def reference_kind(self) -> str: ...
+    @property
+    def declaration(self) -> Optional[NodeView]: ...
+
+class Argument(NodeView):
+    @property
+    def expression(self) -> Optional[NodeView]: ...
+    @property
+    def state(self) -> str: ...
+
+class Separated(Generic[_T]):
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: int) -> _T: ...
+    def __iter__(self) -> Iterator[_T]: ...
+    def splice(self, start: int, count: int, texts: Sequence[str]) -> Edit: ...
+
+class ExpressionUnit(NodeView):
+    @property
+    def body(self) -> NodeView: ...
+
+class VisualCalculation(NodeView):
+    @property
+    def body(self) -> NodeView: ...
+
+class UdfBody(NodeView):
+    @property
+    def body(self) -> Lambda: ...
+
+class FormulaDefinition(NodeView):
+    @property
+    def target(self) -> Optional[Name]: ...
+    @property
+    def body(self) -> NodeView: ...
+
+class Query(NodeView):
+    @property
+    def statements(self) -> Iterator[NodeView]: ...
+    @property
+    def define(self) -> Optional[Define]: ...
+    @property
+    def shape(self) -> Optional[VisualShape]: ...
+    @property
+    def evaluations(self) -> Iterator[Evaluate]: ...
+
+class Define(NodeView):
+    @property
+    def definitions(self) -> Iterator[NodeView]: ...
+
+class Evaluate(NodeView):
+    @property
+    def table(self) -> NodeView: ...
+    @property
+    def shape(self) -> Optional[VisualShape]: ...
+    @property
+    def order_by(self) -> Optional[OrderBy]: ...
+    @property
+    def start_at(self) -> Optional[StartAt]: ...
+
+class OrderBy(NodeView):
+    @property
+    def items(self) -> Iterator[OrderItem]: ...
+
+class OrderItem(NodeView):
+    @property
+    def expression(self) -> NodeView: ...
+    @property
+    def direction(self) -> Optional[Token]: ...
+
+class StartAt(NodeView):
+    @property
+    def expressions(self) -> Iterator[NodeView]: ...
+
+class VisualShape(NodeView):
+    @property
+    def axes(self) -> Iterator[Axis]: ...
+    @property
+    def densify(self) -> Optional[Densify]: ...
+
+class Axis(NodeView):
+    @property
+    def axis(self) -> NodeView: ...
+    @property
+    def groups(self) -> Iterator[Group]: ...
+    @property
+    def totals(self) -> Iterator[Total]: ...
+    @property
+    def order_by(self) -> Optional[OrderBy]: ...
+
+class Group(NodeView):
+    @property
+    def expressions(self) -> Iterator[NodeView]: ...
+
+class Total(NodeView):
+    @property
+    def expressions(self) -> Iterator[NodeView]: ...
+
+class Densify(NodeView):
+    @property
+    def expression(self) -> NodeView: ...
+
+class Variables(NodeView):
+    @property
+    def declarations(self) -> Iterator[Variable]: ...
+    @property
+    def return_clause(self) -> Return: ...
+
+class Variable(NodeView):
+    @property
+    def name(self) -> Token: ...
+    @property
+    def initializer(self) -> NodeView: ...
+
+class QueryVariable(NodeView):
+    @property
+    def name(self) -> Token: ...
+    @property
+    def initializer(self) -> NodeView: ...
+
+class Return(NodeView):
+    @property
+    def expression(self) -> NodeView: ...
+
+class Lambda(NodeView):
+    @property
+    def open(self) -> Token: ...
+    @property
+    def parameters(self) -> Separated[Parameter]: ...
+    @property
+    def close(self) -> Token: ...
+    @property
+    def body(self) -> NodeView: ...
+
+class Parameter(NodeView):
+    @property
+    def name(self) -> Token: ...
+    @property
+    def hints(self) -> Iterator[NodeView]: ...
+    @property
+    def default_value(self) -> Optional[NodeView]: ...
+
+class Measure(NodeView):
+    @property
+    def name(self) -> Name: ...
+    @property
+    def initializer(self) -> NodeView: ...
+    @property
+    def annotations(self) -> Iterator[Annotation]: ...
+
+class Function(NodeView):
+    @property
+    def name(self) -> Name: ...
+    @property
+    def body(self) -> Lambda: ...
+    @property
+    def annotations(self) -> Iterator[Annotation]: ...
+
+class Annotation(NodeView):
+    @property
+    def name(self) -> Token: ...
+    @property
+    def value(self) -> NodeView: ...
+
+class Call(NodeView):
+    @property
+    def callee(self) -> Name: ...
+    @property
+    def open(self) -> Token: ...
+    @property
+    def arguments(self) -> Separated[Argument]: ...
+    @property
+    def close(self) -> Token: ...
+
+class Literal(NodeView):
+    @property
+    def literal(self) -> Token: ...
+
+class Variation(NodeView):
+    @property
+    def base(self) -> Name: ...
+    @property
+    def dot(self) -> Token: ...
+    @property
+    def suffix(self) -> Name: ...
+
+class Unary(NodeView):
+    @property
+    def operator(self) -> Token: ...
+    @property
+    def operand(self) -> NodeView: ...
+
+class Parentheses(NodeView):
+    @property
+    def open(self) -> Token: ...
+    @property
+    def expression(self) -> NodeView: ...
+    @property
+    def close(self) -> Token: ...
+
+class ColumnDefinition(NodeView):
+    @property
+    def name(self) -> Name: ...
+    @property
+    def initializer(self) -> NodeView: ...
+    @property
+    def annotations(self) -> Iterator[Annotation]: ...
+
+class TableDefinition(NodeView):
+    @property
+    def name(self) -> Name: ...
+    @property
+    def initializer(self) -> NodeView: ...
+    @property
+    def annotations(self) -> Iterator[Annotation]: ...
+
+class MParameterDefinition(NodeView):
+    @property
+    def name(self) -> Name: ...
+    @property
+    def initializer(self) -> NodeView: ...
+    @property
+    def annotations(self) -> Iterator[Annotation]: ...
+
+class EntityDefinition(NodeView):
+    @property
+    def name(self) -> Name: ...
+    @property
+    def initializer(self) -> NodeView: ...
+    @property
+    def annotations(self) -> Iterator[Annotation]: ...
+
+class RowConstructor(NodeView):
+    @property
+    def open(self) -> Token: ...
+    @property
+    def elements(self) -> Separated[NodeView]: ...
+    @property
+    def close(self) -> Token: ...
+
+class TableConstructor(NodeView):
+    @property
+    def open(self) -> Token: ...
+    @property
+    def elements(self) -> Separated[NodeView]: ...
+    @property
+    def close(self) -> Token: ...
+
+class Binary(NodeView):
+    @property
+    def left(self) -> NodeView: ...
+    @property
+    def operator(self) -> Token: ...
+    @property
+    def right(self) -> NodeView: ...
+
+class Membership(NodeView):
+    @property
+    def left(self) -> NodeView: ...
+    @property
+    def operator(self) -> Token: ...
+    @property
+    def right(self) -> NodeView: ...
+```
+
+### dax_parse.editor
+
+```python
+T = TypeVar('T')
+
+class Fact(Generic[T]):
+    confidence: str
+    value: T
+
+class ActiveCall(NamedTuple):
+    callee: Span
+    position: int
+    slot: Optional[str]
+
+class Expected(NamedTuple):
+    role: str
+    spelling: Optional[str]
+
+class Expectations(NamedTuple):
+    can_terminate: bool
+    items: list[Expected]
+
+class Definition(NamedTuple):
+    kind: str
+    span: Optional[Span]
+
+class Refusal(NamedTuple):
+    reason: str
+    span: Span
+
+class Change(NamedTuple):
+    start: int
+    length: int
+    replacement: str
+
+class Proposal:
+    @property
+    def changes(self) -> tuple[Change, ...]: ...
+    def apply(self, doc) -> None: ...
+
+class Explanation(NamedTuple):
+    observed: Span
+    related: Optional[Span]
+    hint: str
+    expected: Fact[Expectations]
+    grouped: list[int]
+
+class Cursor:
+    def neighbors(self) -> tuple[Optional[Token], Optional[Token]]: ...
+    def calls(self) -> Fact[list[ActiveCall]]: ...
+    def expectations(self) -> Fact[Expectations]: ...
+    def visible(self) -> Fact[list[Span]]: ...
+    def definition(self) -> Fact[Definition]: ...
+    def references(self) -> Fact[list[Span]]: ...
+    def rename(self, name: str) -> Union[Proposal, Refusal]: ...
+```
+
+### dax_parse.text
+
+```python
+def to_index(source: str, utf16_offset: int) -> int: ...
+
+def to_utf16(source: str, index: int) -> int: ...
 ```

@@ -21,13 +21,13 @@ jobs:
             --no-progress --include-fragments
             README.md 'docs/*.md' examples/cookbook/README.md
             crates/dax-py/README.md packages/dax-wasm/README.md
-      - name: Download and verify v0.1.1
+      - name: Download and verify v0.3.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.1.1 --repo savoy9/DaxParse-RS --dir target/cookbook
+          gh release download v0.3.0 --repo savoy9/DaxParse-RS --dir target/cookbook
           (cd target/cookbook && sha256sum --check SHA256SUMS)
-          tar -xzf target/cookbook/dax-core-0.1.1.crate -C target/cookbook
+          tar -xzf target/cookbook/dax-core-0.3.0.crate -C target/cookbook
       - name: Check binding declarations and Rust consumer
         run: |
           python3 docs/generate_signatures.py
@@ -53,9 +53,11 @@ jobs:
         run: |
           uv venv --python 3.12 target/cookbook/.venv
           . target/cookbook/.venv/bin/activate
-          uv pip install target/cookbook/dax_parse-0.1.1-cp39-abi3-manylinux_2_34_x86_64.whl
+          uv pip install --no-index target/cookbook/dax_parse-0.3.0-cp39-abi3-manylinux_2_28_x86_64.whl
           python examples/cookbook/scalar.py
+          python examples/editor.py
           uv pip install pyarrow==20.0.0
           python examples/cookbook/batches.py
+          python examples/analysis.py
           uv pip install pyspark==4.0.1 pandas==2.3.3
           PYSPARK_PYTHON="$(command -v python)" python examples/cookbook/spark.py
