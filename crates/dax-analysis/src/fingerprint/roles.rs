@@ -1,20 +1,24 @@
 //! Closed v1 rules for direct arguments. Nested expressions never inherit
 //! protection; a nested call starts its own scan.
-use dax_core::{NodeId, NodeKind as N, ParseArena, TokenKind as K};
+use super::LiteralRole;
+use dax_core::{NodeId, NodeKind as N, ParseArena, TextSpan, TokenKind as K};
 
 enum Rule {
-    Alternating(usize),
+    Generic,
+    Alternating(usize, LiteralRole),
     Rank,
     Select,
     GroupBy,
     Summarize,
     SummarizeColumns,
     Labels,
+    Rollup { prefix: u8, key: bool },
     Retain,
 }
 
 struct Scan {
     list: NodeId,
+    callee: TextSpan,
     rule: Rule,
     position: usize,
     value: bool,
@@ -24,7 +28,7 @@ struct Scan {
 pub(super) struct Roles {
     current: Option<Scan>,
     outer: Vec<Scan>,
-    protected: Option<NodeId>,
+    protected: Option<(NodeId, LiteralRole)>,
 }
 
 fn direct(tree: &ParseArena, mut id: NodeId) -> NodeId {
@@ -35,18 +39,27 @@ fn direct(tree: &ParseArena, mut id: NodeId) -> NodeId {
 }
 
 impl Roles {
-    /// The caller supplies only unqualified, non-local callees.
-    pub(super) fn enter(&mut self, tree: &ParseArena, list: NodeId, name: &str) {
+    /// Only inventory needs to track generic calls and distinguish subtotal
+    /// names from uncertain literals (both are always retained).
+    pub(super) fn enter(
+        &mut self,
+        tree: &ParseArena,
+        list: NodeId,
+        callee: TextSpan,
+        builtin: Option<&str>,
+        inventory: bool,
+    ) {
+        use LiteralRole::{OutputName, SortDirection};
         use Rule::*;
-        let is = |word: &str| name.eq_ignore_ascii_case(word);
+        let is = |word: &str| builtin.is_some_and(|name| name.eq_ignore_ascii_case(word));
         let rule = if is("ROW") {
-            Alternating(0)
+            Alternating(0, OutputName)
         } else if is("ADDCOLUMNS") {
-            Alternating(1)
+            Alternating(1, OutputName)
         } else if is("TOPN") {
-            Alternating(3)
+            Alternating(3, SortDirection)
         } else if is("TOPNSKIP") || is("CONCATENATEX") {
-            Alternating(4)
+            Alternating(4, SortDirection)
         } else if is("RANKX") {
             Rank
         } else if is("DATATABLE") {
@@ -62,7 +75,7 @@ impl Roles {
                     tree.nodes[direct(tree, id).index()].kind == N::TableConstructorExpression
                 })
             {
-                Alternating(0)
+                Alternating(0, OutputName)
             } else {
                 Retain
             }
@@ -75,15 +88,23 @@ impl Roles {
         } else if is("SUMMARIZECOLUMNS") {
             SummarizeColumns
         } else if is("ROLLUPADDISSUBTOTAL") {
-            // Keys and filters cannot be direct literals. Every direct literal
-            // is therefore either a subtotal name or in the uncertain suffix.
-            Retain
+            if inventory {
+                Rollup {
+                    prefix: 0,
+                    key: false,
+                }
+            } else {
+                Retain
+            }
+        } else if inventory {
+            Generic
         } else {
             return;
         };
         let skip_table = matches!(rule, Select | GroupBy | Summarize);
         if let Some(outer) = self.current.replace(Scan {
             list,
+            callee,
             rule,
             position: 0,
             value: skip_table,
@@ -96,7 +117,7 @@ impl Roles {
         &mut self,
         tree: &ParseArena,
         id: NodeId,
-        is_rollup: impl FnOnce(NodeId) -> bool,
+        is_builtin: impl Fn(NodeId, &str) -> bool,
     ) {
         let Some(scan) = &mut self.current else {
             return;
@@ -104,9 +125,14 @@ impl Roles {
         if tree.nodes[id.index()].parent != Some(scan.list) {
             return;
         }
-        let expr = tree.expression(id).map(|n| direct(tree, n));
-        if scan.retain(tree, expr, is_rollup) {
-            self.protected = expr.filter(|n| tree.nodes[n.index()].kind == N::LiteralExpression);
+        let i = scan.position;
+        scan.position += 1;
+        if !matches!(scan.rule, Rule::Generic) {
+            let expr = tree.expression(id).map(|n| direct(tree, n));
+            let role = scan.role(tree, expr, i, is_builtin);
+            if role != LiteralRole::Value {
+                self.protected = expr.map(|n| (n, role));
+            }
         }
     }
 
@@ -116,56 +142,92 @@ impl Roles {
         }
     }
 
-    pub(super) fn is_slot(&self, literal: NodeId) -> bool {
-        self.protected != Some(literal)
+    pub(super) fn role(&self, literal: NodeId) -> LiteralRole {
+        self.protected
+            .filter(|(id, _)| *id == literal)
+            .map_or(LiteralRole::Value, |(_, role)| role)
+    }
+
+    pub(super) fn call(&self) -> Option<(TextSpan, u32)> {
+        self.current
+            .as_ref()
+            .map(|s| (s.callee, (s.position - 1) as u32))
     }
 }
 
 impl Scan {
-    fn retain(
+    fn role(
         &mut self,
         tree: &ParseArena,
         expr: Option<NodeId>,
-        is_rollup: impl FnOnce(NodeId) -> bool,
-    ) -> bool {
+        i: usize,
+        is_builtin: impl Fn(NodeId, &str) -> bool,
+    ) -> LiteralRole {
+        use LiteralRole::*;
         use Rule::*;
-        let i = self.position;
-        self.position += 1;
         if std::mem::take(&mut self.value) {
-            return false;
+            return Value;
         }
         let kind = expr.map(|id| tree.nodes[id.index()].kind);
+        let column = matches!(
+            kind,
+            Some(N::BracketedName | N::QualifiedName | N::VariationExpression)
+        );
+        let string = || {
+            expr.is_some_and(|id| {
+                kind == Some(N::LiteralExpression)
+                    && tree.tokens[tree.children(id)[0].token().unwrap().index()].kind
+                        == K::StringLiteralToken
+            })
+        };
+        let calls = |name| expr.is_some_and(|id| is_builtin(id, name));
         match self.rule {
-            Alternating(start) => return i >= start && (i - start).is_multiple_of(2),
-            Rank => return i == 3,
-            Retain => return true,
-            Select | GroupBy | Summarize
-                if matches!(
-                    kind,
-                    Some(N::BracketedName | N::QualifiedName | N::VariationExpression)
-                ) =>
-            {
-                return false;
+            Generic => return Value,
+            Alternating(start, role) => {
+                return if i >= start && (i - start).is_multiple_of(2) {
+                    role
+                } else {
+                    Value
+                };
             }
-            Summarize if expr.and_then(|id| tree.callee(id)).is_some_and(is_rollup) => {
+            Rank => return if i == 3 { SortDirection } else { Value },
+            Retain => return Uncertain,
+            Rollup {
+                ref mut prefix,
+                ref mut key,
+            } => {
+                // Before a name there must be one key, optionally preceded
+                // by one nonliteral filter (which can itself look like a key).
+                if *key && string() {
+                    *prefix = 0;
+                    *key = false;
+                    return OutputName;
+                }
+                if *prefix < 2 && kind != Some(N::LiteralExpression) {
+                    *prefix += 1;
+                    *key = column || calls("ROLLUPGROUP");
+                    return Value;
+                }
+                self.rule = Retain;
+                return Uncertain;
+            }
+            Select | GroupBy | Summarize if column => return Value,
+            Summarize if calls("ROLLUP") => {
                 self.rule = Labels;
-                return false;
+                return Value;
             }
             SummarizeColumns if kind.is_some() && kind != Some(N::LiteralExpression) => {
-                return false;
+                return Value;
             }
             GroupBy | Summarize | SummarizeColumns => self.rule = Labels,
             Select | Labels => {}
         }
-        if let Some(id) = expr
-            && kind == Some(N::LiteralExpression)
-            && tree.tokens[tree.children(id)[0].token().unwrap().index()].kind
-                == K::StringLiteralToken
-        {
+        if string() {
             self.value = true;
+            OutputName
         } else {
             self.rule = Retain;
+            Uncertain
         }
-        true
     }
 }

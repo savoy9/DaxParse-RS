@@ -2,7 +2,7 @@
 #[path = "../../allocation_counter.rs"]
 mod counter;
 
-use dax_analysis::{Analysis, FingerprintMode::*};
+use dax_analysis::{Analysis, FingerprintMode::*, LiteralMode};
 use dax_core::{Document, ParseArena, ParseOptions, SourceKind, parse_into, validate_into};
 use std::{hint::black_box, time::Instant};
 
@@ -18,6 +18,10 @@ fn main() {
         let (text, _) = query(units, 8);
         run("truncated", text.strip_suffix(')').unwrap(), 0, false);
         run("malformed", &text.replace("T[C]", "#[C]"), 0, false);
+    }
+    for (shape, width) in [("large_narrow", 8), ("large_wide", 128)] {
+        let (text, slots) = query(262_144, width);
+        run(shape, &text, slots, true);
     }
 }
 
@@ -108,6 +112,25 @@ fn run(shape: &str, text: &str, slots: usize, valid: bool) {
             let doc = parse();
             let a = Analysis::new(&doc).unwrap();
             black_box(a.fingerprints(l1, l2).unwrap());
+        });
+    }
+    let check = analysis
+        .inspect_literals(Skip, Skip, LiteralMode::Both)
+        .unwrap();
+    assert_eq!(check.inventory.unwrap().len(), slots);
+    assert_eq!(check.template.unwrap().placeholders.len(), slots);
+    for (operation, l2, mode) in [
+        ("retained_inventory", Skip, LiteralMode::Inventory),
+        ("retained_l2_inventory", Digest, LiteralMode::Inventory),
+        ("retained_l2_template", Digest, LiteralMode::Template),
+        ("retained_l2_inspection", Digest, LiteralMode::Both),
+    ] {
+        report(operation, &mut || {
+            black_box(
+                black_box(&analysis)
+                    .inspect_literals(Skip, l2, mode)
+                    .unwrap(),
+            );
         });
     }
 }
