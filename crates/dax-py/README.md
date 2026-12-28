@@ -51,6 +51,11 @@ For [local analysis](../../docs/analysis.md), use
 The analysis column reports null inputs via `status="null"` rather than
 nulling the parent struct; it has no scalar one-shot alias.
 
+[Workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow)
+requires a wheel built from main, not v0.3.0. With that wheel, select
+`analysis.fingerprints(["l2"])` or `dax.analyze_arrow(values, ["l2"], "Query")`.
+The [runnable example](../../examples/fingerprints.py) includes local PySpark.
+
 `validate_arrow`, `extract_references_arrow`, `strip_comments_arrow` and
 `rename_references_arrow` take **one string column**, not an entire table.
 They use checked, zero-copy Arrow C Data import and export newly built result

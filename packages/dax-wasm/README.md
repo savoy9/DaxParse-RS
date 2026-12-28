@@ -28,9 +28,11 @@ try {
 }
 ```
 
-For [local analysis](../../docs/analysis.md), use
+For [local analysis](../../docs/analysis.md) in v0.3.0, use
 `doc.analysis()` and select `metrics()`, `occurrences()` or `graph()`.
 `release()` drops the shared analysis indexes without freeing `doc`.
+For [`fingerprints()`](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
+[build the package](#build-and-measure) from main; the v0.3.0 tarball does not include it.
 
 For one-shot calls use `parse` (validity and diagnostics), `validate`,
 `references`, `lex` (tokens including EOF and lexer diagnostics), `syntaxFacts`

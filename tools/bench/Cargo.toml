@@ -8,6 +8,9 @@ publish = false
 [dependencies]
 dax-core = { path = "../../crates/dax-core" }
 
+[dev-dependencies]
+dax-analysis = { path = "../../crates/dax-analysis" }
+
 # Only the shared allocation counter implements GlobalAlloc.
 [lints.rust]
 unsafe_code = "deny"
