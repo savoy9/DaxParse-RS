@@ -48,6 +48,9 @@ For [local analysis](../../docs/analysis.md) in a source build, use
 `Document(source).analysis()` or `analyze_arrow(values, ["calls", "edges"])`.
 The analysis column reports null inputs via `status="null"` rather than
 nulling the parent struct; it has no scalar one-shot alias.
+For [workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
+select `analysis.fingerprints(["l2"])` or `analyze_arrow(values, ["l2"], "Query")`.
+The [runnable example](../../examples/fingerprints.py) includes local PySpark.
 
 `validate_arrow`, `extract_references_arrow`, `strip_comments_arrow` and
 `rename_references_arrow` take **one string column**, not an entire table.

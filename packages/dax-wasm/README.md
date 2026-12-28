@@ -29,7 +29,8 @@ try {
 ```
 
 For [local analysis](../../docs/analysis.md) in a source build, use
-`doc.analysis()` and select `metrics()`, `occurrences()` or `graph()`.
+`doc.analysis()` and select `metrics()`, `occurrences()`, `graph()` or
+[`fingerprints()`](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow).
 `release()` drops the shared analysis indexes without freeing `doc`.
 
 For one-shot calls use `parse` (validity and diagnostics), `validate`,

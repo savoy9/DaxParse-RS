@@ -420,6 +420,36 @@ impl DaxDocument {
     pub fn release_analysis(&mut self) {
         self.analysis.take();
     }
+    pub fn fingerprints(&mut self, mask: u32) -> Result<usize, String> {
+        use dax_analysis::{FingerprintError, bindings::FingerprintFields};
+        let fields = FingerprintFields {
+            l1: mask & 1 != 0,
+            l2: mask & 2 != 0,
+            l1_canonical: mask & 4 != 0,
+            l2_canonical: mask & 8 != 0,
+            literals: mask & 16 != 0,
+            template: mask & 32 != 0,
+        };
+        let (source, text) = if fields.literals {
+            let text = self.buffer.text();
+            (text.source, Some(text))
+        } else {
+            (self.buffer.source(), None)
+        };
+        let out = fields
+            .read(
+                self.analysis.get_or_init(Default::default),
+                &self.arena,
+                source,
+                self.options.source_kind,
+            )
+            .map_err(|error| match error {
+                FingerprintError::UnsupportedSyntax => "UnsupportedSyntax",
+                FingerprintError::LimitExceeded => "LimitExceeded",
+                FingerprintError::NoLevels => "InvalidOptions",
+            })?;
+        Ok(self.wire.fingerprints(fields, out, text))
+    }
     pub fn metrics(&self) -> Vec<u32> {
         let m = self
             .analysis

@@ -62,5 +62,6 @@ cp "$crate/fixtures/documents.tsv" fixtures/
 cp "$crate/fixtures/splices.tsv" fixtures/
 cp "$root"/fixtures/{analysis,graph,metrics}.tsv fixtures/
 cp "$root"/fixtures/editor-*.tsv fixtures/
+cp "$root/fixtures/fingerprint-v1.jsonl" fixtures/
 cp -r "$root/crates/dax-py/tests" crates/dax-py/
 "$py" -I -m pytest -q crates/dax-py/tests

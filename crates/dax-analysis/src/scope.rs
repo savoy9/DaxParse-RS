@@ -121,6 +121,21 @@ fn damaged_name(tree: &ParseArena, id: NodeId) -> bool {
 }
 
 impl Scope {
+    /// Only uniquely activated declarations have a visibility interval.
+    /// Include duplicates in declaration order even when they never activate.
+    pub(super) fn lexical_declarations(&self) -> impl Iterator<Item = (u32, bool)> {
+        self.declarations
+            .iter()
+            .zip(&self.visibility)
+            .filter(|(d, _)| {
+                matches!(
+                    d.kind,
+                    N::VariableDeclaration | N::QueryVariableDefinition | N::Parameter
+                )
+            })
+            .map(|(d, visible)| (d.id, visible.is_some()))
+    }
+
     fn build(tree: &ParseArena, source: &str) -> Self {
         let root = tree.root().unwrap();
         let mut declarations = Vec::new();
@@ -234,7 +249,7 @@ impl Scope {
 }
 
 impl Cache {
-    fn scope(&self, tree: &ParseArena, source: &str) -> &Scope {
+    pub(super) fn scope(&self, tree: &ParseArena, source: &str) -> &Scope {
         self.scope.get_or_init(|| Scope::build(tree, source))
     }
     pub fn declarations(&self, tree: &ParseArena, source: &str) -> &[Declaration] {
