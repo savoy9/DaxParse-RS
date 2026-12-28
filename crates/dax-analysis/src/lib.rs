@@ -3,6 +3,11 @@
 //! join keys within a revision, never handles accepted by another analysis.
 use dax_core::{Document, NodeId, NodeKind, ParseArena, Severity, TextSpan, TokenKind, TokenState};
 use std::sync::OnceLock;
+mod fingerprint;
+pub use fingerprint::{
+    Fingerprint, FingerprintError, FingerprintMode, Fingerprints, Literal, LiteralInspection,
+    LiteralMode, LiteralRole, Operand, Template,
+};
 mod graph;
 mod metrics;
 pub use metrics::Metrics;
@@ -16,6 +21,17 @@ pub use scope::{Declaration, Occurrence};
 pub enum InputError<'a> {
     Empty,
     Invalid(&'a [dax_core::Diagnostic]),
+}
+
+impl InputError<'_> {
+    /// A parser or lexer limit rejected the revision. Keep all the original
+    /// diagnostics, including any other syntax errors, in `Invalid`.
+    pub fn is_limit_exceeded(&self) -> bool {
+        use dax_core::DiagCode::*;
+        matches!(self, Self::Invalid(ds) if ds.iter().any(|d| matches!(
+            d.code, CandidateLengthExceeded | ElementCountExceeded | MaximumNestingDepthExceeded
+        )))
+    }
 }
 
 impl std::fmt::Display for InputError<'_> {
@@ -175,6 +191,57 @@ pub mod bindings {
     }
     pub use super::cache::Cache;
 
+    pub const FINGERPRINT_VERSION: u8 = fingerprint::VERSION;
+
+    #[derive(Default, Clone, Copy)]
+    pub struct FingerprintFields {
+        pub l1: bool,
+        pub l2: bool,
+        pub l1_canonical: bool,
+        pub l2_canonical: bool,
+        pub literals: bool,
+        pub template: bool,
+    }
+
+    impl FingerprintFields {
+        /// Call only after checking the entire revision, like the other cache reads.
+        pub fn read<'a>(
+            self,
+            cache: &Cache,
+            tree: &'a ParseArena,
+            source: &'a str,
+            kind: dax_core::SourceKind,
+        ) -> Result<LiteralInspection<'a>, FingerprintError> {
+            use FingerprintMode::*;
+            let input = fingerprint::Input {
+                tree,
+                source,
+                kind,
+                cache,
+            };
+            let mode = |digest, canonical| match (digest, canonical) {
+                (_, true) => Canonical,
+                (true, false) => Digest,
+                _ => Skip,
+            };
+            let l1 = mode(self.l1, self.l1_canonical);
+            let l2 = mode(self.l2, self.l2_canonical);
+            let inspect = match (self.literals, self.template) {
+                (true, true) => LiteralMode::Both,
+                (true, false) => LiteralMode::Inventory,
+                (false, true) => LiteralMode::Template,
+                (false, false) => {
+                    return Ok(LiteralInspection {
+                        fingerprints: input.keys(l1, l2)?,
+                        inventory: None,
+                        template: None,
+                    });
+                }
+            };
+            input.inspect(l1, l2, inspect)
+        }
+    }
+
     pub fn direction(value: &str) -> Option<Direction> {
         use Direction::*;
         Some(match value {
@@ -192,6 +259,27 @@ pub mod bindings {
 mod tests {
     use super::*;
     use dax_core::{ParseOptions, SourceKind};
+
+    #[test]
+    fn fingerprinting_shares_only_lexical_work() {
+        use FingerprintMode::*;
+        let doc = Document::parse("ROW(\"N\", 1)".into(), Default::default()).unwrap();
+        let a = Analysis::new(&doc).unwrap();
+        a.fingerprints(Digest, Digest).unwrap();
+        assert!(a.cache.scope.get().is_none());
+        let doc = Document::parse("VAR x=1 RETURN x".into(), Default::default()).unwrap();
+        let a = Analysis::new(&doc).unwrap();
+        let out = a
+            .inspect_literals(Skip, Skip, LiteralMode::Inventory)
+            .unwrap();
+        assert_eq!(out.inventory.unwrap()[0].slot, Some(0));
+        assert!(a.cache.scope.get().is_none());
+        a.fingerprints(Digest, Digest).unwrap();
+        assert!(a.cache.scope.get().is_some());
+        assert!(a.cache.graph.get().is_none() && a.cache.metrics.get().is_none());
+        drop(a);
+        assert!(Analysis::new(&doc).unwrap().cache.scope.get().is_none());
+    }
 
     #[test]
     fn costs_are_independent() {

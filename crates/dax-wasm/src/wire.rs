@@ -114,6 +114,95 @@ impl Wire {
         self.finish()
     }
 
+    // Length in bytes followed by little-endian words, padded only on the wire.
+    fn binary(&mut self, bytes: &[u8]) {
+        self.words.push(bytes.len() as u32);
+        self.words.extend(bytes.chunks(4).map(|chunk| {
+            let mut word = [0; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            u32::from_le_bytes(word)
+        }));
+    }
+
+    pub(super) fn fingerprints(
+        &mut self,
+        fields: dax_analysis::bindings::FingerprintFields,
+        out: dax_analysis::LiteralInspection<'_>,
+        text: Option<Text<'_>>,
+    ) -> usize {
+        use dax_analysis::{LiteralRole, Operand, bindings::FINGERPRINT_VERSION};
+        self.begin();
+        self.words.push(FINGERPRINT_VERSION.into());
+        for (digest, key) in [
+            (fields.l1, out.fingerprints.normalized),
+            (fields.l2, out.fingerprints.parameterized),
+        ] {
+            if let Some(key) = key {
+                if digest {
+                    self.binary(&key.digest);
+                }
+                if let Some(bytes) = key.canonical {
+                    self.binary(&bytes);
+                }
+            }
+        }
+        if let Some(rows) = out.inventory {
+            let text = text.unwrap();
+            self.words.push(rows.len() as u32);
+            for literal in rows {
+                let (start, length) = text.span(literal.span);
+                let spelling = self.append(literal.spelling);
+                let value = self.append(&literal.value);
+                let category = token_name(literal.category);
+                let role = match literal.role {
+                    LiteralRole::Value => 0,
+                    LiteralRole::OutputName => 1,
+                    LiteralRole::SortDirection => 2,
+                    LiteralRole::Uncertain => 3,
+                };
+                let (op, side) = literal.operator.map_or(("", 0), |(op, side)| {
+                    (
+                        token_name(op),
+                        match side {
+                            Operand::Unary => 1,
+                            Operand::Left => 2,
+                            Operand::Right => 3,
+                        },
+                    )
+                });
+                let ((call, len), arg) = literal
+                    .call
+                    .map_or(((0, 0), u32::MAX), |(s, a)| (text.span(s), a));
+                self.words.extend([
+                    start,
+                    length,
+                    spelling,
+                    value,
+                    category.as_ptr() as u32,
+                    category.len() as u32,
+                    literal.slot.unwrap_or(u32::MAX),
+                    role,
+                    op.as_ptr() as u32,
+                    op.len() as u32,
+                    side,
+                    call,
+                    len,
+                    arg,
+                ]);
+            }
+        }
+        if let Some(t) = out.template {
+            self.append(&t.text);
+            Text::with_source(&t.text, |template| {
+                for s in t.placeholders {
+                    let (start, length) = template.span(s);
+                    self.words.extend([start, length]);
+                }
+            });
+        }
+        self.finish()
+    }
+
     pub(super) fn graph(&mut self, graph: &dax_analysis::Graph) -> usize {
         self.begin();
         self.words.extend([

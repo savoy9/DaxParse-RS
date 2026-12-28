@@ -13,11 +13,25 @@ use dax_core::{
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::{borrow::Cow, sync::Arc};
 pub(super) mod analysis;
+mod fingerprint;
 
 fn structure(columns: Vec<(&str, ArrayRef)>, nulls: Option<NullBuffer>) -> StructArray {
+    structure_with(columns, nulls, |field| field)
+}
+
+fn structure_with(
+    columns: Vec<(&str, ArrayRef)>,
+    nulls: Option<NullBuffer>,
+    describe: impl Fn(Field) -> Field,
+) -> StructArray {
     let (fields, arrays): (Vec<_>, Vec<_>) = columns
         .into_iter()
-        .map(|(name, array)| (Field::new(name, array.data_type().clone(), true), array))
+        .map(|(name, array)| {
+            (
+                describe(Field::new(name, array.data_type().clone(), true)),
+                array,
+            )
+        })
         .unzip();
     StructArray::new(fields.into(), arrays, nulls)
 }
@@ -410,6 +424,14 @@ impl Document {
         self.check_revision(revision)?;
         self.2.take();
         Ok(())
+    }
+    fn fingerprints<'py>(
+        &self,
+        py: Python<'py>,
+        revision: u64,
+        fields: Vec<String>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        fingerprint::scalar(py, self, revision, &fields)
     }
     fn metrics(&self, revision: u64) -> PyResult<std::collections::BTreeMap<&'static str, u32>> {
         let m = self.index(revision)?.metrics(self.0.arena());
