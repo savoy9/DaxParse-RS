@@ -112,8 +112,10 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    and their license in sync with `fixtures/` so extracted crate tests work
    offline. Run `python3 tools/release/verify.py`
    with Python 3.11+ to check versions. Only `vMAJOR.MINOR.PATCH` is accepted.
-2. Run **Distribution** on a branch with the approval field empty. PRs, main
-   pushes, `v*` tag pushes and empty dispatches only build and verify. The
+2. Run **Distribution** on a branch with the approval field empty. On PRs,
+   `assemble` checks both Linux and Windows wheels against the common Linux
+   archives without waiting for advisory macOS. PRs produce no release bundle.
+   Main pushes, `v*` tag pushes and empty dispatches are full dry runs. The
    workflow compares the public pinned .NET oracle with both Rust replay
    streams, runs locked native and downstream builds, packs all bindings and
    installs them in a temporary directory on each OS. It checks the
