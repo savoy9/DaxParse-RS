@@ -1,4 +1,5 @@
 mod args;
+mod batch;
 mod input;
 mod render;
 mod selection;
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 use tempfile::NamedTempFile;
 
 fn main() -> ExitCode {
-    let mut errors = io::stderr().lock();
+    let mut errors = io::stderr();
     let status = match run(&mut errors) {
         Ok(status) => status,
         Err(error) => {
@@ -66,6 +67,9 @@ fn process(
     errors: &mut dyn Write,
 ) -> io::Result<u8> {
     let mut out = BufWriter::new(destination);
+    if options.batch.input.is_some() {
+        return batch::process(options, inputs, files, &mut out, errors);
+    }
     let mut status = 0;
     let mut first = true;
     let parse = ParseOptions {

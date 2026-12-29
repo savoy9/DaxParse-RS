@@ -22,6 +22,13 @@ const KINDS: &[SourceKind] = &[
     FormulaDefinition,
 ];
 
+pub fn kind_named(name: &str) -> Option<SourceKind> {
+    KINDS
+        .iter()
+        .copied()
+        .find(|k| name.eq_ignore_ascii_case(&format!("{k:?}")))
+}
+
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Command {
@@ -40,6 +47,58 @@ pub enum Format {
     Human,
     Json,
     Jsonl,
+    Arrow,
+    ArrowFile,
+}
+
+impl Format {
+    pub fn arrow(self) -> bool {
+        matches!(self, Self::Arrow | Self::ArrowFile)
+    }
+
+    fn batch(name: &str) -> Result<Self, lexopt::Error> {
+        match name {
+            "jsonl" => Ok(Self::Jsonl),
+            "arrow" => Ok(Self::Arrow),
+            "arrow-file" => Ok(Self::ArrowFile),
+            _ => Err("expected jsonl, arrow or arrow-file".into()),
+        }
+    }
+}
+
+pub const DEFAULT_BATCH: usize = 1024;
+pub const DEFAULT_JOBS: usize = 4;
+
+#[derive(Default)]
+pub struct Batch {
+    pub input: Option<Format>,
+    pub column: Option<String>,
+    pub kind_column: Option<String>,
+    pub keep: Vec<String>,
+    pub keep_all: bool,
+    pub prefix: Option<String>,
+    pub jobs: Option<usize>,
+    pub size: Option<usize>,
+    pub fail_on_invalid: bool,
+    pub stats: bool,
+}
+
+impl Batch {
+    pub fn column(&self) -> &str {
+        self.column.as_deref().unwrap_or("dax")
+    }
+
+    pub fn jobs(&self) -> usize {
+        self.jobs.unwrap_or(DEFAULT_JOBS)
+    }
+
+    pub fn size(&self) -> usize {
+        self.size.unwrap_or(DEFAULT_BATCH)
+    }
+
+    pub fn generated(&self, name: &str) -> String {
+        format!("{}{name}", self.prefix.as_deref().unwrap_or_default())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -59,6 +118,7 @@ impl Unit {
 }
 
 pub struct Options {
+    pub batch: Batch,
     pub command: Command,
     pub selection: Selection,
     pub kind: SourceKind,
@@ -87,13 +147,16 @@ Usage: daxparse [COMMAND] [OPTIONS] [PATH | GLOB | -]...
   daxparse fingerprint --level l2 --canonical --json -e '1 + 2'
   daxparse literals -e 'ROW(\"Name\", 42)'
   daxparse template -e 'ROW(\"Name\", @P0 + 42)'
+  daxparse analyze --input-format jsonl --keep id --format arrow rows.jsonl
+  daxparse check --input-format arrow --format jsonl --stats -
+  daxparse fingerprint --input-format arrow-file --format arrow-file in.arrow --output out.arrow
 
   -e TEXT                Inline DAX; repeat or mix with paths and - for stdin
   --recursive            Traverse directories for .dax files; honor .gitignore
   --kind KIND            Source kind (default Expression); never inferred
   --query                Shorthand for --kind Query
   --offset-unit UNIT     utf16 (default) or utf8; half-open, zero-based
-  --format FORMAT        human (default), json (--json) or jsonl
+  --format FORMAT        human (default), json (--json), jsonl, arrow or arrow-file
   --include-source       Include decoded source in machine results
   --full                 Include exact tokens and trivia in the human tree
   --select LIST          Analyze only these comma-separated groups/fields (repeatable)
@@ -103,6 +166,17 @@ Usage: daxparse [COMMAND] [OPTIONS] [PATH | GLOB | -]...
   --deny-warnings        Fail on warnings without changing severity
   --output PATH          Atomically install results instead of writing stdout
   --overwrite            Allow replacing a non-input output file
+  --input-format FORMAT  Batch mode: jsonl (objects), arrow (IPC stream), arrow-file (IPC file)
+                         Output defaults to jsonl. Tokens/tree require jsonl both ways.
+  --column NAME          Nullable DAX string column (default dax)
+  --kind-column NAME     Required kind per row instead of --kind/--query
+  --keep LIST            Pass through comma-separated columns (repeatable)
+  --keep-all             Pass through every input column instead of --keep
+  --prefix TEXT          Prefix generated fields to avoid collisions
+  --jobs N               Maximum workers (1..64; default {DEFAULT_JOBS})
+  --batch-size N         Rows per input chunk (1..65536; default {DEFAULT_BATCH})
+  --fail-on-invalid      Fail extraction on invalid or empty DAX (check always does)
+  --stats                Write batch counts, bytes, elapsed time and rates to stderr
   -h, --help             Show this help
 
 With no inputs, read piped stdin or show help on a terminal.
@@ -133,6 +207,7 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
     let mut output = None;
     let mut overwrite = false;
     let mut inputs = Vec::new();
+    let mut batch = Batch::default();
     let mut stdin = false;
     let mut inline = 0;
     loop {
@@ -159,13 +234,35 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
             Long("query") if kind.is_none() => kind = Some(Query),
             Long("kind") if kind.is_none() => {
                 let name = parser.value()?.string()?;
-                kind = Some(
-                    *KINDS
-                        .iter()
-                        .find(|k| name.eq_ignore_ascii_case(&format!("{k:?}")))
-                        .ok_or("unknown --kind; see --help")?,
-                );
+                kind = Some(kind_named(&name).ok_or("unknown --kind; see --help")?);
             }
+            Long("input-format") if batch.input.is_none() => {
+                batch.input = Some(Format::batch(&parser.value()?.string()?)?)
+            }
+            Long("column") if batch.column.is_none() => {
+                batch.column = Some(parser.value()?.string()?)
+            }
+            Long("kind-column") if batch.kind_column.is_none() => {
+                batch.kind_column = Some(parser.value()?.string()?)
+            }
+            Long("prefix") if batch.prefix.is_none() => {
+                batch.prefix = Some(parser.value()?.string()?)
+            }
+            Long("keep-all") => batch.keep_all = true,
+            Long("keep") => {
+                for name in parser.value()?.string()?.split(',').map(str::trim) {
+                    if name.is_empty() || batch.keep.iter().any(|k| k == name) {
+                        return Err("empty or duplicate --keep column".into());
+                    }
+                    batch.keep.push(name.into());
+                }
+            }
+            Long("jobs") if batch.jobs.is_none() => batch.jobs = Some(parser.value()?.parse()?),
+            Long("batch-size") if batch.size.is_none() => {
+                batch.size = Some(parser.value()?.parse()?)
+            }
+            Long("stats") => batch.stats = true,
+            Long("fail-on-invalid") => batch.fail_on_invalid = true,
             Long("offset-unit") if unit.is_none() => {
                 unit = Some(match parser.value()?.string()?.as_str() {
                     "utf8" => Unit::Utf8,
@@ -178,8 +275,7 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
                 format = Some(match parser.value()?.string()?.as_str() {
                     "human" => Format::Human,
                     "json" => Format::Json,
-                    "jsonl" => Format::Jsonl,
-                    _ => return Err("expected --format human, json or jsonl".into()),
+                    other => Format::batch(other)?,
                 });
             }
             Value(value) => {
@@ -214,7 +310,55 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
     }
     let command = command.unwrap_or(Command::Check);
     let selection = Selection::new(command, &selectors, level.as_deref(), canonical)?;
-    let format = format.unwrap_or(Format::Human);
+    let format = format.unwrap_or(if batch.input.is_some() {
+        Format::Jsonl
+    } else {
+        Format::Human
+    });
+    if let Some(input) = batch.input {
+        if inline > 0 || !matches!(format, Format::Jsonl | Format::Arrow | Format::ArrowFile) {
+            return Err(
+                "batches require files or stdin and jsonl, arrow or arrow-file output".into(),
+            );
+        }
+        if (input.arrow() || format.arrow())
+            && (unit == Some(Unit::Utf8) || matches!(command, Command::Tokens | Command::Tree))
+        {
+            return Err(
+                "Arrow requires utf16; tokens and tree batches require jsonl input and output"
+                    .into(),
+            );
+        }
+        if batch.column().is_empty()
+            || batch
+                .kind_column
+                .as_deref()
+                .is_some_and(|k| k.is_empty() || k == batch.column() || kind.is_some())
+        {
+            return Err(
+                "use distinct nonempty columns and only one of --kind, --query or --kind-column"
+                    .into(),
+            );
+        }
+        if batch.keep_all && !batch.keep.is_empty() {
+            return Err("--keep and --keep-all are mutually exclusive".into());
+        }
+        if !(1..=64).contains(&batch.jobs()) || !(1..=65536).contains(&batch.size()) {
+            return Err("expected --jobs 1..64 and --batch-size 1..65536".into());
+        }
+    } else if format.arrow()
+        || batch.column.is_some()
+        || batch.kind_column.is_some()
+        || batch.prefix.is_some()
+        || batch.jobs.is_some()
+        || batch.size.is_some()
+        || batch.stats
+        || batch.fail_on_invalid
+        || batch.keep_all
+        || !batch.keep.is_empty()
+    {
+        return Err("batch options require --input-format".into());
+    }
     if overwrite && output.is_none() {
         return Err("--overwrite requires --output".into());
     }
@@ -235,6 +379,7 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
     }
     Ok(Some((
         Options {
+            batch,
             command,
             selection,
             kind: kind.unwrap_or(Expression),

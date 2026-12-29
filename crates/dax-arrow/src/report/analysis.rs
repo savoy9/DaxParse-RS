@@ -51,6 +51,65 @@ impl Selection {
     }
 }
 
+/// Internal adapter for ordered, possibly mixed-kind native batches. Like
+/// `Operation::Analysis`, but references can share the same recoverable CST.
+#[cfg(feature = "_bindings")]
+pub struct BatchPlan {
+    selection: Selection,
+    validation: bool,
+}
+
+#[cfg(feature = "_bindings")]
+impl BatchPlan {
+    pub fn new(fields: Vec<String>, refs: bool, validation: bool) -> Result<Self, String> {
+        let mut selection = if fields.is_empty() {
+            Selection {
+                fields,
+                fingerprints: None,
+            }
+        } else {
+            Selection::new(fields)?
+        };
+        if refs {
+            selection.fields.push("refs".into());
+        }
+        Ok(Self {
+            selection,
+            validation,
+        })
+    }
+
+    pub fn run(
+        &self,
+        inputs: &[(Option<&str>, dax_core::SourceKind)],
+        kind: Option<dax_core::SourceKind>,
+    ) -> Result<StructArray, String> {
+        let data = rows(
+            inputs.iter().map(|r| r.0),
+            ParseOptions {
+                source_kind: kind.unwrap_or(dax_core::SourceKind::Expression),
+                ..Default::default()
+            },
+            &self.selection.fields,
+            self.selection.fingerprints,
+            Some(BatchOptions {
+                inputs,
+                mixed: kind.is_none(),
+                validation: self.validation,
+            }),
+            #[cfg(test)]
+            None,
+        )?;
+        Ok(StructArray::from(data))
+    }
+}
+
+pub(crate) struct BatchOptions<'a> {
+    inputs: &'a [(Option<&'a str>, dax_core::SourceKind)],
+    mixed: bool,
+    validation: bool,
+}
+
 #[derive(Default)]
 struct Ranges {
     starts: Int64Builder,
@@ -103,11 +162,11 @@ impl Records {
         let mut fields: Fields = Vec::new();
         match name {
             "outputs" => fields.push(("id", Arc::new(self.ids.finish()))),
-            "declarations" | "occurrences" => {
+            "declarations" | "occurrences" | "refs" => {
                 if name == "declarations" {
                     fields.push(("id", Arc::new(self.ids.finish())));
                     fields.push(("shadowed", Arc::new(self.links.finish())));
-                } else {
+                } else if name == "occurrences" {
                     fields.push(("owner", Arc::new(self.ids.finish())));
                     fields.push(("target", Arc::new(self.links.finish())));
                     fields.push(("ambiguous", Arc::new(self.ambiguous.finish())));
@@ -168,7 +227,7 @@ impl Selected {
             "fingerprint_error" => Self::Failure(StringBuilder::with_capacity(rows, 0)),
             "cycles" | "reachable" => Self::Ids(Default::default()),
             "max_chain" => Self::Chain(Int64Builder::with_capacity(rows)),
-            "outputs" | "declarations" | "occurrences" | "edges" => {
+            "outputs" | "declarations" | "occurrences" | "edges" | "refs" => {
                 Self::Facts(Box::new(Records {
                     offsets: vec![0],
                     ..Default::default()
@@ -212,6 +271,7 @@ pub(crate) fn rows<'a>(
     opts: ParseOptions,
     fields: &[String],
     selection: Option<FingerprintFields>,
+    batch: Option<BatchOptions<'_>>,
     #[cfg(test)] fail_at: Option<(usize, dax_analysis::FingerprintError)>,
 ) -> Result<ArrayData, String> {
     let mut arena = ParseArena::default();
@@ -229,7 +289,15 @@ pub(crate) fn rows<'a>(
         .iter()
         .map(|name| Selected::new(name, rows.len()))
         .collect();
-    for row in rows {
+    let validation = batch.as_ref().is_some_and(|b| b.validation);
+    let mut present = NullBufferBuilder::new(rows.len());
+    let mut scratch = Vec::new();
+    for (i, row) in rows.enumerate() {
+        let mut opts = opts;
+        if let Some(b) = &batch {
+            opts.source_kind = b.inputs[i].1;
+            present.append(row.is_some());
+        }
         let mut failure = None;
         let state = if let Some(source) = row {
             parse_into(source, opts, &mut arena);
@@ -252,7 +320,7 @@ pub(crate) fn rows<'a>(
         let source = row.unwrap_or_default();
         let mapper = std::cell::OnceCell::new();
         let span = |s| mapper.get_or_init(|| utf16_spans(source))(s);
-        if ok || state == "invalid" {
+        if ok || state == "invalid" || (validation && row.is_some()) {
             for d in arena.diagnostics() {
                 append(&mut codes, d.code.as_str())?;
                 append(&mut severity, severity_name(d.severity))?;
@@ -366,6 +434,17 @@ pub(crate) fn rows<'a>(
                     append_ids(b, ids, ok)?;
                 }
                 Selected::Facts(b) => {
+                    if name == "refs" {
+                        if row.is_some() {
+                            arena.references_into(arena.root().unwrap(), source, &mut scratch);
+                            for r in scratch.drain(..) {
+                                b.name(reference_kind(r.kind), &r.name, r.qualifier.as_deref())?;
+                                b.ranges.push(span(arena.trimmed_span(r.node)));
+                            }
+                        }
+                        b.offsets.push(offset(b.kinds.len())?);
+                        continue;
+                    }
                     if ok {
                         match name.as_str() {
                             "outputs" => {
@@ -420,11 +499,16 @@ pub(crate) fn rows<'a>(
         ("severity", Arc::new(severity.finish())),
     ];
     diagnostics.finish(&mut issues);
+    let present = present.finish();
     let mut columns: Vec<(&str, ArrayRef)> = vec![
         ("status", Arc::new(status.finish())),
         (
             "diagnostics",
-            Arc::new(lists(structure(issues, None), offsets, None)),
+            Arc::new(lists(
+                structure(issues, None),
+                offsets,
+                if validation { present.clone() } else { None },
+            )),
         ),
     ];
     let nulls = valid.finish();
@@ -432,11 +516,23 @@ pub(crate) fn rows<'a>(
     for (name, builder) in fields.iter().zip(builders) {
         columns.push((
             name,
-            builder.finish(name, nulls.clone(), product_nulls.clone()),
+            builder.finish(
+                name,
+                if name == "refs" {
+                    present.clone()
+                } else {
+                    nulls.clone()
+                },
+                product_nulls.clone(),
+            ),
         ));
     }
     Ok(structure_with(columns, None, |field| {
-        fingerprint::field(field, opts.source_kind)
+        let mut field = fingerprint::field(field, opts.source_kind);
+        if batch.as_ref().is_some_and(|b| b.mixed) {
+            field.metadata_mut().remove("dax.source_kind");
+        }
+        field
     })
     .into_data())
 }
@@ -473,6 +569,7 @@ fn fingerprint_failure_preserves_valid_arrow_row() {
             },
             &fields,
             Some(selection),
+            None,
             failure,
         )
         .unwrap();

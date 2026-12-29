@@ -127,6 +127,31 @@ impl Selection {
     pub fn strict(&self) -> bool {
         !self.metrics.is_empty() || !self.dependencies.is_empty() || self.fingerprints.is_some()
     }
+
+    pub fn fields(&self) -> Vec<String> {
+        let metrics = metric_fields(Default::default());
+        let mut fields: Vec<_> = self
+            .metrics
+            .iter()
+            .map(|&i| metrics[i].0.to_owned())
+            .chain(self.dependencies.iter().map(|&name| name.to_owned()))
+            .collect();
+        if let Some(f) = self.fingerprints {
+            for (key, enabled) in [
+                ("l1", f.l1),
+                ("l2", f.l2),
+                ("l1_canonical", f.l1_canonical),
+                ("l2_canonical", f.l2_canonical),
+                ("literals", f.literals),
+                ("template", f.template),
+            ] {
+                if enabled {
+                    fields.push(key.into());
+                }
+            }
+        }
+        fields
+    }
 }
 
 #[cfg(test)]
