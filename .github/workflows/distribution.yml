@@ -101,13 +101,14 @@ jobs:
       - name: Package standalone CLI
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
         run: |
-          cargo build --locked --release -p daxparse
           host=$(rustc -vV | sed -n 's/^host: //p')
+          cargo build --locked --release -p daxparse --target "$host"
           folder="daxparse-$VERSION-$host"
           mkdir "$folder"
           binary=daxparse${{ matrix.platform == 'windows' && '.exe' || '' }}
-          cp LICENSE "target/release/$binary" "$folder/"
+          cp LICENSE "target/$host/release/$binary" "$folder/"
           tar -czf "assets/$folder.tar.gz" "$folder/LICENSE" "$folder/$binary"
       - name: Build WASM and test the downstream Rust project
         run: |

@@ -46,7 +46,8 @@ v0.3.0 added the current wheel matrix. CLI archives start at v0.4.0.
 Choose **one** archive from the verified downloads. Each contains `LICENSE`
 and `daxparse` (`daxparse.exe` on Windows). The CLI uses the native runner
 toolchain, **not** the manylinux wheel build. Linux targets Ubuntu 24.04
-x86-64; do not assume the wheel's glibc baseline for this binary.
+x86-64; do not assume the wheel's glibc baseline for this binary. The Windows
+CLI statically links the MSVC runtime; it needs no separate redistributable.
 
 ```sh
 host=x86_64-unknown-linux-gnu   # Linux x86-64

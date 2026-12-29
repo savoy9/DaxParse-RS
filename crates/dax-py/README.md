@@ -1,7 +1,7 @@
 # dax-parse
 
 Python 3.9+ bindings to `dax-core`. Download the matching `cp39-abi3` wheel
-from [v0.4.0](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.4.0)
+from v0.4.0 on [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases)
 for standard CPython on Linux x86-64 (glibc 2.28+), macOS 11+ (Apple silicon)
 or Windows x64.
 In a virtual environment, run the command for your platform:

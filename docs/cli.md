@@ -438,14 +438,11 @@ entire uncompressed result; storage and process overhead vary by host.
 | `metrics,refs,l2,occurrences` | IPC stream | 98,725 | 17.4 | 50,251,720 |
 | `metrics,refs,l2,occurrences` | JSONL | 38,862 | 11.1 | 127,915,162 |
 
-### Distribution prerequisites
+### Distribution
 
-Standalone GitHub Release binaries for Windows, Linux and macOS are
-intended for 0.4, not installed by the library packages. Before shipping,
-maintainers still need to choose targets and minimum runtimes, build and
-smoke-test each artifact on its target, package binaries with licenses and
-checksums, and authorize the release workflow, tag and publication. Those
-steps are separate from this source installation.
+Library packages do not install the CLI. See the [standalone archives and
+platform policy](releases.md#standalone-cli). The Windows archive links the
+C runtime statically, so its size can differ from the source build above.
 
 ## Verify a source build
 

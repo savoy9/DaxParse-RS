@@ -63,7 +63,7 @@ For the v0.3.0 cookbook, follow its [pinned setup](examples/cookbook/README.md#s
 
 ## Install v0.4.0
 
-Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.4.0),
+Use [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases),
 not crates.io, npm or PyPI. To download and verify all eight packages in a
 fresh directory with GitHub CLI and GNU coreutils:
 

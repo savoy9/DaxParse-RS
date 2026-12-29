@@ -3,7 +3,8 @@
 Install the prebuilt package directly from GitHub Releases:
 
 ```sh
-npm install https://github.com/savoy9/DaxParse-RS/releases/download/v0.4.0/daxparse-wasm-0.4.0.tgz
+gh release download v0.4.0 --repo savoy9/DaxParse-RS --pattern daxparse-wasm-0.4.0.tgz
+npm install ./daxparse-wasm-0.4.0.tgz
 ```
 
 Typed ESM for Node and browsers. Call `await init()` once. Node reads the

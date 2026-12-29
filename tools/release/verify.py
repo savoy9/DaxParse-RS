@@ -75,6 +75,8 @@ def check_cli(path, platform):
     if platform == "windows":
         pe = int.from_bytes(binary[60:64], "little")
         matches = binary.startswith(b"MZ") and binary[pe:pe + 6] == b"PE\0\0\x64\x86"
+        require(not re.search(rb"vcruntime\d+(_\d+)?\.dll\0", binary, re.I),
+                f"CLI requires an external Visual C++ runtime: {path}")
     elif platform == "linux":
         matches = binary.startswith(b"\x7fELF\x02\x01") and binary[18:20] == b"\x3e\0"
     else:
