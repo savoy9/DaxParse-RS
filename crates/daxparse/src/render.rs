@@ -318,6 +318,62 @@ struct Row<'a> {
     products: products::Fields,
 }
 
+fn machine_row<'a>(
+    options: &Options,
+    name: &'a str,
+    kind: dax_core::SourceKind,
+    status: &'static str,
+    view: &'a View<'_>,
+    products: products::Fields,
+) -> Row<'a> {
+    Row {
+        schema_version: SCHEMA_VERSION,
+        command: options.command,
+        input: name,
+        source_kind: format!("{kind:?}"),
+        offset_unit: options.unit,
+        status,
+        valid: status == "valid",
+        diagnostics: options.selection.diagnostics.then(|| view.diagnostics()),
+        source: options.include_source.then_some(view.source),
+        tokens: (options.command == Command::Tokens).then(|| view.tokens(false)),
+        tree: (options.command == Command::Tree).then(|| view.tree()),
+        refs: options.selection.refs.then(|| view.references()),
+        products,
+    }
+}
+
+pub fn batch_row(
+    options: &Options,
+    name: &str,
+    doc: &Document,
+) -> serde_json::Result<serde_json::Value> {
+    let analysis = Analysis::new(doc);
+    let view = View {
+        arena: doc.arena(),
+        source: doc.source(),
+        lines: OnceCell::new(),
+        unit: options.unit,
+    };
+    let products = products::collect(&options.selection, &view, &analysis);
+    serde_json::to_value(machine_row(
+        options,
+        name,
+        doc.options().source_kind,
+        state(&analysis),
+        &view,
+        products,
+    ))
+}
+
+fn state(analysis: &Result<Analysis<'_>, InputError<'_>>) -> &'static str {
+    match analysis {
+        Ok(_) => "valid",
+        Err(InputError::Empty) => "empty",
+        Err(InputError::Invalid(_)) => "invalid",
+    }
+}
+
 pub fn document(
     options: &Options,
     name: &str,
@@ -326,11 +382,7 @@ pub fn document(
     errors: &mut dyn Write,
 ) -> io::Result<bool> {
     let analysis = Analysis::new(doc);
-    let status = match &analysis {
-        Ok(_) => "valid",
-        Err(InputError::Empty) => "empty",
-        Err(InputError::Invalid(_)) => "invalid",
-    };
+    let status = state(&analysis);
     let valid = status == "valid";
     let selection = &options.selection;
     let mut failed = ((options.command == Command::Check || selection.strict()) && !valid)
@@ -348,25 +400,10 @@ pub fn document(
         lines: OnceCell::new(),
         unit: options.unit,
     };
-    let diagnostics = selection.diagnostics.then(|| view.diagnostics());
     let products = products::collect(selection, &view, &analysis);
     failed |= products.contains_key("fingerprintError");
     if options.format != Format::Human {
-        let row = Row {
-            schema_version: SCHEMA_VERSION,
-            command: options.command,
-            input: name,
-            source_kind: format!("{:?}", options.kind),
-            offset_unit: options.unit,
-            status,
-            valid,
-            diagnostics,
-            source: options.include_source.then_some(doc.source()),
-            tokens: (options.command == Command::Tokens).then(|| view.tokens(false)),
-            tree: (options.command == Command::Tree).then(|| view.tree()),
-            refs: selection.refs.then(|| view.references()),
-            products,
-        };
+        let row = machine_row(options, name, options.kind, status, &view, products);
         serde_json::to_writer(&mut *out, &row)?;
         if options.format == Format::Jsonl {
             writeln!(out)?;
@@ -374,7 +411,12 @@ pub fn document(
         return Ok(failed);
     }
     let unit = options.unit.label();
-    for d in diagnostics.into_iter().flatten() {
+    for d in selection
+        .diagnostics
+        .then(|| view.diagnostics())
+        .into_iter()
+        .flatten()
+    {
         writeln!(
             errors,
             "{name}:{}:{}: {} {}: {} ({unit} {})",

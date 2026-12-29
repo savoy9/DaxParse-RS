@@ -3,9 +3,49 @@
   "title": "daxparse v1: JSON envelope or one JSONL result",
   "oneOf": [
     { "$ref": "#/$defs/envelope" },
-    { "$ref": "#/$defs/result" }
+    { "$ref": "#/$defs/result" },
+    { "$ref": "#/$defs/batchResult", "properties": { "status": { "const": "null" } } }
   ],
   "$defs": {
+    "batchInput": {
+      "type": "object",
+      "required": ["dax"],
+      "properties": { "dax": { "type": ["string", "null"] } }
+    },
+    "batchResult": {
+      "description": "Generated JSONL fields after removing passthrough and stripping --prefix.",
+      "type": "object",
+      "required": ["row_index"],
+      "properties": { "row_index": { "$ref": "#/$defs/index" } },
+      "oneOf": [
+        { "$ref": "#/$defs/result" },
+        {
+          "required": ["schemaVersion", "command", "input", "sourceKind", "offsetUnit", "status", "valid"],
+          "properties": {
+            "schemaVersion": { "const": 1 },
+            "command": { "$ref": "#/$defs/result/properties/command" },
+            "input": { "type": "string" },
+            "sourceKind": { "$ref": "#/$defs/result/properties/sourceKind" },
+            "offsetUnit": { "$ref": "#/$defs/result/properties/offsetUnit" },
+            "status": { "const": "null" },
+            "valid": { "type": "null" },
+            "fingerprintVersion": { "const": 1 }
+          },
+          "patternProperties": {
+            "^(diagnostics|source|tokens|tree|refs|calls|max_call_depth|max_expression_depth|argument_slots|supplied|omitted|references|variables|max_scope_depth|outputs|declarations|occurrences|edges|cycles|reachable|max_chain|l1|l2|l1_canonical|l2_canonical|literals|template|placeholders)$": { "type": "null" }
+          }
+        }
+      ]
+    },
+    "batchStats": {
+      "type": "object",
+      "required": ["rows", "bytes", "null", "empty", "invalid", "valid", "warnings", "elapsed_seconds", "rows_per_second", "bytes_per_second", "jobs", "batch_size"],
+      "patternProperties": {
+        "^(rows|bytes|null|empty|invalid|valid|warnings)$": { "$ref": "#/$defs/index" },
+        "^(elapsed_seconds|rows_per_second|bytes_per_second)$": { "type": "number", "minimum": 0 },
+        "^(jobs|batch_size)$": { "type": "integer", "minimum": 1 }
+      }
+    },
     "envelope": {
       "type": "object",
       "required": ["schemaVersion", "results"],
@@ -18,6 +58,7 @@
       "type": "object",
       "required": ["schemaVersion", "command", "input", "sourceKind", "offsetUnit", "status", "valid"],
       "properties": {
+        "row_index": { "$ref": "#/$defs/index" },
         "schemaVersion": { "const": 1 },
         "command": { "enum": ["check", "tokens", "tree", "refs", "analyze", "fingerprint", "literals", "template"] },
         "input": { "type": "string" },

@@ -41,6 +41,7 @@ impl Operation<'_> {
                 *opts,
                 &selection.fields,
                 selection.fingerprints,
+                None,
                 #[cfg(test)]
                 None,
             ),
@@ -235,6 +236,7 @@ fn stripper() -> impl FnMut(&mut ParseArena, &str, &mut String) -> Result<(), St
 #[doc(hidden)]
 #[cfg(feature = "_bindings")]
 pub mod bindings {
+    pub use super::report::analysis::BatchPlan;
     pub use super::report::fingerprint::{error_name, fact, select};
     pub use super::report::{
         check, check_type, metric_fields, reference_kind, references, severity_name, utf16_spans,

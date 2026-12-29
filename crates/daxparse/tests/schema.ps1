@@ -2,7 +2,21 @@
 param([Parameter(Mandatory)] [string] $Binary)
 $ErrorActionPreference = 'Stop'
 $schema = Join-Path $PSScriptRoot '../../../docs/schemas/daxparse-v1.schema.json'
+$batch = Get-Content -Raw $schema | ConvertFrom-Json -AsHashtable
+$batch.Remove('oneOf')
+$batch['$ref'] = '#/$defs/batchResult'
+$batchSchema = $batch | ConvertTo-Json -Depth 100
 foreach ($command in 'check', 'tokens', 'tree', 'refs', 'analyze', 'fingerprint', 'literals', 'template') {
+    $records = @('{"dax":null}', '{"dax":"1 +"}', '{"dax":"1"}') | & $Binary $command --input-format jsonl --include-source
+    if ($LASTEXITCODE -ne [int]($command -eq 'check') -or $records.Count -ne 3) {
+        throw "Unexpected batch result for $command"
+    }
+    foreach ($record in $records) {
+        if (!(Test-Json -Json $record -Schema $batchSchema)) { throw "Invalid batch $command" }
+        if (Test-Json -Json ($record.Replace('"row_index":', '"missing":')) -Schema $batchSchema -ErrorAction SilentlyContinue) {
+            throw 'Batch schema accepted a missing row_index'
+        }
+    }
     foreach ($format in 'json', 'jsonl') {
         $lines = @(& $Binary $command --format $format --include-source -e 'VAR x = [A] RETURN x + T[Z] + 42' -e '1 2' -e '/*😀*/')
         $expected = if ($command -in 'tokens', 'tree', 'refs') { 0 } else { 1 }

@@ -177,12 +177,145 @@ Independent inputs continue even after malformed globs (exit 2) or
 unmatched globs (exit 3); the highest applicable status wins. Warnings
 retain their severity and do not change `valid` even with `--deny-warnings`.
 
+## Batch pipelines
+
+`--input-format` switches from one DAX document per input to one document
+per record. Choose `jsonl` (UTF-8 objects, one per line), `arrow` (IPC
+stream) or `arrow-file` (IPC file). Choose `--format` independently from
+the same three formats; **batch output defaults to JSONL**. Without
+`--input-format`, `--format jsonl` still reports whole documents. Neither
+the path extension nor the input kind selects a format. Use the IPC stream
+for pipes; `arrow-file` on stdin needs a temporary seekable copy on disk.
+Named outputs use the same atomic install and alias checks as documents.
+
+```sh
+printf '%s\n' '{"id":9,"expr":"[A]","k":"Measure"}' '{"id":8,"expr":"EVALUATE Sales","k":"Query"}' > rows.jsonl
+daxparse check --input-format jsonl --column expr --kind-column k --keep id rows.jsonl
+daxparse analyze --input-format jsonl --column expr --kind-column k --keep-all \
+  --select diagnostics,refs,calls,l2 --prefix a_ --format arrow rows.jsonl |
+  daxparse fingerprint --input-format arrow --column expr --kind-column k \
+    --keep id --format arrow-file --include-source --stats --output keys.arrow
+daxparse template --input-format arrow-file --column source --kind-column source_kind --keep id keys.arrow
+printf '%s\n' '{"dax":"1 +"}' '{"dax":null}' | daxparse tokens --input-format jsonl
+```
+
+`check`, `refs`, `analyze`, `fingerprint`, `literals` and `template` support
+all nine combinations. `tokens` and `tree` require JSONL on both sides.
+No inline `-e`, editor operations, aggregation, deduplication of rows or
+storage writers. Pipe IPC to the consumer that owns storage.
+
+### Records, identity and failures
+
+`--column` names the nullable DAX string (default `dax`). Arrow accepts
+`string`, `large_string` or `string_view`. Use one global `--kind` or
+`--query`, or a distinct `--kind-column` with a recognized, non-null
+string in **every** row. The default global kind is Expression. `row_index`
+starts at zero and increases across batches and files in input order.
+
+| Status | Meaning | `check` | Analytical extraction |
+| --- | --- | --- | --- |
+| `null` | Absent document, not parsed | 0 | 0 |
+| `empty` | Empty or trivia only | 1 | 0 |
+| `invalid` | DAX errors; recovered facts retained | 1 | 0 |
+| `valid` | Valid DAX | 0 | 0 |
+
+`--fail-on-invalid` makes empty and invalid rows fail extraction too.
+`--deny-warnings` fails on warnings even if diagnostics aren't selected.
+Both finish the report and return 1. Malformed JSON, blank records,
+duplicate keys, missing columns, wrong types, unknown kinds, collisions,
+schema drift or corrupt IPC stop the job (3) with an input and line or
+batch/row location on stderr. Worker failure stops with 5. Discard stdout
+on operational failure; it may contain partial results.
+
+`--keep id,region` (repeatable) copies named input columns; `--keep-all`
+copies all columns, **including the source**. Neither is implicit.
+`--prefix result_` renames every generated field (including `row_index`)
+but not kept columns or nested keys. A kept column and generated column
+cannot have the same output name. `--include-source` adds `source`.
+
+Arrow-to-Arrow preserves kept array types and field metadata. Duplicate
+names in retained structs are errors. Arrow-to-JSONL
+supports nulls, booleans, integers, finite floats, strings, lists and
+structs; other non-null types fail rather than being stringified. JSON
+numbers for passthrough must round-trip as 64-bit integers or binary64.
+For JSONL-to-Arrow, the first input batch fixes kept names and types
+recursively, including list items and struct fields. Objects must have
+the same keys; use explicit null for missing data. Integers infer signed
+64-bit (unsigned if needed), floating-point values infer double. No
+integer/float promotion. All-null fields infer Null, except the declared
+DAX string. For zero rows, explicitly kept DAX and kind columns are
+strings. Missing, extra or incompatible kept fields fail; unselected
+columns are ignored. Use a typed Arrow input for nullable data whose type
+cannot be inferred from the first batch.
+
+### Batch schemas
+
+The [JSON Schemas](schemas/daxparse-v1.schema.json) include
+`$defs.batchInput` (default column), `$defs.batchResult` (generated fields
+before prefixing, without passthrough) and `$defs.batchStats`. A JSONL
+result adds `row_index` to the document result. For absent documents
+`status` is `"null"`; `valid`, requested facts and source are JSON null.
+
+Arrow results use top-level columns, **not** serialized JSON. Either
+Arrow endpoint requires UTF-16. Column names below are before prefixing:
+
+| Column | Arrow type / contract |
+| --- | --- |
+| `row_index`, `source_kind`, optional `source` | uint64, string, nullable string |
+| `status` | string, one of the four states above |
+| `check` | `valid` bool, `error_count` and `warning_count` int32, `diagnostics` list of structs as in Python `validate_arrow` (null for absent rows) |
+| `refs` | `extract_references_arrow` list of `{kind,name,qualifier,start,length}`, including recovered references |
+| Selected analysis and fingerprint fields | the corresponding `analyze_arrow` child fields, including nested lists/structs, nullable int64 metrics and `start,length` UTF-16 ranges |
+
+Selectors and command defaults are the same as for documents. Arrow
+analysis fields follow first selection order after group expansion, with
+status and any diagnostics first and derived fields and refs last. Diagnostics
+are `{code,severity,start,length}` records. Analysis diagnostics for empty
+or absent input are `[]` as in Python. `l1` and `l2` are fixed-size binary
+(16 bytes); optional canonical bytes are binary. Fingerprint selections
+include nullable `fingerprint_error`; `template` also selects `placeholders`.
+Fingerprint field metadata carries `dax.spec`, `dax.version`, `dax.level`
+and, for a global kind, `dax.source_kind`. For mixed kinds use the
+`source_kind` column instead. Unavailable strict fields are null, successful
+empty lists are `[]`, and unrequested products are absent.
+
+### Throughput and memory
+
+`--batch-size` bounds input rows processed at once (1–65536, default
+1024); `--jobs` caps workers (1–64, default 4). Ordered slices of up to
+256 rows share reusable parse buffers. There is no cross-batch work queue.
+Allow memory for one decoded upstream IPC batch and dictionaries, one
+input chunk and selected products, worker scratch and the largest record.
+An IPC file also needs its block index; use streams for unbounded input.
+`--stats` emits one stderr JSON object on completion with row/status and
+warning counts, input bytes, elapsed seconds, rows/s, bytes/s, jobs and
+batch size. It doesn't affect data on stdout.
+
+Reproduce with a release build and `python crates/daxparse/tests/measure.py
+target/release/daxparse` (requires `psutil`). On a Windows x64 development
+host, 65,536 synthetic JSONL expressions to IPC, metrics + refs + L2 +
+occurrences, median of three runs, RSS sampled every 5 ms:
+
+| Jobs | Batch | Rows/s | Max sampled RSS (MiB) |
+| ---: | ---: | ---: | ---: |
+| 1 | 1024 | 91,135 | 7.5 |
+| 2 | 1024 | 146,265 | 10.7 |
+| 4 | 512 | 141,446 | 11.1 |
+| 4 | 1024 | 197,331 | 16.5 |
+| 4 | 4096 | 229,280 | 19.1 |
+
+1024 rows supplied four slices without the larger chunk's memory cost.
+With the same defaults, 524,288 rows reached 248,533 rows/s and 19.4 MiB
+in one run. These are workload-specific measurements, not a memory limit.
+
 ## Verify a source build
 
 ```sh
 cargo test --locked -p daxparse
 cargo build --locked -p daxparse
 pwsh -File crates/daxparse/tests/schema.ps1 -Binary target/debug/daxparse
+# With PyArrow and this checkout's dax_parse extension installed:
+python crates/daxparse/tests/interop.py target/debug/daxparse
 ```
 
 The schema check uses PowerShell 7.4+ and the built binary (append `.exe`

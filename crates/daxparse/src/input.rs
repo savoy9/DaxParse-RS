@@ -16,6 +16,20 @@ pub enum Input {
     Path(PathBuf),
 }
 
+pub enum Reader {
+    File(File),
+    Stdin(io::Stdin),
+}
+
+impl Read for Reader {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::File(file) => file.read(bytes),
+            Self::Stdin(stdin) => stdin.read(bytes),
+        }
+    }
+}
+
 impl Input {
     pub fn name(&self) -> String {
         match self {
@@ -26,14 +40,25 @@ impl Input {
     }
 
     pub fn read(self, files: &mut Files) -> io::Result<Option<String>> {
+        if let Self::Inline(_, text) = self {
+            return Ok(Some(text));
+        }
         let mut bytes = Vec::new();
+        let Some(mut reader) = self.open(files)? else {
+            return Ok(None);
+        };
+        reader.read_to_end(&mut bytes)?;
+        decode(bytes).map(Some)
+    }
+
+    pub fn open(self, files: &mut Files) -> io::Result<Option<Reader>> {
         match self {
-            Self::Inline(_, text) => return Ok(Some(text)),
+            Self::Inline(..) => unreachable!("inline inputs are plain DAX"),
             Self::Stdin => {
                 if !files.insert(identity(same_file::Handle::stdin()?)?) {
                     return Ok(None);
                 }
-                io::stdin().read_to_end(&mut bytes)?;
+                Ok(Some(Reader::Stdin(io::stdin())))
             }
             Self::Path(path) => {
                 if !path.metadata()?.is_file() {
@@ -45,10 +70,9 @@ impl Input {
                 if !files.insert(identity(same_file::Handle::from_file(file.try_clone()?)?)?) {
                     return Ok(None);
                 }
-                (&file).read_to_end(&mut bytes)?;
+                Ok(Some(Reader::File(file)))
             }
         }
-        decode(bytes).map(Some)
     }
 }
 
