@@ -30,16 +30,13 @@ fn next_definition(source: &str, tokens: &[Token]) -> Option<usize> {
             _ if depth != 0 => {}
             VarKeyword if tokens[i + 1].kind != DotToken => {
                 let prev = tokens[i - 1].kind;
+                // Inside a VAR block, TOTAL, @TOTAL and @GROUP can end an
+                // initializer. The next declaration shares the same RETURN.
                 if prev.is_binary_operator()
+                    || (blocks == 0 && matches!(prev, GroupKeyword | TotalKeyword))
                     || matches!(
                         prev,
-                        GroupKeyword
-                            | TotalKeyword
-                            | ByKeyword
-                            | DensifyKeyword
-                            | CommaToken
-                            | NotKeyword
-                            | ReturnKeyword
+                        ByKeyword | DensifyKeyword | CommaToken | NotKeyword | ReturnKeyword
                     )
                 {
                     pending.get_or_insert(i);
@@ -189,7 +186,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         self.offer(&[WithKeyword]);
         if self.kind() == WithKeyword {
-            self.shape(false, None);
+            self.shape(false);
         }
         let empty = self.index == self.eof;
         while self.index != self.eof {
@@ -198,15 +195,15 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 self.expression();
                 self.offer(&[WithKeyword]);
                 if self.kind() == WithKeyword {
-                    self.shape(true, None);
+                    self.shape(true);
                 }
                 self.offer(&[OrderKeyword]);
                 if self.kind() == OrderKeyword {
-                    self.clause(N::OrderByClause, None);
+                    self.clause(N::OrderByClause);
                 }
                 self.offer(&[StartKeyword]);
                 if self.kind() == StartKeyword {
-                    self.clause(N::StartAtClause, None);
+                    self.clause(N::StartAtClause);
                 }
                 self.finish(mark, N::EvaluateStatement);
             } else {
@@ -253,7 +250,10 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 TableKeyword => N::TableDefinition,
                 FunctionKeyword => N::FunctionDefinition,
                 VarKeyword => {
-                    if resumed_after_shape && self.peek(1).in_set(recovery::DEFINITION_BOUNDARY) {
+                    if resumed_after_shape
+                        && self.peek(1).in_set(recovery::DEFINITION_BOUNDARY)
+                        && self.peek(2) != EqualsToken
+                    {
                         // Don't take the next definition or EVALUATE as a
                         // missing variable's name in the resumed section.
                         self.eat();
@@ -308,7 +308,9 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 && self.with_visual()
                 && let Some(offset) = next_definition(self.source, self.remaining())
             {
-                self.shape(false, Some(self.index + offset));
+                self.shape_boundary = Some(self.index + offset);
+                self.shape(false);
+                self.shape_boundary = None;
                 resumed_after_shape = true;
             }
             self.finish(mark, kind);
@@ -326,7 +328,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.resync = Resync::Statement;
     }
 
-    fn clause(&mut self, kind: N, boundary: Option<usize>) {
+    fn clause(&mut self, kind: N) {
         let mark = self.mark();
         let saved = mem::replace(&mut self.resync, Resync::ClauseList);
         self.lists += 1;
@@ -338,7 +340,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         loop {
             let item = self.mark();
-            self.clause_expression(boundary);
+            self.clause_expression();
             if kind == N::OrderByClause {
                 self.words(&["ASC", "DESC"]);
                 if self.contextual("ASC") || self.contextual("DESC") {
@@ -355,7 +357,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.resync = saved;
     }
 
-    fn shape(&mut self, inside_evaluate: bool, boundary: Option<usize>) {
+    fn shape(&mut self, inside_evaluate: bool) {
         let mark = self.mark();
         let saved = mem::replace(&mut self.resync, Resync::Shape);
         self.eat();
@@ -363,13 +365,13 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.expect(ShapeKeyword, D::VisualShapeKeywordExpected);
         while self.index != self.eof {
             match self.kind() {
-                AxisKeyword => self.axis(boundary),
+                AxisKeyword => self.axis(),
                 DensifyKeyword => {
                     let densify = self.mark();
                     self.visual = Visual::None;
                     self.resync = saved;
                     self.eat();
-                    self.clause_expression(boundary);
+                    self.clause_expression();
                     self.finish_fixed::<2>(densify, N::VisualDensifyClause);
                     break;
                 }
@@ -388,14 +390,14 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.resync = saved;
     }
 
-    fn clause_expression(&mut self, boundary: Option<usize>) {
-        if Some(self.index) == boundary {
+    fn clause_expression(&mut self) {
+        if self.shape_boundary == Some(self.index) {
             self.missing_expr();
         } else {
             self.expression();
         }
     }
-    fn axis(&mut self, boundary: Option<usize>) {
+    fn axis(&mut self) {
         let mark = self.mark();
         self.visual = Visual::Items;
         self.eat();
@@ -414,15 +416,15 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         loop {
             match self.kind() {
-                GroupKeyword => self.clause(N::VisualGroupClause, boundary),
-                TotalKeyword => self.clause(N::VisualTotalClause, boundary),
+                GroupKeyword => self.clause(N::VisualGroupClause),
+                TotalKeyword => self.clause(N::VisualTotalClause),
                 _ => break,
             }
         }
         self.visual = Visual::Order;
         self.offer(&[GroupKeyword, TotalKeyword, OrderKeyword]);
         if self.kind() == OrderKeyword {
-            self.clause(N::OrderByClause, boundary);
+            self.clause(N::OrderByClause);
         }
         self.words(&["BLANKS"]);
         if self.contextual("BLANKS") {

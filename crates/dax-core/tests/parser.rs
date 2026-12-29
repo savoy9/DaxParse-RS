@@ -244,15 +244,65 @@ fn visual_total_before_a_digit_segment_is_a_name_not_a_clause() {
 
 #[test]
 fn an_unclosed_shape_expression_does_not_hide_subsequent_tables() {
-    let src = "DEFINE TABLE V=T WITH VISUAL SHAPE AXIS r GROUP (1 TABLE W=T EVALUATE V";
-    let tree = query(src);
-    assert_eq!(
-        tree.diagnostics().map(|d| d.code).collect::<Vec<_>>(),
-        [D::CloseParenExpected]
-    );
-    let section = tree.children(tree.root().unwrap())[0].node().unwrap();
-    assert_eq!(tree.declarations(section).count(), 2);
-    assert!(tree.nodes.iter().any(|n| n.kind == N::EvaluateStatement));
+    for clause in ["AXIS r GROUP", "DENSIFY"] {
+        for (expr, expected) in [
+            ("(1", &[D::CloseParenExpected][..]),
+            ("(", &[D::ExpressionExpected, D::CloseParenExpected][..]),
+        ] {
+            let src =
+                format!("DEFINE TABLE V=T WITH VISUAL SHAPE {clause} {expr} TABLE W=T EVALUATE V");
+            let tree = query(&src);
+            assert_eq!(
+                tree.diagnostics().map(|d| d.code).collect::<Vec<_>>(),
+                expected,
+                "{src}"
+            );
+            let section = tree.children(tree.root().unwrap())[0].node().unwrap();
+            assert_eq!(tree.declarations(section).count(), 2);
+            assert!(tree.nodes.iter().any(|n| n.kind == N::EvaluateStatement));
+        }
+    }
+}
+
+#[test]
+fn local_var_initializers_can_end_with_shape_words() {
+    for value in ["TOTAL", "@TOTAL", "@GROUP", "VAR x=1 RETURN TOTAL"] {
+        for next in ["", "MEASURE T[M]=1"] {
+            let src = format!(
+                "DEFINE TABLE V=T WITH VISUAL SHAPE DENSIFY VAR a={value} VAR b=1 RETURN b {next} EVALUATE V"
+            );
+            let tree = query(&src);
+            assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
+            assert!(
+                !tree
+                    .nodes
+                    .iter()
+                    .any(|n| n.kind == N::QueryVariableDefinition)
+            );
+        }
+    }
+}
+
+#[test]
+fn resumed_var_keeps_keyword_name_diagnostics() {
+    for name in [
+        "VAR", "DEFINE", "EVALUATE", "MEASURE", "COLUMN", "TABLE", "FUNCTION",
+    ] {
+        for prefix in [
+            "",
+            "TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP [X]",
+            "TABLE V=T WITH VISUAL SHAPE DENSIFY \"d\" VAR ok=1",
+        ] {
+            let src = format!("DEFINE {prefix} VAR {name} = 1 EVALUATE V");
+            let tree = query(&src);
+            assert_eq!(
+                tree.diagnostics().map(|d| d.code).collect::<Vec<_>>(),
+                [D::KeywordNotPermittedAsVariableName],
+                "{src}"
+            );
+            assert!(tree.nodes.iter().any(|n| n.kind == N::EvaluateStatement));
+        }
+    }
 }
 
 #[test]

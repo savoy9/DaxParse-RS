@@ -82,6 +82,11 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.kind().in_set(STATEMENT) || self.with_visual()
     }
     pub(super) fn query_boundary(&self) -> bool {
+        // Even an unclosed shape expression must leave the next definition
+        // to the enclosing DEFINE section.
+        if self.shape_boundary == Some(self.index) {
+            return true;
+        }
         self.options.source_kind == SourceKind::Query
             && self.parens == 0
             && self.braces == 0
@@ -91,14 +96,10 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 || self.visual_boundary())
     }
     fn resynced(&self) -> bool {
-        if self.index == self.eof {
+        if self.index == self.eof || self.shape_boundary == Some(self.index) {
             return true;
         }
         let k = self.kind();
-        // Match shape lookahead when an axis item is missing a closer.
-        if self.defining && self.visual != Visual::None && k.in_set(DEFINITION) {
-            return true;
-        }
         let list = (k == CommaToken && self.lists > 0) || (k == CloseParenToken && self.parens > 0);
         let closer = list || (k == CloseBraceToken && self.braces > 0);
         match self.resync {
