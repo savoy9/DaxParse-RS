@@ -290,6 +290,7 @@ version = "0.1.1"
 dependencies = [
  "dax-analysis",
  "dax-core",
+ "dax-format",
 ]
 
 [[package]]
@@ -309,6 +310,14 @@ version = "0.1.1"
 dependencies = [
  "dax-analysis",
  "dax-core",
+]
+
+[[package]]
+name = "dax-format"
+version = "0.1.1"
+dependencies = [
+ "dax-core",
+ "serde_json",
 ]
 
 [[package]]

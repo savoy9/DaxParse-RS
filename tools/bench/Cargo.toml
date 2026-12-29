@@ -10,6 +10,7 @@ dax-core = { path = "../../crates/dax-core" }
 
 [dev-dependencies]
 dax-analysis = { path = "../../crates/dax-analysis" }
+dax-format = { path = "../../crates/dax-format" }
 
 # Only the shared allocation counter implements GlobalAlloc.
 [lints.rust]

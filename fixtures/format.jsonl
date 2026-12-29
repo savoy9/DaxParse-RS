@@ -1,0 +1,57 @@
+{"id":"measure","source_kind":"Measure","source":"var Cost=calculate([Total Cost],keepfilters(Product[Color]=\"Red\")) return switch(true(),Cost>1000,\"High\",Cost>100,\"Medium\",\"Low\")","known_functions":["CALCULATE","KEEPFILTERS","SWITCH","TRUE"],"expected":"VAR Cost =\n    CALCULATE ( [Total Cost], KEEPFILTERS ( Product[Color] = \"Red\" ) )\nRETURN\n    SWITCH (\n        TRUE (),\n        Cost > 1000, \"High\",\n        Cost > 100, \"Medium\",\n        \"Low\"\n    )"}
+{"id":"exact-fit","source_kind":"Expression","source":"    f(\n1, 2\n)","line_width":10,"expected":"f ( 1, 2 )"}
+{"id":"too-wide","source_kind":"Expression","source":"f(1,2)","line_width":9,"expected":"f (\n    1,\n    2\n)"}
+{"id":"compact","source_kind":"CalculatedColumn","source":"sum ( 'T'[A] ) + fOO ( )","known_functions":["SUM"],"compact_parentheses":true,"expected":"SUM('T'[A]) + fOO()"}
+{"id":"leading","source_kind":"CalculatedTable","source":"ROW(\"A\",1,\"B\",2)","leading_commas":true,"expected":"ROW (\n    \"A\", 1\n    , \"B\", 2\n)"}
+{"id":"compact-leading","source_kind":"CalculationItem","source":"addcolumns(T,\"A\",1,\"B\",2)","leading_commas":true,"compact_parentheses":true,"expected":"addcolumns(\n    T\n    , \"A\", 1\n    , \"B\", 2\n)"}
+{"id":"name-pairs","source_kind":"DetailRows","source":"SELECTCOLUMNS(T,T[Key],\"A\",[X],\"B\",F([First],[Second]))","line_width":26,"expected":"SELECTCOLUMNS (\n    T,\n    T[Key],\n    \"A\", [X],\n    \"B\", F (\n        [First],\n        [Second]\n    )\n)"}
+{"id":"summary","source_kind":"Expression","source":"SUMMARIZE(T,T[X],\"A\",1,\"B\",2)","expected":"SUMMARIZE (\n    T,\n    T[X],\n    \"A\", 1,\n    \"B\", 2\n)"}
+{"id":"summary-columns","source_kind":"Expression","source":"SUMMARIZECOLUMNS(T[X],T,\"A\",\"value\",\"B\",2)","expected":"SUMMARIZECOLUMNS (\n    T[X],\n    T,\n    \"A\", \"value\",\n    \"B\", 2\n)"}
+{"id":"groups","source_kind":"Expression","source":"GROUPBY(T,T[X],\"A\",1,\"B\",2)","expected":"GROUPBY (\n    T,\n    T[X],\n    \"A\", 1,\n    \"B\", 2\n)"}
+{"id":"top","source_kind":"Expression","source":"TOPN(1,T,T[X],DESC,T[Y],ASC)","line_width":23,"expected":"TOPN (\n    1,\n    T,\n    T[X], DESC,\n    T[Y], ASC\n)"}
+{"id":"rank","source_kind":"Expression","source":"RANKX(T,[Sales],,DESC,Dense)","line_width":22,"expected":"RANKX (\n    T,\n    [Sales],, DESC,\n    Dense\n)"}
+{"id":"concat","source_kind":"Expression","source":"CONCATENATEX(T,[X],\",\",[Y],ASC)","line_width":25,"expected":"CONCATENATEX (\n    T,\n    [X],\n    \",\",\n    [Y], ASC\n)"}
+{"id":"short-switch","source_kind":"FormatStringExpression","source":"switch(1,1,\"A\",\"B\")","expected":"switch ( 1, 1, \"A\", \"B\" )"}
+{"id":"var-fit","source_kind":"Expression","source":"var a=F(1)+G(2)\n\n\nvar b=2 return a+b","expected":"VAR a = F ( 1 ) + G ( 2 )\n\nVAR b = 2\nRETURN\n    a + b"}
+{"id":"var-width","source_kind":"Expression","source":"var longname=F(1,2) return longname","line_width":18,"expected":"VAR longname =\n    F ( 1, 2 )\nRETURN\n    longname"}
+{"id":"binary","source_kind":"RowLevelSecurity","source":"[First]+[B]*[C]-[Third]+[D]","line_width":18,"expected":"[First]\n    + [B] * [C]\n    - [Third]\n    + [D]"}
+{"id":"right-associative","source_kind":"DataCoverage","source":"2^3^4^5","line_width":10,"expected":"2\n    ^ 3\n    ^ 4\n    ^ 5"}
+{"id":"syntax-preserved","source_kind":"VisualCalculation","source":"= - - (('Ventes Ω'[A]]B]))+dt\"2020-12-31\"","expected":"= - -( ( 'Ventes Ω'[A]]B] ) ) + dt\"2020-12-31\""}
+{"id":"formula","source_kind":"FormulaDefinition","source":"measure 'A'[B]=not [x] in {1,2}","expected":"MEASURE 'A'[B] = NOT [x] IN { 1, 2 }"}
+{"id":"warning","source_kind":"UdfBody","source":"(x:futureHint)=>MyFunc(x)","expected":"( x: futureHint ) => MyFunc ( x )"}
+{"id":"udf-and-query","source_kind":"Query","source":"define function suM=(x)=>x\n\n\nfunction Lib.F=()=>sUm(1) evaluate lib . f() order by [X] desc start at 1 evaluate z(2)","known_functions":["SUM","LIB.F","Z"],"expected":"DEFINE\n    FUNCTION suM = ( x ) => x\n\n    FUNCTION Lib.F = () => sUm ( 1 )\nEVALUATE lib.f ()\nORDER BY [X] DESC\nSTART AT 1\nEVALUATE Z ( 2 )"}
+{"id":"dotted","source_kind":"Expression","source":"mY /*note*/ . fun(Revenue)","known_functions":["My.FUN"],"expected":"My /*note*/ .FUN ( Revenue )"}
+{"id":"contextual-name","source_kind":"Expression","source":"var total=1 return total+toTal(1)","expected":"VAR total = 1\nRETURN\n    total + toTal ( 1 )"}
+{"id":"error","source_kind":"Expression","source":"f(1 +","expected":null}
+{"id":"doc-edges","source_kind":"Expression","source":"/// notes 😀  \r\n\r\n\r\n// hi\r\n[x] -- end  \r\n","expected":"/// notes 😀\r\n\r\n// hi\r\n[x] -- end\r\n"}
+{"id":"inline","source_kind":"Expression","source":"/* first */f(1/*left*/,/*right*/2)/*last*/","expected":"/* first */ f ( 1 /*left*/ , /*right*/ 2 ) /*last*/"}
+{"id":"after-comma","source_kind":"Expression","source":"F(1, // first\n2 -- last\n)","expected":"F (\n    1, // first\n    2 -- last\n)"}
+{"id":"before-comma","source_kind":"Expression","source":"F(1 // first\n,2)","leading_commas":true,"expected":"F (\n    1 // first\n    , 2\n)"}
+{"id":"after-comma-leading","source_kind":"Expression","source":"F(1, -- first\n2)","leading_commas":true,"expected":"F (\n    1 -- first\n    , 2\n)"}
+{"id":"before-comma-trailing","source_kind":"Expression","source":"F(1 // first\n,2)","expected":"F (\n    1, // first\n    2\n)"}
+{"id":"before-open","source_kind":"Expression","source":"f // note\n(1,2)","expected":"f // note\n(\n    1,\n    2\n)"}
+{"id":"before-close","source_kind":"Expression","source":"F(1,\n// hi\n2\n/* done */\n)","expected":"F (\n    1,\n    // hi\n    2\n    /* done */\n)"}
+{"id":"between-vars","source_kind":"Expression","source":"var x=1 // one\n\n\n/* two */\nvar y=2 return x+y","expected":"VAR x = 1 // one\n\n/* two */\nVAR y = 2\nRETURN\n    x + y"}
+{"id":"multiline","source_kind":"Expression","source":"F(1,/* block\r\n  * keep  \n */2)","expected":"F (\r\n    1, /* block\r\n  * keep  \n */\r\n    2\r\n)"}
+{"id":"mixed","source_kind":"Expression","source":"var x=1\r\nvar y=2\nreturn x+y\n","expected":"VAR x = 1\r\nVAR y = 2\r\nRETURN\r\n    x + y\r\n"}
+{"id":"bom","source_kind":"Expression","source":"\ufeff // top\n1 +2\n// end","expected":"\ufeff// top\n1 + 2\n// end"}
+{"id":"comments-both-sides","source_kind":"Expression","source":"f(1 /*one*/, // two\n2)","expected":"f (\n    1 /*one*/ , // two\n    2\n)"}
+{"id":"after-open","source_kind":"Expression","source":"f( -- note\r1,2)\r","expected":"f ( -- note\r    1,\r    2\r)\r"}
+{"id":"before-operator","source_kind":"Expression","source":"a // first\n+b+c","expected":"a // first\n    + b\n    + c"}
+{"id":"between-definitions","source_kind":"Query","source":"define var a=1\n\n// two\n\n\nvar b=a+1 evaluate b","expected":"DEFINE\n    VAR a = 1\n\n    // two\n\n    VAR b = a + 1\nEVALUATE b"}
+{"id":"inside-literal","source_kind":"Expression","source":"\"// keep  \"&\"/* not a comment */\" // trim\t","expected":"\"// keep  \" & \"/* not a comment */\" // trim"}
+{"id":"closing-inline","source_kind":"Expression","source":"F(1/* last */) -- eof","expected":"F ( 1 /* last */ ) -- eof"}
+{"id":"rename-short","source_kind":"Expression","source":"var x=f(g(1,2),h(3,4)) return x","line_width":26,"expected":"VAR x =\n    f (\n        g ( 1, 2 ),\n        h ( 3, 4 )\n    )\nRETURN\n    x"}
+{"id":"rename-long","source_kind":"Expression","source":"var longerName=f(g(1,2),h(3,4)) return longerName","line_width":26,"expected":"VAR longerName =\n    f (\n        g ( 1, 2 ),\n        h ( 3, 4 )\n    )\nRETURN\n    longerName"}
+{"id":"forward-udf","source_kind":"Query","source":"define var a=row(1,2,3,4) function Row=(a,b,c,d)=>a evaluate a","known_functions":["ROW"],"expected":"DEFINE\n    VAR a = row ( 1, 2, 3, 4 )\n    FUNCTION Row = ( a, b, c, d ) => a\nEVALUATE a"}
+{"id":"leading-equals","source_kind":"Expression","source":"= sum( [C] )","allow_leading_equals":true,"known_functions":["SUM"],"expected":"= SUM ( [C] )"}
+{"id":"leading-break-mixed","source_kind":"Expression","source":"\r\n/* a\nb */\r\n1\r\n","expected":"/* a\nb */\r\n1\r\n"}
+{"id":"literal-eol","source_kind":"Expression","source":"VAR s=\"a\nb\"\r\nRETURN s","expected":"VAR s =\r\n    \"a\nb\"\r\nRETURN\r\n    s"}
+{"id":"leading-comments-both-sides","source_kind":"Expression","source":"f(1 /*one*/, // two\n2)","leading_commas":true,"expected":"f (\n    1 /*one*/ // two\n    , 2\n)"}
+{"id":"trailing-comments-both-sides","source_kind":"Expression","source":"f(1 //one\n, /*two*/ 2)","expected":"f (\n    1, //one\n    /*two*/ 2\n)"}
+{"id":"rank-no-order","source_kind":"Expression","source":"RANKX(Sales,[Revenue],[Target])","line_width":20,"expected":"RANKX (\n    Sales,\n    [Revenue],\n    [Target]\n)"}
+{"id":"fit-with-separator","source_kind":"Expression","source":"f(g(1,2),3)","line_width":14,"expected":"f (\n    g (\n        1,\n        2\n    ),\n    3\n)"}
+{"id":"fit-leading-separator","source_kind":"Expression","source":"f(g(1,2),3)","line_width":14,"leading_commas":true,"expected":"f (\n    g ( 1, 2 )\n    , 3\n)"}
+{"id":"visual-total","source_kind":"Query","source":"EVALUATE {1} WITH VISUAL SHAPE AXIS 0 GROUP [Year] total [Flag]","expected":"EVALUATE { 1 }\nWITH VISUAL SHAPE\nAXIS 0 GROUP [Year] TOTAL [Flag]"}
+{"id":"nested-definition","source_kind":"Query","source":"define measure T[M]=var a=1 var b=2 return a+b var c=3 evaluate {c}","expected":"DEFINE\n    MEASURE T[M] =\n        VAR a = 1\n        VAR b = 2\n        RETURN\n            a + b\n    VAR c = 3\nEVALUATE { c }"}
+{"id":"nested-lambda","source_kind":"Query","source":"define function f=(x)=>var a=x return a evaluate var y=f(1) return {y}","expected":"DEFINE\n    FUNCTION f = ( x ) =>\n        VAR a = x\n        RETURN\n            a\nEVALUATE\n    VAR y = f ( 1 )\n    RETURN\n        { y }"}
