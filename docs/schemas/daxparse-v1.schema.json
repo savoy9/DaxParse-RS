@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "daxparse v1: JSON envelope or one JSONL result",
+  "oneOf": [
+    { "$ref": "#/$defs/envelope" },
+    { "$ref": "#/$defs/result" }
+  ],
+  "$defs": {
+    "envelope": {
+      "type": "object",
+      "required": ["schemaVersion", "results"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "results": { "type": "array", "items": { "$ref": "#/$defs/result" } }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["schemaVersion", "command", "input", "sourceKind", "offsetUnit", "status", "valid", "diagnostics"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "command": { "enum": ["check", "tokens", "tree", "refs"] },
+        "input": { "type": "string" },
+        "sourceKind": {
+          "enum": [
+            "Expression", "Measure", "CalculatedColumn", "CalculatedTable", "CalculationItem",
+            "FormatStringExpression", "RowLevelSecurity", "DetailRows", "DataCoverage",
+            "UdfBody", "Query", "VisualCalculation", "FormulaDefinition"
+          ]
+        },
+        "offsetUnit": { "enum": ["utf16", "utf8"] },
+        "status": { "enum": ["valid", "invalid", "empty"] },
+        "valid": { "type": "boolean" },
+        "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } },
+        "source": { "type": "string" },
+        "tokens": { "$ref": "#/$defs/tokens" },
+        "tree": { "$ref": "#/$defs/tree" },
+        "refs": { "type": "array", "items": { "$ref": "#/$defs/reference" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "valid" } } },
+          "then": { "properties": { "valid": { "const": true } } },
+          "else": { "properties": { "valid": { "const": false } } }
+        },
+        {
+          "if": { "properties": { "command": { "const": "tokens" } } },
+          "then": { "required": ["tokens"] },
+          "else": { "not": { "required": ["tokens"] } }
+        },
+        {
+          "if": { "properties": { "command": { "const": "tree" } } },
+          "then": { "required": ["tree"] },
+          "else": { "not": { "required": ["tree"] } }
+        },
+        {
+          "if": { "properties": { "command": { "const": "refs" } } },
+          "then": { "required": ["refs"] },
+          "else": { "not": { "required": ["refs"] } }
+        }
+      ]
+    },
+    "index": { "type": "integer", "minimum": 0 },
+    "position": { "type": "integer", "minimum": 1 },
+    "span": {
+      "type": "object",
+      "description": "Zero-based half-open bounds in the enclosing result's offsetUnit.",
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/$defs/index" },
+        "end": { "$ref": "#/$defs/index" }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": ["code", "severity", "message", "span", "line", "column", "endLine", "endColumn"],
+      "properties": {
+        "code": { "type": "string" },
+        "severity": { "enum": ["Error", "Warning", "Info", "Hidden"] },
+        "message": { "type": "string" },
+        "span": { "$ref": "#/$defs/span" },
+        "line": { "$ref": "#/$defs/position" },
+        "column": { "$ref": "#/$defs/position" },
+        "endLine": { "$ref": "#/$defs/position" },
+        "endColumn": { "$ref": "#/$defs/position" }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "required": ["kind", "binding", "name", "qualifier", "span", "declaration"],
+      "properties": {
+        "kind": { "enum": ["Table", "Column", "Measure", "Variable", "Function", "Parameter"] },
+        "binding": { "enum": ["modelCandidate", "local", "ambiguousLocal", "function", "parameter"] },
+        "name": { "type": "string" },
+        "qualifier": { "type": ["string", "null"] },
+        "span": { "$ref": "#/$defs/span" },
+        "declaration": { "anyOf": [{ "$ref": "#/$defs/span" }, { "type": "null" }] }
+      }
+    },
+    "trivia": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "span", "terminated"],
+        "properties": {
+          "kind": { "type": "string" },
+          "span": { "$ref": "#/$defs/span" },
+          "terminated": { "type": "boolean" },
+          "structure": { "$ref": "#/$defs/index" }
+        }
+      }
+    },
+    "tokens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "state", "span", "leading", "trailing"],
+        "properties": {
+          "kind": { "type": "string" },
+          "state": { "enum": ["Terminated", "Unterminated", "TerminalRecovery", "Missing"] },
+          "span": { "$ref": "#/$defs/span" },
+          "leading": { "$ref": "#/$defs/trivia" },
+          "trailing": { "$ref": "#/$defs/trivia" }
+        }
+      }
+    },
+    "tree": {
+      "type": "object",
+      "required": ["root", "nodes", "tokens"],
+      "properties": {
+        "root": { "$ref": "#/$defs/index" },
+        "tokens": { "$ref": "#/$defs/tokens" },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["kind", "fullSpan", "children"],
+            "properties": {
+              "kind": { "type": "string" },
+              "fullSpan": { "$ref": "#/$defs/span" },
+              "children": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "oneOf": [{ "required": ["node"] }, { "required": ["token"] }],
+                  "properties": {
+                    "node": { "$ref": "#/$defs/index" },
+                    "token": { "$ref": "#/$defs/index" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
