@@ -13,7 +13,7 @@ const DEFINITION_KEYWORDS: &[K] = &[
 // Keep a final WITH at query level. Only a shape separating definitions
 // belongs to TABLE. Ignore nested expressions and match top-level local
 // VAR blocks with RETURN; an unmatched VAR can follow a missing shape item.
-fn next_definition(source: &str, tokens: &[Token]) -> Option<usize> {
+fn next_definition(source: &str, tokens: &[Token], observing: bool) -> Option<usize> {
     let mut depth = 0;
     let mut blocks = 0;
     let mut pending = None;
@@ -27,6 +27,9 @@ fn next_definition(source: &str, tokens: &[Token]) -> Option<usize> {
             continue;
         }
         match t.kind {
+            // At the caret an unmatched local block can still receive RETURN.
+            // Only ordinary recovery commits it to DEFINE on EOF alone.
+            EndOfFileToken if observing => return None,
             EndOfFileToken | EvaluateKeyword | DefineKeyword => break,
             // These cannot occur in a shape expression. Stop even inside
             // an unclosed group so recovery never rescans later tables.
@@ -316,7 +319,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             }
             self.words(recovery::ANNOTATIONS);
             if kind == N::TableDefinition && self.with_visual() {
-                if let Some(offset) = next_definition(self.source, self.remaining()) {
+                if let Some(offset) = next_definition(self.source, self.remaining(), O::ACTIVE) {
                     self.shape_boundary = Some(self.index + offset);
                     self.shape(false);
                     self.shape_boundary = None;
