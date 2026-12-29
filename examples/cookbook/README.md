@@ -124,6 +124,42 @@ count; the third is false with errors. Only this tiny demo collects results.
 On a cluster install a compatible wheel and dependencies on **each executor**;
 don't ship a native extension as a zipped Python source file.
 
+## Format a measure (source builds only)
+
+This recipe is **not in v0.3.0**. Skip the release setup above. Run either
+example from the repository root with Rust installed. Both compare a one-shot
+call with formatting a retained document and check that its source is unchanged.
+
+[Python](format.py), using a fresh environment:
+
+```sh
+uv venv --python 3.13 target/format-venv
+. target/format-venv/bin/activate
+uvx --from maturin==1.12.6 maturin build --manifest-path crates/dax-py/Cargo.toml --release --locked -i python --out target/format-wheels
+uv pip install --no-index target/format-wheels/dax_parse-*.whl
+python examples/cookbook/format.py
+```
+
+[TypeScript](../../packages/dax-wasm/examples/format.ts), using Node 22.12+:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version '=0.2.130' --locked --bin wasm-bindgen
+npm ci --prefix packages/dax-wasm
+npm run build --prefix packages/dax-wasm
+node --experimental-strip-types packages/dax-wasm/examples/format.ts
+```
+
+Both print the same text with compact parentheses and the supplied spelling `SUM`:
+
+```dax
+VAR x = SUM(T[C])
+RETURN
+    x + 1
+```
+
+See [formatting options and refusal](../../docs/api.md#format-dax-source-builds-only).
+
 ## Maintaining the examples
 
 [Docs CI](../../.github/workflows/docs.yml) checks Markdown links, runs the

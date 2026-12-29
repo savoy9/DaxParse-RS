@@ -271,6 +271,27 @@ impl Document {
             .collect()
     }
 
+    fn format(
+        &self,
+        line_width: u32,
+        compact_parentheses: bool,
+        leading_commas: bool,
+        known_functions: Vec<String>,
+    ) -> PyResult<String> {
+        let options = dax_format::FormatOptions {
+            line_width: line_width as usize,
+            compact_parentheses,
+            leading_commas,
+        };
+        let names: Vec<_> = known_functions.iter().map(String::as_str).collect();
+        dax_format::format(&self.0, options, &names).map_err(|error| match error {
+            dax_format::FormatError::Syntax(_) => {
+                pyo3::exceptions::PySyntaxError::new_err(error.to_string())
+            }
+            dax_format::FormatError::Validation => DocumentError::new_err("FormatValidationFailed"),
+        })
+    }
+
     fn snapshot(&self) -> Self {
         Self(self.0.snapshot(), Default::default(), Default::default())
     }

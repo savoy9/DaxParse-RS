@@ -1,4 +1,7 @@
-# Format retained DAX (Rust, source build)
+# Format retained DAX (source build)
+
+[Python and TypeScript examples](api.md#format-dax-source-builds-only)
+use this same formatter in the wheel and WASM package.
 
 Use `dax-format` and `dax-core` from the same checkout. Both use `no_std` +
 `alloc`. The formatter is a separate dependency, not a parser feature.
@@ -84,6 +87,26 @@ optional `allow_leading_equals`, the three optional fields above and optional
 `cargo test --locked --release -p dax-format` also checks repeated formatting
 at widths 24 and 100 with both switches in every combination on the existing
 cases, stress, BMP and fingerprint JSONL sources.
+
+## WebAssembly size
+
+On Windows x64 with Rust 1.100.1 and Node 22.24.0, `npm ci`, `npm run build`
+and `node bench.js` in `packages/dax-wasm` measured the following bytes
+before (Rust-only formatter, `9e65573`) and after linking the bindings.
+Both builds used `wasm-release`, wasm-bindgen 0.2.130 and Binaryen 132.
+
+| Asset | Before | After | Added |
+|---|---:|---:|---:|
+| Optimized WASM | 325,195 | 349,780 | 24,585 |
+| WASM, gzip level 9 | 133,195 | 143,237 | 10,042 |
+| WASM, Brotli | 108,864 | 117,130 | 8,266 |
+| Browser total including JS, gzip level 9 | 149,249 | 160,076 | 10,827 |
+
+Parser-only users of this package also download the extra ~7% compressed.
+Keeping one module lets the formatter borrow the existing arena and indexed
+source directly. A separate instance would require transferring the tree or
+parsing the source again. No formatting runs or allocates during parsing,
+and Rust parser-only users still need no formatter dependency.
 
 ## Cost baseline
 

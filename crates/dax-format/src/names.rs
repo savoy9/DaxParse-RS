@@ -1,5 +1,6 @@
+use crate::Input;
 use alloc::{borrow::Cow, collections::BTreeMap, vec::Vec};
-use dax_core::{Document, NodeId, NodeKind as N, ParseArena, TokenId, TokenKind as K};
+use dax_core::{NodeId, NodeKind as N, ParseArena, TokenId, TokenKind as K};
 
 pub(super) struct Word<'a> {
     pub text: Cow<'a, str>,
@@ -8,8 +9,8 @@ pub(super) struct Word<'a> {
     pub force_list: bool,
 }
 
-pub(super) fn words<'a>(doc: &'a Document, known: &[&'a str]) -> Vec<Word<'a>> {
-    let tree = doc.arena();
+pub(super) fn words<'a>(doc: Input<'a>, known: &[&'a str]) -> Vec<Word<'a>> {
+    let tree = doc.tree;
     let mut names = BTreeMap::new();
     for &spelling in known {
         names.insert(spelling.to_ascii_uppercase(), Some(spelling));
@@ -18,7 +19,7 @@ pub(super) fn words<'a>(doc: &'a Document, known: &[&'a str]) -> Vec<Word<'a>> {
         if node.kind == N::FunctionDefinition {
             let id = NodeId::new(i as u32).unwrap();
             let name = tree.declaration(id).unwrap().name.node().unwrap();
-            let name = tree.decoded_name(name, doc.source()).unwrap();
+            let name = tree.decoded_name(name, doc.source).unwrap();
             names.insert(name.to_ascii_uppercase(), None);
         }
     }
@@ -27,7 +28,7 @@ pub(super) fn words<'a>(doc: &'a Document, known: &[&'a str]) -> Vec<Word<'a>> {
         .iter()
         .enumerate()
         .map(|(i, token)| {
-            let raw = token.span.text(doc.source());
+            let raw = token.span.text(doc.source);
             let parent = tree.token_parent(TokenId::new(i as u32).unwrap()).unwrap();
             let role = tree.nodes[parent.index()].kind;
             let text = if token.kind.is_keyword()
@@ -62,7 +63,7 @@ pub(super) fn words<'a>(doc: &'a Document, known: &[&'a str]) -> Vec<Word<'a>> {
         }
         let call = NodeId::new(i as u32).unwrap();
         let callee = tree.callee(call).unwrap();
-        let name = tree.decoded_name(callee, doc.source()).unwrap();
+        let name = tree.decoded_name(callee, doc.source).unwrap();
         if !names.is_empty() {
             match names.get(&name.to_ascii_uppercase()) {
                 Some(None) => continue,

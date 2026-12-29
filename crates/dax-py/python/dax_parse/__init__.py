@@ -87,6 +87,15 @@ def strip_comments_arrow(array):
     return _map(array, _native.strip_comments_arrow)
 
 
+def format(source, source_kind="Expression", *, allow_leading_equals=False, max_depth=256,
+           line_width=100, compact_parentheses=False, leading_commas=False, known_functions=()):
+    """Format a complete DAX source or raise SyntaxError with UTF-16 diagnostics."""
+    doc = Document(source, source_kind=source_kind, allow_leading_equals=allow_leading_equals,
+                   max_depth=max_depth)
+    return doc.format(line_width=line_width, compact_parentheses=compact_parentheses,
+                      leading_commas=leading_commas, known_functions=known_functions)
+
+
 def validate(source, source_kind="Expression"):
     """Return validity, error and warning counts, and UTF-16 diagnostics."""
     return _native.validate(source, source_kind)
