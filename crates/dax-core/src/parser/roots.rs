@@ -18,6 +18,7 @@ fn next_definition(source: &str, tokens: &[Token], observing: bool) -> Option<us
     let mut blocks = 0;
     let mut pending = None;
     let mut segment = None;
+    let mut densify = false;
     for (i, t) in tokens.iter().enumerate().skip(2) {
         // The lexer still sees `.2VAR` as a decimal and a keyword here.
         if (matches!(tokens[i - 2].kind, IdentifierToken | TotalKeyword) || segment == Some(i - 2))
@@ -39,12 +40,15 @@ fn next_definition(source: &str, tokens: &[Token], observing: bool) -> Option<us
             OpenParenToken | OpenBraceToken => depth += 1,
             CloseParenToken | CloseBraceToken if depth > 0 => depth -= 1,
             _ if depth != 0 => {}
+            // DENSIFY ends the axis clauses. In its expression TOTAL,
+            // @TOTAL and @GROUP end operands, not new clause headers.
+            DensifyKeyword if observing => densify = true,
             VarKeyword if tokens[i + 1].kind != DotToken => {
                 let prev = tokens[i - 1].kind;
                 // Inside a VAR block, TOTAL, @TOTAL and @GROUP can end an
                 // initializer. The next declaration shares the same RETURN.
                 if prev.is_binary_operator()
-                    || (blocks == 0 && matches!(prev, GroupKeyword | TotalKeyword))
+                    || (blocks == 0 && !densify && matches!(prev, GroupKeyword | TotalKeyword))
                     || matches!(
                         prev,
                         ByKeyword | DensifyKeyword | CommaToken | NotKeyword | ReturnKeyword
