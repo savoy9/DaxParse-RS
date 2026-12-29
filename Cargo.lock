@@ -352,6 +352,7 @@ dependencies = [
  "dax-arrow",
  "dax-core",
  "dax-diagnostics",
+ "dax-editor",
  "globset",
  "ignore",
  "lexopt",

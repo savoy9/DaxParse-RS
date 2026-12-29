@@ -28,6 +28,12 @@ rename = doc.cursor(4).rename("amount")
 if isinstance(rename, Proposal):
     print(rename.changes)
     rename.apply(doc)
+assert doc.source == "VAR amount=1\r\nRETURN F(amount)"
+
+# Both ranges refer to the same pre-edit buffer.
+doc.update("1 /*keep*/ + 2")
+doc.apply_edits([(0, 1, "10"), (13, 1, "20")])
+assert doc.source == "10 /*keep*/ + 20"
 
 
 def structure(d, offset):

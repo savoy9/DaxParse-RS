@@ -9,6 +9,7 @@ publish = false
 dax-core = { path = "../dax-core" }
 dax-analysis = { path = "../dax-analysis", features = ["_bindings"] }
 dax-diagnostics = { path = "../dax-diagnostics" }
+dax-editor = { path = "../dax-editor" }
 dax-arrow = { path = "../dax-arrow", features = ["_bindings"] }
 arrow-array = "60.2"
 arrow-buffer = "60.2"

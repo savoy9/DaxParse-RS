@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::io::{self, Write};
 
+mod editor;
 mod products;
 
 pub const SCHEMA_VERSION: u8 = 1;
@@ -51,10 +52,12 @@ impl View<'_> {
     fn diagnostics(&self) -> Vec<Diagnostic> {
         self.arena
             .diagnostics()
-            .map(|d| {
+            .enumerate()
+            .map(|(index, d)| {
                 let (start, length) = self.lines().mapper().span_to_utf16(d.span).unwrap();
                 let loc = dax_diagnostics::locate(self.lines(), start, length, false).unwrap();
                 Diagnostic {
+                    index,
                     code: d.code.as_str(),
                     severity: format!("{:?}", d.severity),
                     message: d.code.default_message(),
@@ -234,6 +237,7 @@ impl View<'_> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Diagnostic {
+    index: usize,
     code: &'static str,
     severity: String,
     message: &'static str,
@@ -377,11 +381,11 @@ fn state(analysis: &Result<Analysis<'_>, InputError<'_>>) -> &'static str {
 pub fn document(
     options: &Options,
     name: &str,
-    doc: &Document,
+    mut doc: Document,
     out: &mut dyn Write,
     errors: &mut dyn Write,
-) -> io::Result<bool> {
-    let analysis = Analysis::new(doc);
+) -> io::Result<u8> {
+    let analysis = Analysis::new(&doc);
     let status = state(&analysis);
     let valid = status == "valid";
     let selection = &options.selection;
@@ -392,7 +396,7 @@ pub fn document(
                 .iter()
                 .any(|d| d.severity == Severity::Warning));
     if options.quiet {
-        return Ok(failed);
+        return Ok(u8::from(failed));
     }
     let view = View {
         arena: doc.arena(),
@@ -400,41 +404,116 @@ pub fn document(
         lines: OnceCell::new(),
         unit: options.unit,
     };
-    let products = products::collect(selection, &view, &analysis);
+    let mut products = products::collect(selection, &view, &analysis);
     failed |= products.contains_key("fingerprintError");
-    if options.format != Format::Human {
+    let mut code = u8::from(failed);
+    let mut proposal = None;
+    let unit = options.unit.label();
+    if options.command.single() {
+        if let Some(index) = options.editor.diagnostic
+            && index >= doc.diagnostics().len()
+        {
+            writeln!(
+                errors,
+                "{name}: --diagnostic {index} is out of range ({} diagnostics)",
+                doc.diagnostics().len()
+            )?;
+            return Ok(2);
+        }
+        match editor::collect(options, &view, &doc, &mut products) {
+            Ok(Some(dax_editor::Decision::Proposed(p))) => proposal = Some(p),
+            Ok(Some(dax_editor::Decision::Refused(r))) => {
+                code = 4;
+                let span = view.span(r.span);
+                if options.format == Format::Human || options.output.is_some() {
+                    writeln!(errors, "{name}: refused: {:?} ({unit} {span})", r.reason)?;
+                }
+                products.insert(
+                    "refusal",
+                    serde_json::json!({
+                        "reason": format!("{:?}", r.reason), "span": span
+                    }),
+                );
+                products.insert("rewritten", serde_json::Value::Null);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                writeln!(errors, "{name}: {error}")?;
+                return Ok(if error == dax_core::DocumentError::InvalidRange {
+                    2
+                } else {
+                    5
+                });
+            }
+        }
+    }
+    let human = options.format == Format::Human;
+    if human && selection.diagnostics {
+        for d in view.diagnostics() {
+            writeln!(
+                errors,
+                "{name}:{}:{}: {} {}: {} (diagnostic {}, {unit} {})",
+                d.line, d.column, d.severity, d.code, d.message, d.index, d.span
+            )?;
+        }
+    }
+    if let Some(p) = proposal {
+        // Source, diagnostics and validity describe the original revision.
+        let original = if human {
+            None
+        } else {
+            Some(serde_json::to_value(machine_row(
+                options,
+                name,
+                options.kind,
+                status,
+                &view,
+                products,
+            ))?)
+        };
+        if let Err(error) = p.apply(&mut doc) {
+            writeln!(errors, "{name}: {error}")?;
+            return Ok(5);
+        }
+        if let Some(mut result) = original {
+            result["rewritten"] = doc.source().into();
+            serde_json::to_writer(&mut *out, &result)?;
+        } else {
+            out.write_all(doc.source().as_bytes())?;
+        }
+    } else if !human {
         let row = machine_row(options, name, options.kind, status, &view, products);
         serde_json::to_writer(&mut *out, &row)?;
-        if options.format == Format::Jsonl {
-            writeln!(out)?;
-        }
-        return Ok(failed);
+    } else if code != 4 {
+        writeln!(out, "{name}: {status} ({:?}, {unit})", options.kind)?;
+        human_products(options, name, &view, products, out, errors)?;
     }
-    let unit = options.unit.label();
-    for d in selection
-        .diagnostics
-        .then(|| view.diagnostics())
-        .into_iter()
-        .flatten()
-    {
-        writeln!(
-            errors,
-            "{name}:{}:{}: {} {}: {} ({unit} {})",
-            d.line, d.column, d.severity, d.code, d.message, d.span
-        )?;
+    if options.format == Format::Jsonl {
+        writeln!(out)?;
     }
-    writeln!(out, "{name}: {status} ({:?}, {unit})", options.kind)?;
+    Ok(code)
+}
+
+fn human_products(
+    options: &Options,
+    name: &str,
+    view: &View<'_>,
+    products: products::Fields,
+    out: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<()> {
     match options.command {
         Command::Tree => view.human_tree(out, options.full)?,
+        Command::Context | Command::Explain => return editor::human(&products, out),
         Command::Tokens => {
-            for id in doc
-                .arena()
-                .descendant_tokens(doc.arena().root().unwrap(), true)
+            for id in view
+                .arena
+                .descendant_tokens(view.arena.root().unwrap(), true)
             {
                 view.human_token(out, id, 0)?;
             }
         }
-        _ if selection.refs => {
+        _ if options.selection.refs => {
             for r in view.references() {
                 write!(out, "{} {} {} ", r.span, r.kind, r.binding)?;
                 if let Some(qualifier) = r.qualifier {
@@ -449,6 +528,5 @@ pub fn document(
         }
         _ => {}
     }
-    products::human(products, name, out, errors)?;
-    Ok(failed)
+    products::human(products, name, out, errors)
 }

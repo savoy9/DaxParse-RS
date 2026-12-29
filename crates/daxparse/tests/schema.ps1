@@ -6,6 +6,30 @@ $batch = Get-Content -Raw $schema | ConvertFrom-Json -AsHashtable
 $batch.Remove('oneOf')
 $batch['$ref'] = '#/$defs/batchResult'
 $batchSchema = $batch | ConvertTo-Json -Depth 100
+foreach ($case in @(
+    @{ argv = 'context', '--offset', '5', '-e', 'F(1, '; field = 'context'; exit = 0 }
+    @{ argv = 'context', '--at', '1:16', '-e', 'VAR x=1 RETURN x'; field = 'context'; exit = 0 }
+    @{ argv = 'explain', '-e', 'VAR x=1 F(x)'; field = 'explanations'; exit = 0 }
+    @{ argv = 'fix', '--diagnostic', '0', '-e', 'F(1'; field = 'diagnostic'; exit = 0 }
+    @{ argv = 'fix', '--diagnostic', '0', '-e', 'F(-1'; field = 'refusal'; exit = 4 }
+    @{ argv = 'rename', '--offset', '4', '--to', 'net', '-e', 'VAR x=1 RETURN x'; field = 'rewritten'; exit = 0 }
+    @{ argv = 'rename', '--offset', '0', '--to', 'net', '-e', '[A]'; field = 'refusal'; exit = 4 }
+)) {
+    $argv = $case.argv
+    foreach ($format in 'json', 'jsonl') {
+        $line = & $Binary @argv --format $format
+        if ($LASTEXITCODE -ne $case.exit -or !(Test-Json -Json $line -SchemaFile $schema)) {
+            throw "Unexpected editor result: $argv $format"
+        }
+        $bad = $line.Replace('"' + $case.field + '":', '"missing":')
+        if (Test-Json -Json $bad -SchemaFile $schema -ErrorAction SilentlyContinue) {
+            throw "Schema accepted missing $($case.field)"
+        }
+        if ($case.exit -eq 4 -and (Test-Json -Json ($line.Replace('"rewritten":null', '"rewritten":"bad"')) -SchemaFile $schema -ErrorAction SilentlyContinue)) {
+            throw 'Schema accepted a refused rewrite with text'
+        }
+    }
+}
 foreach ($command in 'check', 'tokens', 'tree', 'refs', 'analyze', 'fingerprint', 'literals', 'template') {
     $records = @('{"dax":null}', '{"dax":"1 +"}', '{"dax":"1"}') | & $Binary $command --input-format jsonl --include-source
     if ($LASTEXITCODE -ne [int]($command -eq 'check') -or $records.Count -ne 3) {

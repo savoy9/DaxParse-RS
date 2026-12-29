@@ -59,6 +59,12 @@ try {
         console.log(rename.changes);
         rename.apply(doc);
     }
+    if (doc.source !== 'VAR amount=1\r\nRETURN F(amount)') throw new Error('Unexpected rename');
+
+    // Both ranges refer to the same pre-edit buffer.
+    doc.update('1 /*keep*/ + 2');
+    doc.applyEdits([{start: 0, length: 1, replacement: '10'}, {start: 13, length: 1, replacement: '20'}]);
+    if (doc.render() !== '10 /*keep*/ + 20') throw new Error('Unexpected transaction');
     for (const source of ['F({(1,2),\r\n(3,4)}, G("😀,)"), /* } */ \'a\'\'b\'[x]]y])', 'F(1, G(2)', 'VAR x=1 DIVIDE(x, 2)']) {
         doc.update(source);
         console.log(structure(doc, source.indexOf('(')));
