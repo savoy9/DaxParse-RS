@@ -5,6 +5,7 @@ use arrow_array::{
     StringArray, StructArray, UInt64Array, UnionArray, cast::AsArray, downcast_run_array, types::*,
 };
 use arrow_buffer::{NullBuffer, OffsetBuffer};
+use arrow_data::ArrayData;
 use arrow_schema::{DataType, Field};
 use std::sync::Arc;
 
@@ -67,13 +68,40 @@ fn compact_struct(s: &StructArray) -> io::Result<StructArray> {
         .map_err(invalid)
 }
 
+// take creates new empty arrays for unselected union children, even inside
+// nested unions. IPC files require the same dictionary on every slice.
+fn preserve_dictionaries(data: &ArrayData, source: &ArrayData) -> io::Result<ArrayData> {
+    if matches!(data.data_type(), DataType::Dictionary(..)) {
+        return Ok(if data.is_empty() {
+            source.slice(0, 0)
+        } else {
+            data.clone()
+        });
+    }
+    if data.child_data().is_empty() {
+        return Ok(data.clone());
+    }
+    let children = data
+        .child_data()
+        .iter()
+        .zip(source.child_data())
+        .map(|(child, original)| preserve_dictionaries(child, original))
+        .collect::<io::Result<_>>()?;
+    data.clone()
+        .into_builder()
+        .child_data(children)
+        .build()
+        .map_err(invalid)
+}
+
 fn compact_union(a: &UnionArray) -> io::Result<ArrayRef> {
     // Sparse slices already slice their children. Dense slices retain every
     // child, so gather the referenced rows and rebase their offsets first.
     let gathered;
     let a = if a.is_dense() && !a.fields().is_empty() {
         let indices = UInt64Array::from_iter_values(0..a.len() as u64);
-        gathered = arrow_select::take::take(a, &indices, None).map_err(invalid)?;
+        let taken = arrow_select::take::take(a, &indices, None).map_err(invalid)?;
+        gathered = arrow_array::make_array(preserve_dictionaries(&taken.to_data(), &a.to_data())?);
         gathered.as_union()
     } else {
         a
@@ -139,7 +167,7 @@ fn compact_list_view<O: OffsetSizeTrait>(a: &GenericListViewArray<O>) -> io::Res
         .map(|r| a.values().slice(r.start, r.len()))
         .collect();
     let child = if parts.is_empty() {
-        arrow_array::new_empty_array(a.values().data_type())
+        a.values().slice(0, 0)
     } else {
         arrow_select::concat::concat(&parts.iter().map(|a| a.as_ref()).collect::<Vec<_>>())
             .map_err(invalid)?

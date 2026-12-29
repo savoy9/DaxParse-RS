@@ -12,6 +12,7 @@ dax-diagnostics = { path = "../dax-diagnostics" }
 dax-arrow = { path = "../dax-arrow", features = ["_bindings"] }
 arrow-array = "60.2"
 arrow-buffer = "60.2"
+arrow-data = "60.2"
 arrow-schema = "60.2"
 arrow-select = "60.2"
 arrow-ipc = { version = "60.2", default-features = false }

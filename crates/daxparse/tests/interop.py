@@ -140,9 +140,34 @@ def encoded_views():
     assert all(out < 2 * size for _, _, size, out in sizes), sizes
 
 
+def union_dictionaries():
+    # The second output slice selects no keys, but its dictionary must not change.
+    n = 256
+    values = pa.array(["a", "b"] * n).dictionary_encode()
+    ids = pa.array([3] * n + [7] * n, pa.int8())
+    offsets = pa.array([*range(n)] * 2, pa.int32())
+    grouped = pa.UnionArray.from_dense(ids, offsets, [values[:n], pa.array(range(n))],
+                                       type_codes=[3, 7])
+    views = pa.ListViewArray.from_arrays(offsets, [1] * n + [0] * n, values)
+    nested = pa.UnionArray.from_dense(
+        pa.array([0] * (2 * n), pa.int8()), pa.array(range(2 * n), pa.int32()),
+        [pa.StructArray.from_arrays([grouped, views], names=["grouped", "views"])])
+    table = pa.table({"dax": ["1"] * (2 * n), "grouped": grouped, "nested": nested})
+    data = ipc(table, "arrow-file", len(table))
+    for fmt in ["arrow-file", "arrow"]:
+        result = read(cli(data, "--input-format", "arrow-file", "--format", fmt,
+                          "--keep-all"), fmt)
+        for key in ["grouped", "nested"]:
+            assert result.schema.field(key).equals(table.schema.field(key), check_metadata=True)
+            assert result[key].to_pylist() == table[key].to_pylist()
+        for chunk in result["grouped"].chunks:
+            assert chunk.field(0).dictionary.equals(values.dictionary)
+
+
 if __name__ == "__main__":
     parity()
     mixed()
     kept_views()
     encoded_views()
+    union_dictionaries()
     print("Python and CLI products, metadata and mixed-kind values agree")
