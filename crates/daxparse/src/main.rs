@@ -4,7 +4,7 @@ mod render;
 
 use args::{Format, Options};
 use dax_core::{Document, ParseOptions};
-use input::{Files, Input};
+use input::{Failure, Files, Input};
 use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 use tempfile::NamedTempFile;
@@ -33,13 +33,7 @@ fn run(errors: &mut dyn Write) -> io::Result<u8> {
             return Ok(2);
         }
     };
-    let inputs = match input::expand(inputs, options.recursive) {
-        Ok(inputs) => inputs,
-        Err(error) => {
-            writeln!(errors, "daxparse: {error}")?;
-            return Ok(2);
-        }
-    };
+    let inputs = input::expand(inputs, options.recursive);
     let mut files = Files::new();
     if let Some(path) = &options.output {
         let parent = path
@@ -65,7 +59,7 @@ fn run(errors: &mut dyn Write) -> io::Result<u8> {
 
 fn process(
     options: &Options,
-    inputs: Vec<Result<Input, String>>,
+    inputs: Vec<Result<Input, Failure>>,
     files: &mut Files,
     destination: impl Write,
     errors: &mut dyn Write,
@@ -87,15 +81,21 @@ fn process(
     for input in inputs {
         let loaded = input.and_then(|input| {
             let name = input.name();
-            let text = input.read(files).map_err(|e| format!("{name}: {e}"))?;
+            let text = input
+                .read(files)
+                .map_err(|e| Failure::Io(format!("{name}: {e}")))?;
             Ok((name, text))
         });
         let (name, text) = match loaded {
             Ok((name, Some(text))) => (name, text),
             Ok((_, None)) => continue,
             Err(error) => {
+                let (code, error) = match error {
+                    Failure::Usage(message) => (2, message),
+                    Failure::Io(message) => (3, message),
+                };
                 writeln!(errors, "daxparse: {error}")?;
-                status = status.max(3);
+                status = status.max(code);
                 continue;
             }
         };

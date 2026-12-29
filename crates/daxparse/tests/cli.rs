@@ -239,6 +239,38 @@ fn globs_recursion_stdin_and_file_identity_preserve_first_occurrences() {
 }
 
 #[test]
+fn malformed_globs_do_not_mask_independent_results_or_higher_exit_codes() {
+    let dir = tempdir().unwrap();
+    let args = ["--json", "-e", "1 +", "[a", "-e", "1"];
+    let out = run(cli(&args).current_dir(dir.path()), 2);
+    let rows = results(&out);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["status"], "invalid");
+    assert_eq!(rows[1]["status"], "valid");
+    let out = run(cli(&["missing.dax"]).args(args).current_dir(dir.path()), 3);
+    assert_eq!(results(&out), rows);
+    let errors = String::from_utf8(out.stderr).unwrap();
+    assert!(errors.contains("missing.dax") && errors.contains("[a"));
+    let report = dir.path().join("report");
+    run(cli(&args).arg("--output").arg(&report), 2);
+    assert!(!report.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn verbatim_windows_prefix_is_not_a_glob() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    assert!(root.to_str().unwrap().starts_with(r"\\?\"));
+    fs::write(root.join("one.dax"), "1").unwrap();
+    let out = run(
+        cli(&["--json"]).arg(root.join("*.dax")).args(["-e", "2"]),
+        0,
+    );
+    assert_eq!(results(&out).len(), 2);
+}
+
+#[test]
 fn named_output_is_complete_or_unchanged_and_never_replaces_an_input() {
     let dir = tempdir().unwrap();
     let root = dir.path();

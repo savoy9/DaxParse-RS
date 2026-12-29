@@ -3,7 +3,12 @@ use ignore::WalkBuilder;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+pub enum Failure {
+    Usage(String),
+    Io(String),
+}
 
 pub enum Input {
     Inline(usize, String),
@@ -101,82 +106,107 @@ fn decode(bytes: Vec<u8>) -> io::Result<String> {
         .map_err(|_| invalid("invalid UTF-16"))
 }
 
-pub fn expand(inputs: Vec<Input>, recursive: bool) -> Result<Vec<Result<Input, String>>, String> {
+// Only normal path components can be patterns. In particular, the question
+// mark in the Windows verbatim prefix is part of the volume name.
+fn has_glob(path: &Path) -> bool {
+    path.components().any(|part| {
+        matches!(part, Component::Normal(name) if name.to_string_lossy().contains(['*', '?', '[', '{']))
+    })
+}
+
+pub fn expand(inputs: Vec<Input>, recursive: bool) -> Vec<Result<Input, Failure>> {
     let mut expanded = Vec::new();
     for input in inputs {
         let Input::Path(path) = input else {
             expanded.push(Ok(input));
             continue;
         };
-        let mut root = path.as_path();
-        let pattern = if path.is_dir() && recursive {
-            "**/*.dax".to_owned()
-        } else if path.exists() || !path.to_string_lossy().contains(['*', '?', '[', '{']) {
-            expanded.push(Ok(Input::Path(path)));
-            continue;
-        } else {
-            // Start walking at the longest literal prefix, not the filesystem root.
-            while root.to_string_lossy().contains(['*', '?', '[', '{']) {
-                root = root
-                    .parent()
-                    .ok_or_else(|| format!("invalid glob: {}", path.display()))?;
-            }
-            let suffix = path.strip_prefix(root).unwrap();
-            let glob = suffix.to_string_lossy();
-            if !recursive && glob.contains("**") {
-                return Err("** requires --recursive".into());
-            }
-            if recursive && suffix.components().count() == 1 {
-                format!("**/{glob}")
-            } else {
-                glob.into_owned()
-            }
-        };
-        // WalkBuilder treats a bare "-" as stdin. It is a literal directory
-        // in a pattern like -/*.dax, never a second stdin request.
-        let prefix = root;
-        let walk_root = if prefix.as_os_str().is_empty() || prefix == Path::new("-") {
-            Path::new(".").join(prefix)
-        } else {
-            prefix.to_owned()
-        };
-        let matcher = GlobBuilder::new(&pattern)
-            .literal_separator(true)
-            .case_insensitive(cfg!(windows) || path.is_dir())
-            .build()
-            .map_err(|e| e.to_string())?
-            .compile_matcher();
-        let walker = WalkBuilder::new(&walk_root)
-            .standard_filters(false)
-            .git_ignore(recursive)
-            .parents(recursive)
-            .require_git(false)
-            .filter_entry(|e| e.file_name() != ".git")
-            .max_depth((!pattern.contains("**")).then(|| Path::new(&pattern).components().count()))
-            .build();
-        let mut matches = Vec::new();
-        for entry in walker {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    expanded.push(Err(error.to_string()));
-                    continue;
-                }
-            };
-            if let Some(error) = entry.error() {
-                expanded.push(Err(error.to_string()));
-            }
-            let file = entry.path();
-            let relative = file.strip_prefix(&walk_root).map_err(|e| e.to_string())?;
-            if !file.is_dir() && matcher.is_match(relative) {
-                matches.push(prefix.join(relative));
-            }
+        if let Err(error) = expand_path(path, recursive, &mut expanded) {
+            expanded.push(Err(error));
         }
-        if matches.is_empty() {
-            expanded.push(Err(format!("{}: no matching files", path.display())));
-        }
-        matches.sort();
-        expanded.extend(matches.into_iter().map(|p| Ok(Input::Path(p))));
     }
-    Ok(expanded)
+    expanded
+}
+
+fn expand_path(
+    path: PathBuf,
+    recursive: bool,
+    expanded: &mut Vec<Result<Input, Failure>>,
+) -> Result<(), Failure> {
+    let mut root = path.as_path();
+    let pattern = if path.is_dir() && recursive {
+        "**/*.dax".to_owned()
+    } else if path.exists() || !has_glob(&path) {
+        expanded.push(Ok(Input::Path(path)));
+        return Ok(());
+    } else {
+        // Start walking at the longest literal prefix, not the filesystem root.
+        while has_glob(root) {
+            root = root.parent().unwrap();
+        }
+        let suffix = path.strip_prefix(root).unwrap();
+        let glob = suffix.to_string_lossy();
+        if !recursive && glob.contains("**") {
+            return Err(Failure::Usage(format!(
+                "{}: ** requires --recursive",
+                path.display()
+            )));
+        }
+        if recursive && suffix.components().count() == 1 {
+            format!("**/{glob}")
+        } else {
+            glob.into_owned()
+        }
+    };
+    // WalkBuilder treats a bare "-" as stdin. It is a literal directory
+    // in a pattern like -/*.dax, never a second stdin request.
+    let prefix = root;
+    let walk_root = if prefix.as_os_str().is_empty() || prefix == Path::new("-") {
+        Path::new(".").join(prefix)
+    } else {
+        prefix.to_owned()
+    };
+    let matcher = GlobBuilder::new(&pattern)
+        .literal_separator(true)
+        .case_insensitive(cfg!(windows) || path.is_dir())
+        .build()
+        .map_err(|e| Failure::Usage(format!("{}: {e}", path.display())))?
+        .compile_matcher();
+    let walker = WalkBuilder::new(&walk_root)
+        .standard_filters(false)
+        .git_ignore(recursive)
+        .parents(recursive)
+        .require_git(false)
+        .filter_entry(|e| e.file_name() != ".git")
+        .max_depth((!pattern.contains("**")).then(|| Path::new(&pattern).components().count()))
+        .build();
+    let mut matches = Vec::new();
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                expanded.push(Err(Failure::Io(error.to_string())));
+                continue;
+            }
+        };
+        if let Some(error) = entry.error() {
+            expanded.push(Err(Failure::Io(error.to_string())));
+        }
+        let file = entry.path();
+        let relative = file
+            .strip_prefix(&walk_root)
+            .map_err(|e| Failure::Io(e.to_string()))?;
+        if !file.is_dir() && matcher.is_match(relative) {
+            matches.push(prefix.join(relative));
+        }
+    }
+    if matches.is_empty() {
+        return Err(Failure::Io(format!(
+            "{}: no matching files",
+            path.display()
+        )));
+    }
+    matches.sort();
+    expanded.extend(matches.into_iter().map(|p| Ok(Input::Path(p))));
+    Ok(())
 }

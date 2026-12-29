@@ -91,7 +91,7 @@ Do not also emit the contents of a skipped trivia's structure.
 `--output PATH` writes a temporary sibling, then installs the completed
 report atomically, including validation failures. Use `--overwrite` to
 replace an existing file. Inputs, including aliases, cannot be replaced.
-An I/O or decoding failure leaves the destination unchanged. Stdout may
+An invalid pattern, I/O or decoding failure leaves the destination unchanged. Stdout may
 be partial on stream failure.
 
 | Exit | Meaning |
@@ -102,7 +102,8 @@ be partial on stream failure.
 | 3 | I/O, unmatched paths or decoding error |
 | 5 | Operational failure constructing a document |
 
-Independent inputs continue; the highest applicable status wins. Warnings
+Independent inputs continue even after malformed globs (exit 2) or
+unmatched globs (exit 3); the highest applicable status wins. Warnings
 retain their severity and do not change `valid` even with `--deny-warnings`.
 
 ## Verify a source build
