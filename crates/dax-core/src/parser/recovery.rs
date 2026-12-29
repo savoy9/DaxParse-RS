@@ -45,6 +45,9 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     pub(super) fn with_visual(&self) -> bool {
         self.kind() == WithKeyword && self.peek(1) == VisualKeyword
     }
+    pub(super) fn shape_definition(&self) -> bool {
+        self.defining && self.kind().in_set(DEFINITION_BOUNDARY)
+    }
     fn visual_boundary(&self) -> bool {
         if self.visual == Visual::None {
             return false;
@@ -108,9 +111,14 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             }
             Resync::Statement => self.statement_boundary(),
             Resync::ClauseList => {
-                k == CommaToken || self.statement_boundary() || self.visual_boundary()
+                k == CommaToken
+                    || self.statement_boundary()
+                    || self.visual_boundary()
+                    || self.shape_definition()
             }
-            Resync::Shape => k.in_set(SHAPE | STATEMENT) || self.with_visual(),
+            Resync::Shape => {
+                k.in_set(SHAPE | STATEMENT) || self.with_visual() || self.shape_definition()
+            }
         }
     }
 

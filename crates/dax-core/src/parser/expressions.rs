@@ -41,9 +41,22 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     fn starts_variables(&self, max: u8) -> bool {
         // Preserve recovery at a stray VAR after an operator unless it starts a declaration.
         self.kind() == VarKeyword
-            && (max == EXPR
+            && ((max == EXPR && !self.variance_call())
                 || (matches!(self.peek(1), IdentifierToken | TotalKeyword)
                     && self.peek(2) == EqualsToken))
+    }
+
+    fn variance_call(&self) -> bool {
+        self.peek(1) == DotToken
+            && self.peek(2) == IdentifierToken
+            && self.peek(3) == OpenParenToken
+            && matches!(
+                self.input_token(self.index + 2)
+                    .span
+                    .text(self.source)
+                    .as_bytes(),
+                b"P" | b"p" | b"S" | b"s"
+            )
     }
 
     fn climb(&mut self, max: u8, budget: u8) {
@@ -280,6 +293,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 k if k.is_literal() => {
                     self.atom(N::LiteralExpression);
                 }
+                VarKeyword if self.variance_call() => self.name_or_call(budget),
                 IdentifierToken | QuotedIdentifierToken | BracketedIdentifierToken | DotToken => {
                     self.name_or_call(budget)
                 }
@@ -377,6 +391,12 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             }
             if argument && matches!(self.kind(), CommaToken | CloseParenToken) {
                 self.finish(mark, N::OmittedArgument);
+            } else if argument
+                && self.kind() == IdentifierToken
+                && self.peek(1) == IdentifierToken
+                && self.argument_phrase(mark)
+            {
+                self.finish_fixed::<1>(mark, N::Argument);
             } else if budget == 0 {
                 self.push(AfterElement(list));
                 if argument {
@@ -394,6 +414,42 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 return;
             }
         }
+    }
+
+    // Contextual words are controls only as a complete, single argument.
+    // In particular a lone ROWS, ASC, etc. remains an ordinary expression.
+    fn argument_phrase(&mut self, mark: Mark) -> bool {
+        let next = self.input_token(self.index + 1).span.text(self.source);
+        let kind = if (self.contextual("ROWS") && next.eq_ignore_ascii_case("COLUMNS"))
+            || (self.contextual("COLUMNS") && next.eq_ignore_ascii_case("ROWS"))
+        {
+            N::AxisPair
+        } else if next.eq_ignore_ascii_case("BLANKS")
+            && (self.contextual("ASC") || self.contextual("DESC"))
+        {
+            if self.peek(2) != IdentifierToken {
+                return false;
+            }
+            let placement = self.input_token(self.index + 2).span.text(self.source);
+            if !placement.eq_ignore_ascii_case("FIRST") && !placement.eq_ignore_ascii_case("LAST") {
+                return false;
+            }
+            N::SortDirection
+        } else {
+            return false;
+        };
+        let width = if kind == N::AxisPair { 2 } else { 3 };
+        if !matches!(
+            self.peek(width),
+            CommaToken | CloseParenToken | EndOfFileToken
+        ) {
+            return false;
+        }
+        for _ in 0..width {
+            self.eat();
+        }
+        self.finish(mark, kind);
+        true
     }
 
     fn next_element(&mut self, list: &mut List) -> bool {
@@ -449,10 +505,11 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             self.atom(N::IdentifierName)
         };
         self.offer(&[DotToken]);
-        if self.kind() != DotToken {
+        if !self.name_dot() {
             return (first, N::IdentifierName);
         }
-        while self.eat_if(DotToken) {
+        loop {
+            self.eat();
             self.category("DottedSegment");
             if self.kind() == IdentifierToken
                 || (self.kind() == TotalKeyword && !self.query_boundary())
@@ -466,8 +523,46 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 );
                 self.finish_fixed::<1>(segment, N::IdentifierName);
             }
+            self.offer(&[DotToken]);
+            if !self.name_dot() {
+                break;
+            }
         }
         (self.finish(mark, N::DottedName), N::DottedName)
+    }
+
+    #[inline]
+    fn name_dot(&mut self) -> bool {
+        self.kind() == DotToken || (self.kind() == DecimalLiteralToken && self.split_segment())
+    }
+
+    #[cold]
+    fn split_segment(&mut self) -> bool {
+        // Only here may the lexer's `.2` + `T` become `.` + `2T`. Keep
+        // both token slots and their trivia, including during recovery.
+        if !self.text().starts_with('.')
+            || !(self.peek(1) == IdentifierToken || self.peek(1).is_keyword())
+            || !self.adjacent()
+        {
+            return false;
+        }
+        let tokens = if let Some(start) = self.recovery_start {
+            &mut self.work.input.tokens[self.index - start..]
+        } else {
+            &mut self.tree.tokens[self.index..]
+        };
+        let start = tokens[0].span.start + 1;
+        let end = tokens[1].span.end();
+        if end - start > crate::MAX_CANDIDATE_LENGTH {
+            return false;
+        }
+        tokens[0].kind = DotToken;
+        tokens[0].span.length = 1;
+        tokens[1].kind = IdentifierToken;
+        tokens[1].span = TextSpan::bounds(start, end);
+        self.current = DotToken;
+        self.work.split_decimal = true;
+        true
     }
     fn name_or_call(&mut self, budget: u8) {
         let mark = self.mark();

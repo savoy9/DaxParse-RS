@@ -7,6 +7,22 @@ from dax_parse.syntax import Call, ReferenceUse, Variation, Membership, Binary
 fixtures = Path(__file__).resolve().parents[3] / "fixtures"
 
 
+def test_contextual_query_syntax():
+    from dax_parse.syntax import AxisPair, SortDirection, TableDefinition
+    source = ('DEFINE TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP [X] VAR a=1 '
+              'EVALUATE /*😀*/ T.INV.2T(VAR.P(T[X]), rows COLUMNS, DESC blanks FIRST)')
+    doc = dax.Document(source, source_kind="Query", strict=True)
+    assert dax.validate(source, source_kind="Query")["valid"]
+    assert next(doc.root.walk(TableDefinition)).shape.text.endswith("[X]")
+    axes, = doc.root.walk(AxisPair)
+    order, = doc.root.walk(SortDirection)
+    assert axes.rows_first and order.descending and order.blanks_first
+    call, = doc.root.walk(Call, name="T.INV.2T")
+    assert call.callee.span == (source.index("T.INV") + 1, 8)
+    assert call.arguments[1].expression == axes
+    assert [r["name"] for r in doc.references()] == ["T", "X", "T.INV.2T", "VAR.P", "X"]
+
+
 def test_document_lifetime():
     for row in (fixtures / "documents.tsv").read_text(encoding="utf8").splitlines():
         kind, source, expected = row.split("\t")

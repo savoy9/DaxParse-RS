@@ -2,6 +2,219 @@ use dax_core::{
     DiagCode as D, NodeKind as N, ParseOptions, SourceKind, TokenKind as K, TokenState, parse,
 };
 
+fn query(source: &str) -> dax_core::ParseArena {
+    let options = ParseOptions {
+        source_kind: SourceKind::Query,
+        ..Default::default()
+    };
+    let tree = parse(source, options);
+    let mut scratch = dax_core::ParseArena::default();
+    dax_core::validate_into(source, options, &mut scratch);
+    assert_eq!(tree.diagnostics, scratch.diagnostics, "{source}");
+    assert_eq!(tree.to_full_string(tree.root().unwrap(), source), source);
+    let mut refs = dax_core::ReducedReferences::default();
+    assert!(
+        refs.extract(source, options, &mut scratch)
+            .eq(tree.references(source).map(|r| {
+                let span = tree.trimmed_span(r.node);
+                (r, span)
+            })),
+        "{source}"
+    );
+    assert_eq!(tree.diagnostics, scratch.diagnostics, "{source}");
+    tree
+}
+
+#[test]
+fn dotted_calls_keep_segments_and_do_not_start_declarations() {
+    for name in [
+        "VAR.P",
+        "vAr.s",
+        "STDEV.P",
+        "T.INV.2T",
+        "T.DIST.2T",
+        "T.DIST.RT",
+        "F.12a.More",
+    ] {
+        let source = format!("EVALUATE {{ /*😀*/ {name}(T[X]) }}");
+        let tree = query(&source);
+        assert!(
+            tree.diagnostics.is_empty(),
+            "{name}: {:?}",
+            tree.diagnostics
+        );
+        let call = tree.references(&source).next().unwrap();
+        assert_eq!(call.kind, dax_core::ReferenceKind::Function);
+        assert_eq!(call.name, name);
+        let mut start = source.find(name).unwrap() as u32;
+        for (i, token) in tree.descendant_tokens(call.node, false).enumerate() {
+            let token = tree.tokens[token.index()];
+            let expected = if i % 2 == 1 {
+                "."
+            } else {
+                name.split('.').nth(i / 2).unwrap()
+            };
+            assert_eq!(token.span.start, start);
+            assert_eq!(token.span.text(&source), expected);
+            start = token.span.end();
+        }
+        assert_eq!(start as usize, source.find('(').unwrap());
+    }
+    let src = "DEFINE VAR x=VAR.P(T[X]) EVALUATE {VAR y=x + VAR.S(T[X]) RETURN y}";
+    assert!(query(src).diagnostics.is_empty());
+    let broken = query("EVALUATE { VAR }");
+    assert_eq!(
+        broken
+            .diagnostics()
+            .map(|d| d.code.as_str())
+            .collect::<Vec<_>>(),
+        ["DAXP1081", "DAXP1082", "DAXP1001", "DAXP1080"]
+    );
+    for expr in [
+        "VAR.P",
+        "VAR.Other(1)",
+        "VAR..S(1)",
+        "2T()",
+        "F.2",
+        "F.2()",
+        "F.2 T()",
+        "F.2T",
+        "F.2T[X]",
+        "F..2T()",
+        "F.2T.()",
+        "VAR 2T=1 RETURN 1",
+    ] {
+        assert!(
+            !query(&format!("EVALUATE {{ {expr} }}"))
+                .diagnostics
+                .is_empty(),
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn contextual_phrases_only_fill_whole_call_slots() {
+    for expression in [
+        "ORDERBY(T[X], ASC)",
+        "ORDERBY(T[X], ASC BLANKS LAST)",
+        "ORDERBY(T[X], DESC BLANKS FIRST)",
+        "RUNNINGSUM([s], ROWS)",
+        "RUNNINGSUM([s], ROWS COLUMNS)",
+        "RUNNINGSUM([s], COLUMNS ROWS)",
+        "F(ROWS COLUMNS, DESC BLANKS LAST, ASC BLANKS FIRST)",
+    ] {
+        let source = format!("EVALUATE {{ {expression} }}");
+        assert!(query(&source).diagnostics.is_empty(), "{source}");
+    }
+    for expression in [
+        "F(BLANKS LAST)",
+        "F(ASC BLANKS)",
+        "F(ASC BLANKS OTHER)",
+        "F(ROWS ROWS)",
+        "F(COLUMNS COLUMNS)",
+        "F(ROWS COLUMNS + 1)",
+        "F([x] + ROWS COLUMNS)",
+        "(DESC BLANKS FIRST)",
+        "ROWS COLUMNS",
+        "{ROWS COLUMNS}",
+    ] {
+        assert!(
+            !query(&format!("EVALUATE {expression}"))
+                .diagnostics
+                .is_empty(),
+            "{expression}"
+        );
+    }
+    let deep = format!(
+        "EVALUATE {}F(ROWS COLUMNS, DESC BLANKS FIRST, VAR.P(T.INV.2T(1))){}",
+        "G(".repeat(40),
+        ")".repeat(40)
+    );
+    assert!(query(&deep).diagnostics.is_empty());
+}
+
+#[test]
+fn visual_shape_stops_at_the_next_definition_or_statement() {
+    let prefix = "DEFINE TABLE V = T WITH VISUAL SHAPE AXIS rows GROUP [X] ORDER BY [X] ASC";
+    for densify in ["", " DENSIFY \"d\""] {
+        for (next, kind) in [
+            ("VAR a = 1", N::QueryVariableDefinition),
+            ("VAR a = VAR b = 1 RETURN b", N::QueryVariableDefinition),
+            ("MEASURE T[M] = 1", N::MeasureDefinition),
+            ("COLUMN T[C] = 1", N::ColumnDefinition),
+            ("TABLE W = V", N::TableDefinition),
+            ("FUNCTION F = () => 1", N::FunctionDefinition),
+            ("", N::EvaluateStatement),
+        ] {
+            let src = format!("{prefix}{densify} {next} EVALUATE V");
+            let tree = query(&src);
+            assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
+            let root = tree.root().unwrap();
+            let section = tree.children(root)[0].node().unwrap();
+            let defs = tree.declarations(section).collect::<Vec<_>>();
+            let shape = tree
+                .descendant_nodes(root, false)
+                .find(|n| tree.nodes[n.index()].kind == N::VisualShapeClause)
+                .unwrap();
+            let owner = if next.is_empty() {
+                root
+            } else {
+                assert_eq!(tree.nodes[defs[1].index()].kind, kind);
+                assert_eq!(tree.trimmed_span(defs[1]).text(&src), next);
+                defs[0]
+            };
+            assert_eq!(tree.nodes[shape.index()].parent, Some(owner));
+            let last = tree
+                .children(root)
+                .iter()
+                .filter_map(|c| c.node())
+                .next_back()
+                .unwrap();
+            assert_eq!(tree.nodes[last.index()].kind, N::EvaluateStatement);
+        }
+    }
+    for clause in [
+        "AXIS",
+        "AXIS rows GROUP",
+        "AXIS rows ORDER BY",
+        "DENSIFY",
+        "junk",
+    ] {
+        let src = format!("DEFINE TABLE V=T WITH VISUAL SHAPE {clause} VAR a=1 EVALUATE V");
+        let tree = query(&src);
+        assert!(!tree.diagnostics.is_empty(), "{src}");
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|n| n.kind == N::QueryVariableDefinition),
+            "{src}"
+        );
+    }
+    for src in [
+        format!("{prefix} DENSIFY VAR x=1 RETURN x EVALUATE V"),
+        format!("{prefix} DENSIFY F(VAR x=1 RETURN x) EVALUATE V"),
+        format!("{} EVALUATE V", prefix.replace("DEFINE", "DEFINE VAR a=1")),
+    ] {
+        let tree = query(&src);
+        assert!(tree.diagnostics.is_empty(), "{src}");
+        assert!(
+            tree.children(tree.root().unwrap())
+                .iter()
+                .filter_map(|c| c.node())
+                .any(|n| tree.nodes[n.index()].kind == N::VisualShapeClause)
+        );
+    }
+    let src = format!("{prefix} DENSIFY VAR x=1 RETURN x VAR a=1 EVALUATE V");
+    let tree = query(&src);
+    assert!(tree.diagnostics.is_empty());
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|n| n.kind == N::QueryVariableDefinition)
+    );
+}
+
 #[test]
 fn query_target_errors_preserve_the_declaration_and_next_statement() {
     let options = ParseOptions {

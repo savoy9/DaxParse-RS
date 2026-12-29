@@ -163,6 +163,21 @@ impl<'a> Densify<'a> {
         self.0.node(1)
     }
 }
+projection!(AxisPair, AxisPair);
+impl<'a> AxisPair<'a> {
+    pub fn rows_first(self) -> bool {
+        self.token(0).text().eq_ignore_ascii_case("ROWS")
+    }
+}
+projection!(SortDirection, SortDirection);
+impl<'a> SortDirection<'a> {
+    pub fn descending(self) -> bool {
+        self.token(0).text().eq_ignore_ascii_case("DESC")
+    }
+    pub fn blanks_first(self) -> bool {
+        self.token(2).text().eq_ignore_ascii_case("FIRST")
+    }
+}
 projection!(Variables, VariableExpression);
 impl<'a> Variables<'a> {
     pub fn declarations(self) -> impl Iterator<Item = Variable<'a>> + 'a {
@@ -397,6 +412,12 @@ impl<'a> TableDefinition<'a> {
         self.children()
             .filter(|n| n.kind() == NodeKind::DefinitionAnnotation)
             .map(Annotation)
+    }
+    pub fn shape(self) -> Option<VisualShape<'a>> {
+        self.children()
+            .filter(|n| n.kind() == NodeKind::VisualShapeClause)
+            .map(VisualShape)
+            .next()
     }
 }
 impl Named for TableDefinition<'_> {

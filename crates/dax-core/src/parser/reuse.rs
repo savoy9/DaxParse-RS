@@ -164,6 +164,7 @@ impl Site {
                     &mut fragment,
                 );
                 let clean = fragment.diagnostics.is_empty()
+                    && !fragment.workspace.as_ref().unwrap().split_decimal
                     && !fragment.nodes[root.index()].contains_recovery
                     && fragment.tokens.len() == tokens.len() + 1
                     && fragment.nodes[root.index() - 1].full_span.length == full.length;

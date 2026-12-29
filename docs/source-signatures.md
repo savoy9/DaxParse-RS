@@ -392,6 +392,13 @@ declare class Total extends LiveNode {
 declare class Densify extends LiveNode {
     get expression(): NodeView;
 }
+declare class AxisPair extends LiveNode {
+    get rowsFirst(): boolean;
+}
+declare class SortDirection extends LiveNode {
+    get descending(): boolean;
+    get blanksFirst(): boolean;
+}
 declare class Variables extends LiveNode {
     get declarations(): IterableIterator<Variable>;
     get returnClause(): Return;
@@ -464,6 +471,7 @@ declare class TableDefinition extends LiveNode {
     get name(): LiveName;
     get initializer(): NodeView;
     get annotations(): IterableIterator<Annotation>;
+    get shape(): VisualShape | undefined;
 }
 declare class MParameterDefinition extends LiveNode {
     get name(): LiveName;
@@ -495,7 +503,7 @@ declare class Membership extends LiveNode {
     get operator(): TokenView;
     get right(): NodeView;
 }
-export type { ExpressionUnit, VisualCalculation, UdfBody, FormulaDefinition, Query, Define, Evaluate, OrderBy, OrderItem, StartAt, VisualShape, Axis, Group, Total, Densify, Variables, Variable, QueryVariable, Return, Lambda, Parameter, Measure, Function, Annotation, Call, Literal, Variation, Unary, Parentheses, ColumnDefinition, TableDefinition, MParameterDefinition, EntityDefinition, RowConstructor, TableConstructor, Binary, Membership, };
+export type { ExpressionUnit, VisualCalculation, UdfBody, FormulaDefinition, Query, Define, Evaluate, OrderBy, OrderItem, StartAt, VisualShape, Axis, Group, Total, Densify, AxisPair, SortDirection, Variables, Variable, QueryVariable, Return, Lambda, Parameter, Measure, Function, Annotation, Call, Literal, Variation, Unary, Parentheses, ColumnDefinition, TableDefinition, MParameterDefinition, EntityDefinition, RowConstructor, TableConstructor, Binary, Membership, };
 export interface SyntaxMap {
     Name: LiveName;
     ReferenceUse: ReferenceUse;
@@ -514,6 +522,8 @@ export interface SyntaxMap {
     ArgumentList: NodeView;
     Argument: Argument;
     OmittedArgument: Argument;
+    AxisPair: AxisPair;
+    SortDirection: SortDirection;
     VariableExpression: Variables;
     VariableDeclaration: Variable;
     ReturnClause: Return;
@@ -961,6 +971,16 @@ class Densify(NodeView):
     @property
     def expression(self) -> NodeView: ...
 
+class AxisPair(NodeView):
+    @property
+    def rows_first(self) -> bool: ...
+
+class SortDirection(NodeView):
+    @property
+    def descending(self) -> bool: ...
+    @property
+    def blanks_first(self) -> bool: ...
+
 class Variables(NodeView):
     @property
     def declarations(self) -> Iterator[Variable]: ...
@@ -1074,6 +1094,8 @@ class TableDefinition(NodeView):
     def initializer(self) -> NodeView: ...
     @property
     def annotations(self) -> Iterator[Annotation]: ...
+    @property
+    def shape(self) -> Optional[VisualShape]: ...
 
 class MParameterDefinition(NodeView):
     @property

@@ -2,6 +2,54 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
+// Keep a final WITH at query level. Only a shape separating definitions
+// belongs to TABLE. Ignore nested expressions and match top-level local
+// VAR blocks with RETURN; an unmatched VAR can follow a missing shape item.
+fn next_definition(tokens: &[Token]) -> Option<usize> {
+    let mut depth = 0;
+    let mut blocks = 0;
+    let mut pending = None;
+    for (i, t) in tokens.iter().enumerate().skip(2) {
+        match t.kind {
+            EndOfFileToken | EvaluateKeyword | DefineKeyword => break,
+            OpenParenToken | OpenBraceToken => depth += 1,
+            CloseParenToken | CloseBraceToken if depth > 0 => depth -= 1,
+            _ if depth != 0 => {}
+            MeasureKeyword | ColumnKeyword | TableKeyword | FunctionKeyword => {
+                return pending.or(Some(i));
+            }
+            VarKeyword if tokens[i + 1].kind != DotToken => {
+                let prev = tokens[i - 1].kind;
+                if prev.is_binary_operator()
+                    || matches!(
+                        prev,
+                        GroupKeyword
+                            | TotalKeyword
+                            | ByKeyword
+                            | DensifyKeyword
+                            | CommaToken
+                            | NotKeyword
+                            | ReturnKeyword
+                    )
+                {
+                    pending.get_or_insert(i);
+                    blocks += 1;
+                } else if blocks == 0 {
+                    return Some(i);
+                }
+            }
+            ReturnKeyword if blocks > 0 => {
+                blocks -= 1;
+                if blocks == 0 {
+                    pending = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    pending
+}
+
 impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     pub(super) fn root(&mut self) -> NodeId {
         let family = self.options.source_kind.root();
@@ -131,7 +179,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         self.offer(&[WithKeyword]);
         if self.kind() == WithKeyword {
-            self.shape(false);
+            self.shape(false, None);
         }
         let empty = self.index == self.eof;
         while self.index != self.eof {
@@ -140,15 +188,15 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 self.expression();
                 self.offer(&[WithKeyword]);
                 if self.kind() == WithKeyword {
-                    self.shape(true);
+                    self.shape(true, None);
                 }
                 self.offer(&[OrderKeyword]);
                 if self.kind() == OrderKeyword {
-                    self.clause(N::OrderByClause);
+                    self.clause(N::OrderByClause, None);
                 }
                 self.offer(&[StartKeyword]);
                 if self.kind() == StartKeyword {
-                    self.clause(N::StartAtClause);
+                    self.clause(N::StartAtClause, None);
                 }
                 self.finish(mark, N::EvaluateStatement);
             } else {
@@ -230,6 +278,12 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 self.lookahead_token(EqualsToken);
             }
             self.words(recovery::ANNOTATIONS);
+            if kind == N::TableDefinition
+                && self.with_visual()
+                && let Some(offset) = next_definition(self.remaining())
+            {
+                self.shape(false, Some(self.index + offset));
+            }
             self.finish(mark, kind);
         }
         self.offer(&[
@@ -245,7 +299,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.resync = Resync::Statement;
     }
 
-    fn clause(&mut self, kind: N) {
+    fn clause(&mut self, kind: N, boundary: Option<usize>) {
         let mark = self.mark();
         let saved = mem::replace(&mut self.resync, Resync::ClauseList);
         self.lists += 1;
@@ -257,7 +311,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         loop {
             let item = self.mark();
-            self.expression();
+            self.clause_expression(boundary);
             if kind == N::OrderByClause {
                 self.words(&["ASC", "DESC"]);
                 if self.contextual("ASC") || self.contextual("DESC") {
@@ -274,25 +328,26 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.resync = saved;
     }
 
-    fn shape(&mut self, inside_evaluate: bool) {
+    fn shape(&mut self, inside_evaluate: bool, boundary: Option<usize>) {
         let mark = self.mark();
-        self.resync = Resync::Shape;
+        let saved = mem::replace(&mut self.resync, Resync::Shape);
         self.eat();
         self.expect(VisualKeyword, D::VisualShapeKeywordExpected);
         self.expect(ShapeKeyword, D::VisualShapeKeywordExpected);
         while self.index != self.eof {
             match self.kind() {
-                AxisKeyword => self.axis(),
+                AxisKeyword => self.axis(boundary),
                 DensifyKeyword => {
                     let densify = self.mark();
                     self.visual = Visual::None;
-                    self.resync = Resync::Statement;
+                    self.resync = saved;
                     self.eat();
-                    self.expression();
+                    self.clause_expression(boundary);
                     self.finish_fixed::<2>(densify, N::VisualDensifyClause);
                     break;
                 }
                 EvaluateKeyword | DefineKeyword => break,
+                _ if self.shape_definition() => break,
                 StartKeyword | OrderKeyword if inside_evaluate => break,
                 _ if self.with_visual() => break,
                 _ => self.recover_progress(),
@@ -303,9 +358,17 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         self.finish(mark, N::VisualShapeClause);
         self.visual = Visual::None;
-        self.resync = Resync::Statement;
+        self.resync = saved;
     }
-    fn axis(&mut self) {
+
+    fn clause_expression(&mut self, boundary: Option<usize>) {
+        if Some(self.index) == boundary {
+            self.missing_expr();
+        } else {
+            self.expression();
+        }
+    }
+    fn axis(&mut self, boundary: Option<usize>) {
         let mark = self.mark();
         self.visual = Visual::Items;
         self.eat();
@@ -324,15 +387,15 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         loop {
             match self.kind() {
-                GroupKeyword => self.clause(N::VisualGroupClause),
-                TotalKeyword => self.clause(N::VisualTotalClause),
+                GroupKeyword => self.clause(N::VisualGroupClause, boundary),
+                TotalKeyword => self.clause(N::VisualTotalClause, boundary),
                 _ => break,
             }
         }
         self.visual = Visual::Order;
         self.offer(&[GroupKeyword, TotalKeyword, OrderKeyword]);
         if self.kind() == OrderKeyword {
-            self.clause(N::OrderByClause);
+            self.clause(N::OrderByClause, boundary);
         }
         self.words(&["BLANKS"]);
         if self.contextual("BLANKS") {

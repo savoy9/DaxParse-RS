@@ -162,9 +162,18 @@ impl<'a> Input<'a, '_> {
                 if let Some(tag) = node_tag(kind)?
                     && encoding
                 {
-                    // Grouping replaces one child with one child. Only the
-                    // compilation unit loses a child (its final EOF).
-                    let count = tree.children(id).len() - usize::from(id == root);
+                    // Argument phrases are ordered contextual keyword atoms
+                    // in v1, without an extra wrapper tag.
+                    let count = if kind == N::Argument
+                        && let Some(expr) = tree.expression(id)
+                        && matches!(
+                            tree.nodes[expr.index()].kind,
+                            N::AxisPair | N::SortDirection
+                        ) {
+                        tree.children(expr).len()
+                    } else {
+                        tree.children(id).len() - usize::from(id == root)
+                    };
                     streams.write(&header(tag, count.try_into().map_err(|_| LimitExceeded)?))?;
                 }
                 continue;
@@ -429,6 +438,8 @@ fn node_tag(kind: N) -> Result<Option<u8>, FingerprintError> {
     use N::*;
     Ok(Some(match kind {
         ParenthesizedExpression
+        | AxisPair
+        | SortDirection
         | LiteralExpression
         | IdentifierName
         | QuotedName

@@ -433,6 +433,33 @@ fn ordinals_include_duplicates_but_exclude_nonlocals() {
 }
 
 #[test]
+fn contextual_arguments_preserve_order_without_literal_slots_or_new_tags() {
+    let src = "EVALUATE F(ROWS COLUMNS, ASC BLANKS LAST, T.DIST.2T(1, 2), VAR.P(T[X]))";
+    let original = keys(src, Query);
+    assert_eq!(original, keys(&src.to_ascii_lowercase(), Query));
+    assert_eq!(
+        slots(
+            original
+                .parameterized
+                .as_ref()
+                .unwrap()
+                .canonical
+                .as_ref()
+                .unwrap()
+        ),
+        [0, 1]
+    );
+    for changed in [
+        src.replace("ROWS COLUMNS", "COLUMNS ROWS"),
+        src.replace("LAST", "FIRST"),
+        src.replace("ASC", "DESC"),
+        src.replace("2T", "3T"),
+    ] {
+        assert_ne!(original.parameterized, keys(&changed, Query).parameterized);
+    }
+}
+
+#[test]
 fn query_clauses_and_annotations_survive_normalization() {
     let source = "DEFINE FUNCTION F=(x: VAL,y=2)=>x+y FORMAT_STRING=\"0\" EVALUATE {F(1)} WITH VISUAL SHAPE AXIS 0 GROUP [a] TOTAL [b] ORDER BY [a] DESC BLANKS FIRST DENSIFY [d] ORDER BY [a] START AT 1";
     let original = keys(source, Query);

@@ -116,6 +116,8 @@ pub enum NodeKind {
     ArgumentList = 2300,
     Argument = 2301,
     OmittedArgument = 2302,
+    AxisPair = 2303,
+    SortDirection = 2304,
     VariableExpression = 2400,
     VariableDeclaration = 2401,
     ReturnClause = 2402,
