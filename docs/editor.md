@@ -64,6 +64,16 @@ raw indices connected by recovery evidence, not replacements for those rows.
 Two nested missing closers at one gap remain separate. Grouped explanation
 of the missing RETURN in `VAR x=1\r\nF(x)` took 704 ns here.
 
+In Rust, use `editor.explain_recovery(&doc, index, true)?` when showing
+many diagnostics without completions. It reads the retained parse and returns
+`RecoveryExplanation` with the same `observed`, `related`, `hint` and `grouped`
+fields. There is no `expected` field: skipping the grammar pass is different
+from finding no valid continuations. Use `editor.explain(&doc, index, true)?`
+when you need expectations at `observed.start`. Both methods refresh on an
+update to the same document and reject a different owner, including a snapshot.
+Read ordinals again after an update. Python and TypeScript `explain` continue
+to include expectations.
+
 `correction(index)` separately verifies one candidate (1.25 us for the
 same input). Inspect `changes` (Rust `changes()`) and accept with `apply(doc)`
 only after confirmation. Applying the immutable batch twice or to a snapshot
@@ -123,6 +133,24 @@ With a malformed `EVALUATE G(1 2)` before and after a run of intact
 statement took 256 ns for 10 statements and 323 ns for 5,000 (separate
 unpinned run). The tree indexes skipped runs. Inside a damaged statement,
 delimiter recovery can still walk back to the preceding query keyword.
+
+For a batch of independent errors, run
+`cargo run --locked --release -p dax-editor --example batch_explain`.
+Each size uses one query document containing `EVALUATE {1 + }\n` repeated
+once per diagnostic. The timer covers only explaining every ordinal with
+grouping enabled, consuming hints and grouped ordinals and discarding any
+expectations. Document and editor construction are outside the timer; no
+correction runs. Medians of five unpinned runs on the Windows host above:
+
+| Diagnostics | `explain` | `explain_recovery` |
+| ---: | ---: | ---: |
+| 4,000 | 1.046 s | 50.1 us |
+| 8,000 | 3.331 s | 101.0 us |
+
+`explain` parses a growing prefix for each error. A test counter at the
+grammar frontier recorded zero prefix parses for both recovery-only batches.
+These timings are workload-specific: grouping a missing `RETURN`, for example,
+can still scan other diagnostic owners.
 
 Binding medians in microseconds (11 batches of 3,000, same inputs as above,
 including conversion and cursor creation where applicable; optimized WASM):

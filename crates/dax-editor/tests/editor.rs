@@ -216,6 +216,31 @@ fn missing_parameter_opener_is_not_source_evidence() {
     assert!(detail.hint.contains("opening delimiter"));
 }
 
+fn compare_explanations(d: &Document) {
+    let mut editor = Editor::new(d);
+    for i in 0..d.diagnostics().len() {
+        for group in [false, true] {
+            let recovery = editor.explain_recovery(d, i, group).unwrap();
+            let full = editor.explain(d, i, group).unwrap();
+            assert_eq!(recovery.observed, full.observed);
+            assert_eq!(recovery.related, full.related);
+            assert_eq!(recovery.hint, full.hint);
+            assert_eq!(recovery.grouped, full.grouped);
+            let expected = editor
+                .cursor(d, recovery.observed.start)
+                .unwrap()
+                .expectations(d)
+                .unwrap();
+            assert_eq!(full.expected.confidence, expected.confidence);
+            assert_eq!(full.expected.value.items, expected.value.items);
+            assert_eq!(
+                full.expected.value.can_terminate,
+                expected.value.can_terminate
+            );
+        }
+    }
+}
+
 #[test]
 fn recovery_evidence() {
     for line in include_str!("../../../fixtures/editor-explain.tsv").lines() {
@@ -224,6 +249,7 @@ fn recovery_evidence() {
         let d = doc(&source);
         let mut e = Editor::new(&d);
         let original = d.diagnostics().to_vec();
+        compare_explanations(&d);
         let index = f[1].parse().unwrap();
         let detail = e.explain(&d, index, true).unwrap();
         assert!(detail.hint.contains(f[2]), "{detail:?}");
@@ -244,6 +270,63 @@ fn recovery_evidence() {
             for j in 0..prefix.diagnostics().len() {
                 editor.explain(&prefix, j, true).unwrap();
             }
+        }
+    }
+}
+
+#[test]
+fn independent_query_errors_stay_separate() {
+    let d = Document::parse(
+        "EVALUATE {1 + }\n".repeat(3),
+        dax_core::ParseOptions {
+            source_kind: dax_core::SourceKind::Query,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let original = d.diagnostics().to_vec();
+    assert_eq!(original.len(), 3);
+    compare_explanations(&d);
+    let mut e = Editor::new(&d);
+    for (i, diagnostic) in d.diagnostics().iter().enumerate() {
+        let detail = e.explain_recovery(&d, i, true).unwrap();
+        assert_eq!(detail.observed, diagnostic.span);
+        assert!(detail.grouped.is_empty());
+    }
+    assert_eq!(original, d.diagnostics());
+}
+
+#[test]
+fn explanations_check_owner_and_use_current_ordinals() {
+    for group in [false, true] {
+        let mut d = doc("F(G(1");
+        let mut full = Editor::new(&d);
+        let mut recovery = Editor::new(&d);
+        let snapshot = d.snapshot();
+        assert_eq!(
+            full.explain(&snapshot, 0, group).unwrap_err(),
+            DocumentError::ForeignDocument
+        );
+        assert_eq!(
+            recovery.explain_recovery(&snapshot, 0, group).unwrap_err(),
+            DocumentError::ForeignDocument
+        );
+        d.update("F(a b)".into()).unwrap();
+        let current = d.diagnostics()[0].span;
+        assert_eq!(full.explain(&d, 0, group).unwrap().observed, current);
+        assert_eq!(
+            recovery.explain_recovery(&d, 0, group).unwrap().observed,
+            current
+        );
+        for i in [1, usize::MAX] {
+            assert_eq!(
+                full.explain(&d, i, group).unwrap_err(),
+                DocumentError::InvalidRange
+            );
+            assert_eq!(
+                recovery.explain_recovery(&d, i, group).unwrap_err(),
+                DocumentError::InvalidRange
+            );
         }
     }
 }
