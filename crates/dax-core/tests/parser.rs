@@ -62,6 +62,15 @@ fn dotted_calls_keep_segments_and_do_not_start_declarations() {
     }
     let src = "DEFINE VAR x=VAR.P(T[X]) EVALUATE {VAR y=x + VAR.S(T[X]) RETURN y}";
     assert!(query(src).diagnostics.is_empty());
+    let src = "DEFINE FUNCTION F.2T = () => 1 EVALUATE F.2T()";
+    let tree = query(src);
+    assert!(tree.diagnostics.is_empty());
+    let names = tree
+        .descendant_nodes(tree.root().unwrap(), false)
+        .filter(|n| tree.nodes[n.index()].kind == N::DottedName)
+        .map(|n| tree.trimmed_span(n).text(src))
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["F.2T", "F.2T"]);
     let broken = query("EVALUATE { VAR }");
     assert_eq!(
         broken
@@ -214,6 +223,36 @@ fn visual_shape_stops_at_the_next_definition_or_statement() {
             .iter()
             .any(|n| n.kind == N::QueryVariableDefinition)
     );
+}
+
+#[test]
+fn visual_total_before_a_digit_segment_is_a_name_not_a_clause() {
+    for name in ["F.TOTAL.2X", "TOTAL.2X", "F.TOTAL.2TABLE"] {
+        let src = format!("EVALUATE V WITH VISUAL SHAPE AXIS rows GROUP {name}() TOTAL .2");
+        let tree = query(&src);
+        assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
+        assert!(tree.references(&src).any(|r| r.name == name));
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .filter(|n| n.kind == N::VisualTotalClause)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn an_unclosed_shape_expression_does_not_hide_subsequent_tables() {
+    let src = "DEFINE TABLE V=T WITH VISUAL SHAPE AXIS r GROUP (1 TABLE W=T EVALUATE V";
+    let tree = query(src);
+    assert_eq!(
+        tree.diagnostics().map(|d| d.code).collect::<Vec<_>>(),
+        [D::CloseParenExpected]
+    );
+    let section = tree.children(tree.root().unwrap())[0].node().unwrap();
+    assert_eq!(tree.declarations(section).count(), 2);
+    assert!(tree.nodes.iter().any(|n| n.kind == N::EvaluateStatement));
 }
 
 #[test]

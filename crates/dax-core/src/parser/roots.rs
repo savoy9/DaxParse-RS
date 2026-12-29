@@ -20,12 +20,14 @@ fn next_definition(source: &str, tokens: &[Token]) -> Option<usize> {
         }
         match t.kind {
             EndOfFileToken | EvaluateKeyword | DefineKeyword => break,
-            OpenParenToken | OpenBraceToken => depth += 1,
-            CloseParenToken | CloseBraceToken if depth > 0 => depth -= 1,
-            _ if depth != 0 => {}
+            // These cannot occur in a shape expression. Stop even inside
+            // an unclosed group so recovery never rescans later tables.
             MeasureKeyword | ColumnKeyword | TableKeyword | FunctionKeyword => {
                 return pending.or(Some(i));
             }
+            OpenParenToken | OpenBraceToken => depth += 1,
+            CloseParenToken | CloseBraceToken if depth > 0 => depth -= 1,
+            _ if depth != 0 => {}
             VarKeyword if tokens[i + 1].kind != DotToken => {
                 let prev = tokens[i - 1].kind;
                 if prev.is_binary_operator()

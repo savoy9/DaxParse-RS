@@ -63,6 +63,11 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         match self.peek(1) {
             OpenParenToken | DotToken => false,
+            DecimalLiteralToken => !expressions::digit_segment(
+                self.source,
+                *self.input_token(self.index + 1),
+                *self.input_token(self.index + 2),
+            ),
             BracketedIdentifierToken => !self.adjacent(),
             IdentifierToken => !self
                 .input_token(self.index + 1)
@@ -90,6 +95,10 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             return true;
         }
         let k = self.kind();
+        // Match shape lookahead when an axis item is missing a closer.
+        if self.defining && self.visual != Visual::None && k.in_set(DEFINITION) {
+            return true;
+        }
         let list = (k == CommaToken && self.lists > 0) || (k == CloseParenToken && self.parens > 0);
         let closer = list || (k == CloseBraceToken && self.braces > 0);
         match self.resync {
