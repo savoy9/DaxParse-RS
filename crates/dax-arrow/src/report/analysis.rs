@@ -7,61 +7,56 @@ use dax_analysis::{
     bindings::{Cache, FingerprintFields, check},
 };
 
-#[pyfunction]
-pub(crate) fn analyze_arrow(
-    py: Python<'_>,
-    array: Column,
-    source_kind: String,
-    mut fields: Vec<String>,
-) -> PyResult<Column> {
-    if fields.is_empty() {
-        return Err(PyValueError::new_err("select at least one analysis field"));
-    }
-    let mut selection = FingerprintFields::default();
-    let mut fingerprints = false;
-    for (i, name) in fields.iter().enumerate() {
-        if fields[..i].contains(name) {
-            return Err(PyValueError::new_err(format!(
-                "duplicate analysis field: {name}"
-            )));
+/// Ordered, validated analysis fields. Derived columns cannot be selected directly.
+pub struct Selection {
+    pub(crate) fields: Vec<String>,
+    pub(crate) fingerprints: Option<FingerprintFields>,
+}
+
+impl Selection {
+    /// Reject empty, unknown or repeated names before processing any input.
+    pub fn new(fields: impl IntoIterator<Item = impl Into<String>>) -> Result<Self, String> {
+        let mut fields: Vec<String> = fields.into_iter().map(Into::into).collect();
+        if fields.is_empty() {
+            return Err("select at least one analysis field".into());
         }
-        if fingerprint::select(&mut selection, name) {
-            fingerprints = true;
-            continue;
+        let mut selection = FingerprintFields::default();
+        let mut fingerprints = false;
+        for (i, name) in fields.iter().enumerate() {
+            if fields[..i].contains(name) {
+                return Err(format!("duplicate analysis field: {name}"));
+            }
+            if fingerprint::select(&mut selection, name) {
+                fingerprints = true;
+                continue;
+            }
+            if !matches!(
+                name.as_str(),
+                "outputs"
+                    | "declarations"
+                    | "occurrences"
+                    | "edges"
+                    | "cycles"
+                    | "reachable"
+                    | "max_chain"
+            ) && !metric_fields(Default::default())
+                .iter()
+                .any(|(field, _)| field == name)
+            {
+                return Err(format!("unknown analysis field: {name}"));
+            }
         }
-        if !matches!(
-            name.as_str(),
-            "outputs"
-                | "declarations"
-                | "occurrences"
-                | "edges"
-                | "cycles"
-                | "reachable"
-                | "max_chain"
-        ) && !metric_fields(Default::default())
-            .iter()
-            .any(|(field, _)| field == name)
-        {
-            return Err(PyValueError::new_err(format!(
-                "unknown analysis field: {name}"
-            )));
+        if selection.template {
+            fields.push("placeholders".into());
         }
+        if fingerprints {
+            fields.push("fingerprint_error".into());
+        }
+        Ok(Self {
+            fields,
+            fingerprints: fingerprints.then_some(selection),
+        })
     }
-    if selection.template {
-        fields.push("placeholders".into());
-    }
-    if fingerprints {
-        fields.push("fingerprint_error".into());
-    }
-    batch(
-        py,
-        array,
-        Operation::Analysis(
-            options(&source_kind)?,
-            &fields,
-            fingerprints.then_some(selection),
-        ),
-    )
 }
 
 #[derive(Default)]
@@ -171,16 +166,16 @@ enum Selected {
 }
 
 impl Selected {
-    fn new(name: &str) -> Self {
+    fn new(name: &str, rows: usize) -> Self {
         match name {
-            "l1" | "l2" => Self::Digest(FixedSizeBinaryBuilder::new(16)),
+            "l1" | "l2" => Self::Digest(FixedSizeBinaryBuilder::with_capacity(rows, 16)),
             "l1_canonical" | "l2_canonical" => Self::Canonical(Default::default()),
             "literals" => Self::Literals(Box::new(fingerprint::Literals::new())),
             "template" => Self::Template(Default::default()),
             "placeholders" => Self::Placeholders(vec![0], Ranges::default()),
-            "fingerprint_error" => Self::Failure(Default::default()),
+            "fingerprint_error" => Self::Failure(StringBuilder::with_capacity(rows, 0)),
             "cycles" | "reachable" => Self::Ids(Default::default()),
-            "max_chain" => Self::Chain(Default::default()),
+            "max_chain" => Self::Chain(Int64Builder::with_capacity(rows)),
             "outputs" | "declarations" | "occurrences" | "edges" => {
                 Self::Facts(Box::new(Records {
                     offsets: vec![0],
@@ -192,7 +187,7 @@ impl Selected {
                     .iter()
                     .position(|(key, _)| *key == name)
                     .unwrap(),
-                Default::default(),
+                Int64Builder::with_capacity(rows),
             ),
         }
     }
@@ -236,8 +231,12 @@ pub(crate) fn rows<'a>(
     let mut codes = StringBuilder::new();
     let mut severity = StringBuilder::new();
     let mut diagnostics = Ranges::default();
-    let mut offsets = vec![0];
-    let mut builders: Vec<_> = fields.iter().map(|name| Selected::new(name)).collect();
+    let mut offsets = Vec::with_capacity(rows.len() + 1);
+    offsets.push(0);
+    let mut builders: Vec<_> = fields
+        .iter()
+        .map(|name| Selected::new(name, rows.len()))
+        .collect();
     for row in rows {
         let mut failure = None;
         let state = if let Some(source) = row {
@@ -476,7 +475,10 @@ fn fingerprint_failure_preserves_valid_arrow_row() {
         let sources = ["(a) => a + 1", "(x: Mystery) => ABS(x + 2)", "(b) => b + 3"];
         let data = rows(
             sources.into_iter().map(Some),
-            options("UdfBody").unwrap(),
+            ParseOptions {
+                source_kind: dax_core::SourceKind::UdfBody,
+                ..Default::default()
+            },
             &fields,
             Some(selection),
             failure,

@@ -143,6 +143,53 @@ def test_arrow_matches_scalar_vectors_and_diagnostics():
                 assert row[key] == selected[key], (case["id"], key)
 
 
+def test_arrow_batch_contract():
+    import pyarrow as pa
+
+    # Same projection and partitions as dax-arrow's shared_batch_contract.
+    cases = {row["id"]: row for row in vectors()}
+    inputs = [cases[key]["source"] for key in ("null", "empty", "trivia")]
+    inputs.extend(["/*😀*/ F(", cases["escaped"]["source"], cases["string"]["source"]])
+    data = pa.array(["skip", *inputs], type=pa.string_view()).slice(1)
+    report = dax.analyze_arrow(pa.chunked_array([data[:3], data[3:3], data[3:]]), ["calls", *FIELDS])
+    assert [len(c) for c in report.chunks] == [3, 0, 3]
+    text, number = pa.string(), pa.int64()
+    span = [("start", number), ("length", number)]
+    issues = pa.list_(pa.struct([("code", text), ("severity", text), *span]))
+    literals = pa.list_(pa.struct([
+        ("slot", number), ("category", text), ("spelling", text), ("value", text), *span,
+        ("role", text), ("operator", text), ("side", text), ("call_start", number),
+        ("call_length", number), ("argument", number),
+    ]))
+
+    def product(name, dtype, level="2"):
+        return pa.field(name, dtype, metadata={
+            "dax.spec": "DAXFP", "dax.version": "1", "dax.level": level, "dax.source_kind": "Expression",
+        })
+
+    expected = pa.struct([
+        pa.field("status", text), pa.field("diagnostics", issues), pa.field("calls", number),
+        product("l1", pa.binary(16), "1"), product("l2", pa.binary(16)),
+        product("l1_canonical", pa.binary(), "1"), product("l2_canonical", pa.binary()),
+        product("literals", literals), product("template", text), product("placeholders", pa.list_(pa.struct(span))),
+        pa.field("fingerprint_error", text),
+    ])
+    assert report.type.equals(expected, check_metadata=True)
+    rows = report.to_pylist()
+    assert [row["status"] for row in rows] == ["null", "empty", "empty", "invalid", "valid", "valid"]
+    assert rows[3]["diagnostics"] == [
+        dict(code=code, severity="Error", start=9, length=0) for code in ("DAXP1001", "DAXP1002")
+    ]
+    for row in rows[:4]:
+        assert all(row[k] is None for k in ["calls", *FIELDS, "placeholders", "fingerprint_error"])
+    for row, key in zip(rows[4:], ["escaped", "string"]):
+        for level in ("l1", "l2"):
+            assert [row[level + "_canonical"].hex(), row[level].hex()] == cases[key]["golden"][level]
+    assert rows[4]["literals"] == rows[4]["placeholders"] == []
+    assert rows[5]["literals"][0]["length"] == 12
+    assert rows[5]["template"] == "@p0" and rows[5]["placeholders"] == [dict(start=0, length=3)]
+
+
 def test_arrow_selection_context_and_partitioning():
     import pyarrow as pa
 
