@@ -1,8 +1,8 @@
 use super::*;
 use arrow_array::{
     Array, BooleanArray, FixedSizeListArray, Float64Array, GenericListArray, GenericListViewArray,
-    Int64Array, ListArray, MapArray, NullArray, OffsetSizeTrait, StringArray, StructArray,
-    UInt64Array, cast::AsArray, types::*,
+    Int64Array, ListArray, MapArray, NullArray, OffsetSizeTrait, PrimitiveArray, RunArray,
+    StringArray, StructArray, UInt64Array, UnionArray, cast::AsArray, downcast_run_array, types::*,
 };
 use arrow_buffer::{NullBuffer, OffsetBuffer};
 use arrow_schema::{DataType, Field};
@@ -67,6 +67,47 @@ fn compact_struct(s: &StructArray) -> io::Result<StructArray> {
         .map_err(invalid)
 }
 
+fn compact_union(a: &UnionArray) -> io::Result<ArrayRef> {
+    // Sparse slices already slice their children. Dense slices retain every
+    // child, so gather the referenced rows and rebase their offsets first.
+    let gathered;
+    let a = if a.is_dense() && !a.fields().is_empty() {
+        let indices = UInt64Array::from_iter_values(0..a.len() as u64);
+        gathered = arrow_select::take::take(a, &indices, None).map_err(invalid)?;
+        gathered.as_union()
+    } else {
+        a
+    };
+    let children = a
+        .fields()
+        .iter()
+        .map(|(id, _)| compact(a.child(id)))
+        .collect::<io::Result<_>>()?;
+    Ok(Arc::new(
+        UnionArray::try_new(
+            a.fields().clone(),
+            a.type_ids().clone(),
+            a.offsets().cloned(),
+            children,
+        )
+        .map_err(invalid)?,
+    ))
+}
+
+fn compact_runs<R: RunEndIndexType>(a: &RunArray<R>) -> io::Result<ArrayRef> {
+    let ends = PrimitiveArray::<R>::from_iter_values(a.run_ends().sliced_values());
+    let values = compact(&a.values_slice())?;
+    let runs = RunArray::try_new(&ends, values.as_ref()).map_err(invalid)?;
+    // try_new supplies default child fields; keep the original names and metadata.
+    let data = runs
+        .into_data()
+        .into_builder()
+        .data_type(a.data_type().clone())
+        .build()
+        .map_err(invalid)?;
+    Ok(arrow_array::make_array(data))
+}
+
 fn compact_list_view<O: OffsetSizeTrait>(a: &GenericListViewArray<O>) -> io::Result<ArrayRef> {
     // Views can overlap or occur out of order. Pack their union once and
     // retain each row's original size and position in the output.
@@ -123,6 +164,11 @@ pub(super) fn compact(a: &ArrayRef) -> io::Result<ArrayRef> {
         DataType::Utf8View => Arc::new(a.as_string_view().gc()),
         DataType::BinaryView => Arc::new(a.as_binary_view().gc()),
         DataType::Struct(_) => Arc::new(compact_struct(a.as_struct())?),
+        DataType::Union(_, _) => compact_union(a.as_union())?,
+        DataType::RunEndEncoded(_, _) => downcast_run_array!(
+            a => compact_runs(a)?,
+            ty => return Err(invalid(format!("invalid run end type {ty}")))
+        ),
         DataType::List(f) => compact_list(a.as_list::<i32>(), f)?,
         DataType::LargeList(f) => compact_list(a.as_list::<i64>(), f)?,
         DataType::ListView(_) => compact_list_view(a.as_list_view::<i32>())?,

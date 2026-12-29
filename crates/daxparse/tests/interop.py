@@ -111,8 +111,38 @@ def kept_views():
         cli(data, "--input-format", "arrow", "--format", fmt, "--keep", "meta", status=3)
 
 
+def encoded_views():
+    n = 4096
+    data = pa.array(["x" * 128 + str(i) for i in range(n)], type=pa.string_view())
+    ids = pa.array([3 if i % 5 else 7 for i in range(n)], type=pa.int8())
+    binary = pa.array([None if i % 3 else b"y" * 160 for i in range(n)], type=pa.binary_view())
+    offsets = pa.array([i for i in range(n)], type=pa.int32())
+    cases = {
+        "sparse": pa.UnionArray.from_sparse(ids, [data, binary], type_codes=[3, 7]),
+        "dense": pa.UnionArray.from_dense(ids, offsets, [data, binary], type_codes=[3, 7]),
+    }
+    for width in [pa.int16(), pa.int32(), pa.int64()]:
+        ends = pa.array([*range(3, n, 3), n], type=width)
+        cases[f"run-{width}"] = pa.RunEndEncodedArray.from_arrays(ends, data[:len(ends)])
+    sizes = []
+    for name, column in cases.items():
+        table = pa.table({"dax": ["1"] * n, "meta": column})
+        payload = ipc(table, "arrow", n)
+        for fmt in ["arrow", "arrow-file"]:
+            out = cli(payload, "analyze", "--select", "calls", "--input-format", "arrow",
+                      "--format", fmt, "--keep-all")
+            actual = read(out, fmt)
+            assert actual.schema.field("meta").equals(table.schema.field("meta"), check_metadata=True)
+            assert actual["meta"].to_pylist() == column.to_pylist()
+            assert actual["row_index"].to_pylist() == list(range(n))
+            sizes.append((name, fmt, len(payload), len(out)))
+    print("4096 rows: case, transport, input bytes, output bytes", sizes)
+    assert all(out < 2 * size for _, _, size, out in sizes), sizes
+
+
 if __name__ == "__main__":
     parity()
     mixed()
     kept_views()
+    encoded_views()
     print("Python and CLI products, metadata and mixed-kind values agree")

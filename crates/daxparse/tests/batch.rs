@@ -36,6 +36,59 @@ fn jsonl(data: &[u8]) -> Vec<Value> {
         .collect()
 }
 
+#[test]
+fn projection_rejects_objects_in_scalar_columns() {
+    for bad in [
+        r#"{"dax":{"$serde_json::private::RawValue":"null"},"k":"Measure"}"#,
+        r#"{"dax":"1","k":{"$serde_json::private::RawValue":"\"Query\""}}"#,
+    ] {
+        rejected_second_row(bad);
+    }
+}
+
+#[test]
+fn projection_validates_nested_names_even_in_ignored_columns() {
+    rejected_second_row(r#"{"dax":"1","k":"Query","unused":{"a":[{"x":1,"\u0078":2}]}}"#);
+    let data = br#"{"dax":"1","unused":[1e999,{"x":1},{"x":2}],"id":{"$serde_json::private::RawValue":"null","text":"},\"x\":2"}}"#;
+    let out = run(&["--input-format", "jsonl", "--keep", "id"], data, 0);
+    assert_eq!(
+        jsonl(&out.stdout)[0]["id"],
+        json!({"$serde_json::private::RawValue":"null", "text":"},\"x\":2"})
+    );
+}
+
+fn rejected_second_row(bad: &str) {
+    let dir = tempdir().unwrap();
+    let dest = dir.path().join("report");
+    fs::write(&dest, "original").unwrap();
+    let data = format!("{{\"dax\":null,\"k\":\"Measure\"}}\n{bad}\n");
+    for format in ["jsonl", "arrow"] {
+        let out = run(
+            &[
+                "--input-format",
+                "jsonl",
+                "--kind-column",
+                "k",
+                "--format",
+                format,
+                "--batch-size",
+                "1",
+                "--output",
+                dest.to_str().unwrap(),
+                "--overwrite",
+            ],
+            data.as_bytes(),
+            3,
+        );
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains("line 2") && err.contains("row_index 1"),
+            "{err}"
+        );
+        assert_eq!(fs::read(&dest).unwrap(), b"original");
+    }
+}
+
 const INPUT: &[u8] = br#"{"dax":null,"id":5}
 {"dax":" // note","id":4}
 {"dax":"[Tax] +","id":3}

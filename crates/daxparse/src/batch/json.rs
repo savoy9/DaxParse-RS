@@ -3,60 +3,10 @@ use crate::args::{Batch, kind_named};
 use crate::render;
 use dax_analysis::bindings::FINGERPRINT_VERSION;
 use dax_core::{Document, ParseOptions, Severity};
-use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::json;
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
-
-// Value's default map visitor silently takes the last duplicate key.
-struct Unique(Value);
-
-impl<'de> Deserialize<'de> for Unique {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct Json;
-        impl<'de> Visitor<'de> for Json {
-            type Value = Unique;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("JSON value")
-            }
-            fn visit_unit<E>(self) -> Result<Unique, E> {
-                Ok(Unique(Value::Null))
-            }
-            fn visit_bool<E>(self, v: bool) -> Result<Unique, E> {
-                Ok(Unique(v.into()))
-            }
-            fn visit_i64<E>(self, v: i64) -> Result<Unique, E> {
-                Ok(Unique(v.into()))
-            }
-            fn visit_u64<E>(self, v: u64) -> Result<Unique, E> {
-                Ok(Unique(v.into()))
-            }
-            fn visit_f64<E>(self, v: f64) -> Result<Unique, E> {
-                Ok(Unique(v.into()))
-            }
-            fn visit_str<E>(self, v: &str) -> Result<Unique, E> {
-                Ok(Unique(v.into()))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
-                let mut items = Vec::new();
-                while let Some(Unique(v)) = seq.next_element()? {
-                    items.push(v);
-                }
-                Ok(Unique(Value::Array(items)))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
-                let mut obj = Object::new();
-                while let Some(key) = map.next_key::<String>()? {
-                    if obj.contains_key(&key) {
-                        return Err(A::Error::custom(format!("duplicate field {key:?}")));
-                    }
-                    obj.insert(key, map.next_value::<Unique>()?.0);
-                }
-                Ok(Unique(Value::Object(obj)))
-            }
-        }
-        d.deserialize_any(Json)
-    }
-}
 
 // serde_json falls back to f64 on integer overflow. Validate numeric tokens
 // against their shortest round-trip decimal before publishing passthrough.
@@ -77,16 +27,37 @@ fn decimal(text: &str) -> Option<(String, i32)> {
     Some((significant.into(), scale))
 }
 
-fn check_numbers(line: &[u8]) -> io::Result<()> {
-    // The line is already valid JSON. Skip quoted keys and strings, including
-    // escaped quotes; only compare numeric lexemes, never DAX literals.
-    let mut quoted = false;
+// Serde has validated the grammar. Check the information lost by projection:
+// decoded names in every object (even discarded ones), and original numeric
+// lexemes only under retained top-level keys. Arrays introduce no name scope.
+fn check_fields(line: &[u8], batch: &Batch) -> io::Result<()> {
+    let mut objects = Vec::new();
+    let mut keep = false;
     let mut i = 0;
     while i < line.len() {
         match line[i] {
-            b'"' => quoted = !quoted,
-            b'\\' if quoted => i += 1,
-            b'-' | b'0'..=b'9' if !quoted => {
+            b'{' => objects.push(HashSet::new()),
+            b'}' => {
+                objects.pop();
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while line[i] != b'"' {
+                    i += if line[i] == b'\\' { 2 } else { 1 };
+                }
+                let following = line[i + 1..].iter().find(|c| !c.is_ascii_whitespace());
+                if following == Some(&b':') {
+                    let key: String = serde_json::from_slice(&line[start..=i])?;
+                    if objects.len() == 1 {
+                        keep = batch.keep_all || batch.keep.contains(&key);
+                    }
+                    if !objects.last_mut().unwrap().insert(key.clone()) {
+                        return Err(invalid(format!("duplicate field {key:?}")));
+                    }
+                }
+            }
+            b'-' | b'0'..=b'9' if keep => {
                 let start = i;
                 while i < line.len()
                     && matches!(line[i], b'0'..=b'9' | b'.' | b'-' | b'+' | b'e' | b'E')
@@ -122,19 +93,14 @@ impl<'de> Visitor<'de> for Projection<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Object, A::Error> {
-        let mut seen = std::collections::HashSet::new();
         let mut object = Object::new();
         while let Some(key) = map.next_key::<String>()? {
-            if !seen.insert(key.clone()) {
-                return Err(A::Error::custom(format!("duplicate field {key:?}")));
-            }
             let keep = self.0.keep_all || self.0.keep.contains(&key);
-            let value = if keep {
-                let raw = map.next_value::<&serde_json::value::RawValue>()?.get();
-                let value = serde_json::from_str::<Unique>(raw).map_err(A::Error::custom)?;
-                check_numbers(raw.as_bytes()).map_err(A::Error::custom)?;
-                value.0
-            } else if key == self.0.column() || Some(&key) == self.0.kind_column.as_ref() {
+            let value = if key == self.0.column() {
+                map.next_value::<Option<String>>()?.into()
+            } else if Some(&key) == self.0.kind_column.as_ref() {
+                map.next_value::<String>()?.into()
+            } else if keep {
                 map.next_value::<Value>()?
             } else {
                 map.next_value::<serde::de::IgnoredAny>()?;
@@ -152,6 +118,7 @@ fn parse(opt: &Options, line: &[u8]) -> io::Result<Row> {
         serde_json::Deserializer::from_str(std::str::from_utf8(line).map_err(invalid)?);
     let mut object = parser.deserialize_map(Projection(b))?;
     parser.end()?;
+    check_fields(line, b)?;
     let kind = if let Some(name) = &b.kind_column {
         object
             .get(name)
