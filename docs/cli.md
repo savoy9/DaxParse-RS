@@ -419,11 +419,11 @@ cargo build --locked --release -p daxparse
 uv run --no-project --with psutil==7.2.2 python crates/daxparse/tests/measure.py target/release/daxparse --costs
 ```
 
-Windows x64, Ryzen 9 5950X, rustc 1.100.1, CPython 3.12: **7,990,784
+Windows x64, Ryzen 9 5950X, rustc 1.100.1, CPython 3.12: **7,990,272
 bytes** for the release executable alone. Wall time from process launch
 through exit with output discarded (one warm-up, median of 20 fresh
-processes): `--help` 36.40 ms, quiet check of `1` 37.83 ms, recovered
-`context` 43.88 ms, local `rename` 37.92 ms. These include OS process
+processes): `--help` 38.44 ms, quiet check of `1` 38.42 ms, recovered
+`context` 38.44 ms, local `rename` 38.23 ms. These include OS process
 costs, not just parsing. Use a library for each keystroke.
 
 The [cost run](../crates/daxparse/tests/measure.py) repeats one synthetic
@@ -434,10 +434,10 @@ entire uncompressed result; storage and process overhead vary by host.
 
 | Selection | Output | Rows/s | RSS (MiB) | Output bytes |
 | --- | --- | ---: | ---: | ---: |
-| `calls` | IPC stream | 576,287 | 8.4 | 2,670,920 |
-| `calls` | JSONL | 413,689 | 8.5 | 10,671,258 |
-| `metrics,refs,l2,occurrences` | IPC stream | 225,011 | 16.0 | 50,251,720 |
-| `metrics,refs,l2,occurrences` | JSONL | 78,144 | 10.4 | 127,915,162 |
+| `calls` | IPC stream | 553,178 | 8.8 | 2,670,920 |
+| `calls` | JSONL | 387,313 | 7.3 | 10,671,258 |
+| `metrics,refs,l2,occurrences` | IPC stream | 98,725 | 17.4 | 50,251,720 |
+| `metrics,refs,l2,occurrences` | JSONL | 38,862 | 11.1 | 127,915,162 |
 
 ### Distribution prerequisites
 

@@ -379,6 +379,45 @@ fn refusals_never_print_a_rewrite_or_install_output() {
 }
 
 #[test]
+fn multiple_documents_do_not_mask_input_failures_in_either_order() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("bad.dax"), [0xff]).unwrap();
+    for args in [
+        [
+            "-e",
+            "F(1",
+            "-e",
+            "F(2",
+            "-e",
+            "F(3",
+            "missing.dax",
+            "bad.dax",
+        ],
+        [
+            "bad.dax",
+            "missing.dax",
+            "-e",
+            "F(1",
+            "-e",
+            "F(2",
+            "-e",
+            "F(3",
+        ],
+    ] {
+        let out = run(
+            cli(&["fix", "--diagnostic", "0"])
+                .current_dir(dir.path())
+                .args(args),
+            3,
+        );
+        assert!(out.stdout.is_empty());
+        let errors = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(errors.matches("expected exactly one document").count(), 1);
+        assert!(errors.contains("missing.dax") && errors.contains("bad.dax: invalid UTF-8"));
+    }
+}
+
+#[test]
 fn editor_commands_reject_invalid_options_and_multiple_documents() {
     for args in [
         &["context"][..],

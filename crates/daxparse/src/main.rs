@@ -72,6 +72,7 @@ fn process(
     }
     let mut status = 0;
     let mut single = None;
+    let mut multiple = false;
     let parse = ParseOptions {
         source_kind: options.kind,
         ..Default::default()
@@ -123,16 +124,18 @@ fn process(
         // before emitting a single-document result (especially a rewrite).
         if options.command.single() {
             if single.is_some() {
-                writeln!(errors, "daxparse: expected exactly one document")?;
-                status = status.max(2);
-                break;
+                multiple = true;
+            } else {
+                single = Some((name, text));
             }
-            single = Some((name, text));
             continue;
         }
         status = status.max(emit(&name, text, errors)?);
     }
-    if status == 0
+    if multiple {
+        writeln!(errors, "daxparse: expected exactly one document")?;
+        status = status.max(2);
+    } else if status == 0
         && let Some((name, text)) = single
     {
         status = emit(&name, text, errors)?;
