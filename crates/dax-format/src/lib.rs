@@ -9,7 +9,7 @@ mod trivia;
 
 use alloc::{string::String, vec::Vec};
 use core::fmt;
-use dax_core::{Diagnostic, Document, Severity, parse};
+use dax_core::{Diagnostic, Document, ParseArena, ParseOptions, Severity, parse};
 
 /// Width counts Unicode scalars, excluding any host language indentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,27 +64,68 @@ pub fn format(
     options: FormatOptions,
     known_functions: &[&str],
 ) -> Result<String, FormatError> {
-    if !doc.is_valid() {
-        return Err(FormatError::Syntax(doc.diagnostics().to_vec()));
-    }
-    let words = names::words(doc, known_functions);
-    let output = layout::render(doc, options, &words);
-    validate(doc, &words, &output)?;
-    Ok(output)
+    format_parsed(
+        doc.arena(),
+        doc.source(),
+        doc.options(),
+        options,
+        known_functions,
+    )
 }
 
-fn validate(doc: &Document, words: &[names::Word<'_>], output: &str) -> Result<(), FormatError> {
+// WASM's indexed buffer owns its source separately from the retained arena.
+#[doc(hidden)]
+#[cfg(feature = "_bindings")]
+pub mod bindings {
+    pub use super::retained::format_parsed;
+}
+
+#[derive(Clone, Copy)]
+struct Input<'a> {
+    tree: &'a ParseArena,
+    source: &'a str,
+}
+
+use retained::format_parsed;
+mod retained {
+    use super::*;
+
+    /// The arena, source and parse options must belong to the same revision.
+    pub fn format_parsed(
+        tree: &ParseArena,
+        source: &str,
+        parse_options: ParseOptions,
+        options: FormatOptions,
+        known_functions: &[&str],
+    ) -> Result<String, FormatError> {
+        if tree.diagnostics().any(|d| d.severity == Severity::Error) {
+            return Err(FormatError::Syntax(tree.diagnostics.clone()));
+        }
+        let doc = Input { tree, source };
+        let words = names::words(doc, known_functions);
+        let output = layout::render(doc, options, &words);
+        validate(doc, parse_options, &words, &output)?;
+        Ok(output)
+    }
+}
+
+fn validate(
+    doc: Input<'_>,
+    options: ParseOptions,
+    words: &[names::Word<'_>],
+    output: &str,
+) -> Result<(), FormatError> {
     if output.len() > u32::MAX as usize {
         return Err(FormatError::Validation);
     }
-    let parsed = parse(output, doc.options());
-    let input = doc.arena();
+    let parsed = parse(output, options);
+    let input = doc.tree;
     if parsed
         .diagnostics
         .iter()
         .any(|d| d.severity == Severity::Error)
         || parsed.tokens.len() != input.tokens.len()
-        || !trivia::comments(input, doc.source()).eq(trivia::comments(&parsed, output))
+        || !trivia::comments(input, doc.source).eq(trivia::comments(&parsed, output))
     {
         return Err(FormatError::Validation);
     }
@@ -93,7 +134,7 @@ fn validate(doc: &Document, words: &[names::Word<'_>], output: &str) -> Result<(
             || words[i].text != b.span.text(output)
             || !a
                 .span
-                .text(doc.source())
+                .text(doc.source)
                 .eq_ignore_ascii_case(b.span.text(output))
         {
             return Err(FormatError::Validation);
@@ -109,7 +150,11 @@ mod tests {
     #[test]
     fn validation_rejects_even_parseable_changes() {
         let doc = Document::parse("f(/*note*/[x],1)".into(), Default::default()).unwrap();
-        let words = names::words(&doc, &[]);
+        let input = Input {
+            tree: doc.arena(),
+            source: doc.source(),
+        };
+        let words = names::words(input, &[]);
         for changed in [
             "F(/*note*/[x],1)",
             "f(/*note*/[X],1)",
@@ -119,7 +164,7 @@ mod tests {
             "f(/*note*/[x],1",
         ] {
             assert_eq!(
-                validate(&doc, &words, changed),
+                validate(input, doc.options(), &words, changed),
                 Err(FormatError::Validation)
             );
         }

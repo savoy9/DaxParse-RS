@@ -332,6 +332,7 @@ dependencies = [
  "dax-core",
  "dax-diagnostics",
  "dax-editor",
+ "dax-format",
  "pyo3",
 ]
 
@@ -343,6 +344,7 @@ dependencies = [
  "dax-core",
  "dax-diagnostics",
  "dax-editor",
+ "dax-format",
  "wasm-bindgen",
 ]
 

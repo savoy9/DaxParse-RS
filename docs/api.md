@@ -4,7 +4,8 @@
 [Syntax compatibility](compatibility.md) · [Released signatures](signatures.md)
 
 This guide targets the shipped packages. The separate
-[source-build signatures](source-signatures.md) track the checkout, not a release.
+[source-build signatures](source-signatures.md) and [formatting examples](#format-dax-source-builds-only)
+track the checkout, not a release.
 
 Choose **Rust** to walk or transform a complete syntax tree, **TypeScript**
 for a browser or Node editor, or **Python** to check a column of formulas.
@@ -140,6 +141,53 @@ For [selected analysis fields](analysis.md#costs-and-columns), use
 `analyze_arrow(column, ["calls", "edges"])`. Unlike the four operations
 above, it returns a non-null struct with `status` (`null`, `empty`, `invalid`
 or `valid`) and `diagnostics` for every row. Only valid rows have analysis values.
+
+## Format DAX (source builds only)
+
+Use the [cookbook source builds](../examples/cookbook/README.md#format-a-measure-source-builds-only),
+not v0.3.0. Format any of the [13 source kinds](compatibility.md#source-kinds)
+locally. `format` on text takes the same parse options as a document;
+`doc.format` reuses the current parse without changing the source, revision
+or live views. Only the proposed result is reparsed for validation.
+
+```python
+import dax_parse as dax
+
+doc = dax.Document("sum(T[C])", source_kind="Measure")
+assert doc.format(known_functions=["SUM"]) == "SUM ( T[C] )"
+assert dax.format("sum(T[C])", "Measure", compact_parentheses=True) == "sum(T[C])"
+```
+
+```ts
+import { init, DaxDocument, format } from '@daxparse/wasm';
+
+await init();
+const doc = new DaxDocument('sum(T[C])', {sourceKind: 'Measure'});
+try {
+    console.log(doc.format({knownFunctions: ['SUM']})); // SUM ( T[C] )
+    console.log(format('sum(T[C])', {sourceKind: 'Measure', compactParentheses: true})); // sum(T[C])
+} finally { doc.free(); }
+```
+
+Node reads the bundled module. In a browser, `init()` loads the local asset
+relative to the module, or `init(bytes)` accepts bundled bytes. No DAX is sent
+to a service.
+
+| Python | TypeScript | Default |
+|---|---|---|
+| `line_width` | `lineWidth` | 100 Unicode scalars (unsigned 32-bit integer) |
+| `compact_parentheses` | `compactParentheses` | false |
+| `leading_commas` | `leadingCommas` | false |
+
+Supply preferred spellings separately as `known_functions` (iterable of strings)
+or `knownFunctions` (string array). Unlisted and document-defined calls keep
+their spelling. See the [Rust style and examples](format.md#style).
+
+Syntax errors raise `SyntaxError` with `code` = `SyntaxRejected` and the
+document's original `diagnostics` in UTF-16 units. Warnings do not block
+formatting. Failed output validation raises `DocumentError` in Python or
+`Error` in TypeScript with code `FormatValidationFailed`. Neither error
+returns partial text.
 
 ## Diagnostic details
 

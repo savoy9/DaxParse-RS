@@ -1,10 +1,10 @@
 use crate::{
-    FormatOptions,
+    FormatOptions, Input,
     names::Word,
     trivia::{self, Break, Writer},
 };
 use alloc::{string::String, vec::Vec};
-use dax_core::{Document, NodeId, NodeKind as N, ParseArena, TaggedChild, TokenId, TokenKind as K};
+use dax_core::{NodeId, NodeKind as N, ParseArena, TaggedChild, TokenId, TokenKind as K};
 
 fn space(tree: &ParseArena, i: usize, compact: bool) -> bool {
     use K::*;
@@ -52,8 +52,8 @@ fn first(child: TaggedChild, measures: &[Measure]) -> Option<usize> {
 
 // The arena is postorder. Compute flat widths once, including internal gaps
 // but not leading trivia. A forced break propagates as a saturated width.
-fn measure(doc: &Document, words: &[Word<'_>], options: FormatOptions) -> Vec<Measure> {
-    let tree = doc.arena();
+fn measure(doc: Input<'_>, words: &[Word<'_>], options: FormatOptions) -> Vec<Measure> {
+    let tree = doc.tree;
     let mut measures: Vec<Measure> = Vec::with_capacity(tree.nodes.len());
     for (index, node) in tree.nodes.iter().enumerate() {
         let children = tree.children(NodeId::new(index as u32).unwrap());
@@ -103,8 +103,8 @@ struct Position {
     continuation: Option<usize>,
 }
 
-pub(super) fn render(doc: &Document, options: FormatOptions, words: &[Word<'_>]) -> String {
-    let tree = doc.arena();
+pub(super) fn render(doc: Input<'_>, options: FormatOptions, words: &[Word<'_>]) -> String {
+    let tree = doc.tree;
     let measures = measure(doc, words, options);
     let mut writer = Writer::new(doc, options.leading_commas);
     let mut stack = Vec::new();

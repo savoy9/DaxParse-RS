@@ -269,6 +269,32 @@ impl DaxDocument {
         self.buffer.source().to_owned()
     }
 
+    pub fn format(
+        &self,
+        line_width: u32,
+        compact_parentheses: bool,
+        leading_commas: bool,
+        known_functions: Vec<String>,
+    ) -> Result<String, String> {
+        let options = dax_format::FormatOptions {
+            line_width: line_width as usize,
+            compact_parentheses,
+            leading_commas,
+        };
+        let names: Vec<_> = known_functions.iter().map(String::as_str).collect();
+        dax_format::bindings::format_parsed(
+            &self.arena,
+            self.buffer.source(),
+            self.options,
+            options,
+            &names,
+        )
+        .map_err(|error| match error {
+            dax_format::FormatError::Syntax(_) => "SyntaxRejected".into(),
+            dax_format::FormatError::Validation => "FormatValidationFailed".into(),
+        })
+    }
+
     pub fn root(&self) -> u32 {
         node_key(self.arena.root().unwrap())
     }

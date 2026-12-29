@@ -1,6 +1,7 @@
 //! Keep comments anchored to code, allowing a separator to change sides.
+use crate::Input;
 use alloc::string::String;
-use dax_core::{Document, ParseArena, TokenKind as K, Trivia, TriviaKind as T};
+use dax_core::{ParseArena, TokenKind as K, Trivia, TriviaKind as T};
 
 fn gap(tree: &ParseArena, i: usize) -> &[Trivia] {
     let start = if i == 0 {
@@ -64,11 +65,11 @@ fn layout_gap(tree: &ParseArena, i: usize, leading: bool) -> &[Trivia] {
 
 const BREAKS: [char; 5] = ['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'];
 
-fn ending(doc: &Document) -> &str {
-    let source = doc.source();
+fn ending(doc: Input<'_>) -> &str {
+    let source = doc.source;
     // Embedded breaks survive verbatim even if earlier whitespace disappears.
     if let Some(line) = doc
-        .arena()
+        .tree
         .trivia
         .iter()
         .find(|t| t.kind == T::EndOfLineTrivia)
@@ -93,8 +94,8 @@ pub(super) fn width(text: &str) -> usize {
     }
 }
 
-pub(super) fn gap_width(doc: &Document, i: usize, space: bool) -> usize {
-    let trivia = gap(doc.arena(), i);
+pub(super) fn gap_width(doc: Input<'_>, i: usize, space: bool) -> usize {
+    let trivia = gap(doc.tree, i);
     if !trivia.iter().any(|t| t.kind.is_comment_trivia()) {
         return usize::from(space);
     }
@@ -104,7 +105,7 @@ pub(super) fn gap_width(doc: &Document, i: usize, space: bool) -> usize {
             T::WhitespaceTrivia => {}
             T::DelimitedCommentTrivia => {
                 total = total
-                    .saturating_add(width(t.span.text(doc.source())))
+                    .saturating_add(width(t.span.text(doc.source)))
                     .saturating_add(1);
             }
             _ => return usize::MAX,
@@ -122,7 +123,7 @@ pub(super) enum Break {
 }
 
 pub(super) struct Writer<'a> {
-    doc: &'a Document,
+    doc: Input<'a>,
     ending: &'a str,
     leading: bool,
     text: String,
@@ -130,9 +131,9 @@ pub(super) struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    pub fn new(doc: &'a Document, leading: bool) -> Self {
-        let mut text = String::with_capacity(doc.source().len());
-        if doc.source().starts_with('\u{feff}') {
+    pub fn new(doc: Input<'a>, leading: bool) -> Self {
+        let mut text = String::with_capacity(doc.source.len());
+        if doc.source.starts_with('\u{feff}') {
             text.push('\u{feff}');
         }
         Self {
@@ -171,7 +172,7 @@ impl<'a> Writer<'a> {
         let mut lines = 0;
         let mut comment = false;
         let mut broke = false;
-        for t in layout_gap(self.doc.arena(), i, self.leading) {
+        for t in layout_gap(self.doc.tree, i, self.leading) {
             if t.kind == T::EndOfLineTrivia {
                 lines += 1;
             } else if t.kind.is_comment_trivia() {
@@ -179,12 +180,12 @@ impl<'a> Writer<'a> {
                     self.separate(lines, indent + usize::from(closing), true);
                 }
                 broke |= lines > 0;
-                self.push(t.span.text(self.doc.source()).trim_end());
+                self.push(t.span.text(self.doc.source).trim_end());
                 comment = true;
                 lines = 0;
             }
         }
-        if i + 1 == self.doc.arena().tokens.len() {
+        if i + 1 == self.doc.tree.tokens.len() {
             return;
         }
         // An end-of-line comment stays with the preceding token. A block
@@ -202,7 +203,7 @@ impl<'a> Writer<'a> {
     }
 
     pub fn finish(mut self) -> String {
-        if self.doc.source().ends_with(BREAKS) {
+        if self.doc.source.ends_with(BREAKS) {
             self.text.push_str(self.ending);
         }
         self.text

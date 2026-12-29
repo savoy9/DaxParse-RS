@@ -20,6 +20,13 @@ export interface ParseOptions {
     allowLeadingEquals?: boolean;
     maxDepth?: number;
 }
+export interface FormatOptions {
+    lineWidth?: number;
+    compactParentheses?: boolean;
+    leadingCommas?: boolean;
+    /** Preferred spellings, not a catalog used to validate calls. */
+    knownFunctions?: readonly string[];
+}
 /** Zero-based UTF-16 code units in the original buffer. */
 export interface Span {
     start: number;
@@ -121,6 +128,8 @@ export declare class DaxDocument {
     update(source: string): void;
     applyEdits(edits: readonly (TextEdit | Edit)[]): void;
     render(): string;
+    /** Return checked DAX without changing this revision or its live views. */
+    format(options?: FormatOptions): string;
     valid(): boolean;
     diagnostics(): Diagnostic[];
     references(): Reference[];
@@ -555,6 +564,8 @@ export interface SyntaxMap {
     UnknownStatement: NodeView;
 }
 type NamedKind = 'Name' | 'ReferenceUse' | 'CallExpression' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName' | 'VariableDeclaration' | 'QueryVariableDefinition' | 'Parameter' | 'MeasureDefinition' | 'FunctionDefinition' | 'DefinitionAnnotation' | 'ColumnDefinition' | 'TableDefinition' | 'MParameterDefinition' | 'EntityDefinition';
+/** Format a whole source locally, releasing the temporary document even on refusal. */
+export declare function format(source: string, options?: ParseOptions & FormatOptions): string;
 export declare function parse(source: string, options?: ParseOptions): ParseResult;
 export declare function validate(source: string, options?: ParseOptions): boolean;
 export declare function references(source: string, options?: ParseOptions): Reference[];
@@ -573,7 +584,7 @@ export declare function quoteStringLiteral(value: string): string;
 see the [Python guide](api.md#python) for runtime behavior.
 
 ```python
-from typing import Literal, NamedTuple, Optional, Protocol, Sequence, TypedDict, Union, overload
+from typing import Iterable, Literal, NamedTuple, Optional, Protocol, Sequence, TypedDict, Union, overload
 
 import pyarrow as pa
 from .syntax import DocumentError as DocumentError, Edit, NodeView, Token
@@ -593,6 +604,8 @@ class Document:
     def correction(self, index: int) -> Union[Proposal, Refusal]: ...
     def references(self) -> list[_Reference]: ...
     def analysis(self) -> Optional[_Analysis]: ...
+    def format(self, *, line_width: int = ..., compact_parentheses: bool = ...,
+               leading_commas: bool = ..., known_functions: Iterable[str] = ...) -> str: ...
     def __init__(self, source: str, *, source_kind: str = ..., allow_leading_equals: bool = ...,
                  max_depth: int = ..., strict: bool = ...) -> None: ...
     @property
@@ -726,6 +739,9 @@ class _Array(Protocol):
 class _Stream(Protocol):
     def __arrow_c_stream__(self, requested_schema: object = ...) -> object: ...
 
+def format(source: str, source_kind: str = ..., *, allow_leading_equals: bool = ...,
+           max_depth: int = ..., line_width: int = ..., compact_parentheses: bool = ...,
+           leading_commas: bool = ..., known_functions: Iterable[str] = ...) -> str: ...
 def validate(source: str, source_kind: str = ...) -> _Summary: ...
 def diagnostic_catalog() -> list[_DiagnosticDefault]: ...
 def format_diagnostics(
