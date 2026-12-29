@@ -286,8 +286,89 @@ intact. `null`, `empty` and `invalid` rows have null analysis values; `valid`
 rows keep actual zeros and empty lists. Include the input row key when
 exploding nested lists. Use `extract_references_arrow` for syntax alone.
 
+### Native Arrow batches (source only)
+
+Use the optional `dax-arrow` workspace crate with `arrow-array` 60.2.
+It implements the same five in-memory operations as the Python Arrow
+adapter. It does not depend on Python, read files or choose an IPC format.
+Neither `dax-core` nor ordinary `dax-analysis` users need Arrow.
+
+```rust
+use arrow_array::{StringArray, StructArray};
+use dax_arrow::{Operation, Selection};
+
+let fields = Selection::new(["calls", "occurrences", "l2"])?;
+let op = Operation::Analysis(Default::default(), fields);
+let input = StringArray::from(vec![Some("SUM(Sales[Amount])"), None]);
+let report = StructArray::from(op.run(&input)?);
+```
+
+Prepare `Selection` once with nonempty, distinct field names from the
+tables above. `Operation::Analysis` takes `dax_core::ParseOptions` (default
+Expression). Call `run` once per `StringArray`, `LargeStringArray` or
+`StringViewArray`, including slices and empty chunks. Each result is owned
+Arrow `ArrayData`; run on an empty array to get the type without rows.
+The struct starts with `status` and `diagnostics`, then requested fields in
+order, then any derived `placeholders` and `fingerprint_error`. All Arrow
+spans use UTF-16, even in Rust. Inspect the struct fields before extracting
+arrays to retain fingerprint metadata. Workers reuse parser storage, parse
+each non-null analysis input once and combine results in input order.
+
+`Operation::Validate` returns a nullable summary struct and
+`Operation::References` a nullable list of syntax references, including
+recovered ones. Neither builds strict analysis. `Operation::Strip` and
+`Operation::Rename` return strings (large for large input, regular otherwise).
+Wrong array types, size limits on Arrow buffers, worker failures or refused
+transformations return an error for the chunk, not a partial result.
+Python handles capsule ownership, interpreter release, chunk iteration and
+exception mapping; it uses the same native row and schema builders.
+
+#### Extraction cost
+
+Windows x64, shared Ryzen 9 5950X, rustc 1.100.1, CPython 3.12.15,
+PyArrow 27.0.0. Compare `9d5228396273d4c452e6f3e043a0157e2926cf22`
+with the extraction using `maturin build --release --locked` in
+`crates/dax-py`. Install into separate directories with `uv pip install
+--target`, load each `dax_parse/__init__.py` under a distinct package name
+in one interpreter and check equal results including field metadata first.
+Cycle the six [benchmark sources](../crates/dax-py/bench.py) from index
+zero into one `pa.string()` array. Use Expression, the benchmark's transform
+arguments and the selections below. Full selects outputs, declarations,
+occurrences, edges, cycles, reachable, max_chain, the nine metrics above in
+table order, then l1, l2, l1_canonical, l2_canonical, literals and template.
+
+With GC disabled, warm each wheel twice. Time 181 pairs of groups of calls
+(`perf_counter_ns`, discard each result, input construction excluded),
+alternating which wheel goes first. Repeat with import and starting order
+reversed. Pin to CPU 28 for 1,536 rows, CPUs 24/26/28/30 for 8,192.
+Cells show the median paired time change `100 * (new / base - 1)` in
+each run; positive is slower. Repeats are calls per group at each size.
+
+| Operation | Repeats | 1,536 rows (%) | 8,192 rows (%) |
+| --- | ---: | ---: | ---: |
+| Validate | 30 / 8 | +3.15 / -0.01 | -0.21 / -0.17 |
+| References | 10 / 4 | +0.29 / +2.94 | +0.71 / +4.04 |
+| calls, variables | 12 / 5 | -0.02 / +2.73 | -1.14 / +3.59 |
+| l2 | 5 / 2 | +2.23 / +1.60 | +2.04 / +3.54 |
+| Full | 1 / 1 | -0.71 / +0.75 | +0.75 / +3.91 |
+| Strip | 40 / 10 | +2.58 / +2.33 | +2.56 / +0.01 |
+| Rename | 8 / 4 | +0.63 / +1.59 | +5.32 / +0.96 |
+
+Most 2% crossings did not repeat. For the single-worker case, measuring
+`QueryThreadCycleTime` instead of wall time gave +2.77% validation, +2.04%
+L2 and +2.65% strip; all other changes were under 1% in magnitude.
+At 128 and 2,048 rows validation was +1.25% and +1.49%, L2 +0.35% and
++2.05%; both digests at 1,536 rows were +1.46%. Isolating strip with
+the same input repeated localized a difference to the comment-free shortcut:
+source index 2 was +11.45% versus -0.38% and +1.53% for indices 0 and 4
+with comments. A second marker scan hurt trailing comments and was discarded.
+The single-pass shortcut, parser calls, worker split and requested products
+are unchanged in behavior. Allow for a small real cost on strip and L2;
+these synthetic results do not establish cost neutrality or a speedup.
+
 ## Run consumers from the repository root
 
 * [Rust](../crates/dax-analysis/examples/local.rs): `cargo run --locked -p dax-analysis --example local`.
+* [Rust and Arrow](../crates/dax-arrow/examples/batch.rs): `cargo run --locked -p dax-arrow --example batch`.
 * [TypeScript](../packages/dax-wasm/examples/analysis.ts): build the package, then `node --experimental-strip-types packages/dax-wasm/examples/analysis.ts` with Node 22.6+.
 * [Python and Arrow](../examples/analysis.py): use the [cookbook wheel and PyArrow](../examples/cookbook/README.md#python-names-and-comment-preserving-edits), then `python examples/analysis.py`. With a compatible Java, PySpark and pandas, add `--spark` to run `mapInArrow` and `explode` locally. Set `PYSPARK_PYTHON` to the same interpreter for workers.
