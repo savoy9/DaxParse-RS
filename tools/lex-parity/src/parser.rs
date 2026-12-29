@@ -6,6 +6,9 @@ use dax_core::{
 };
 use std::fmt::Write;
 
+mod dotted;
+pub(super) use dotted::DottedCases;
+
 const KINDS: [SourceKind; 13] = [
     Expression,
     Measure,
@@ -74,7 +77,13 @@ fn render(tree: &ParseArena, units: &Utf16Mapper<'_>) -> String {
     out
 }
 
-fn check_properties(id: &str, source: &str, tree: &ParseArena, lexical: &mut ParseArena) {
+fn check_properties(
+    id: &str,
+    source: &str,
+    tree: &ParseArena,
+    lexical: &mut ParseArena,
+    dotted: Option<&dotted::Case>,
+) {
     let root = tree.root().unwrap();
     assert_eq!(
         tree.to_full_string(root, source),
@@ -107,6 +116,9 @@ fn check_properties(id: &str, source: &str, tree: &ParseArena, lexical: &mut Par
             .eq(lexical.diagnostics().map(key)),
         "{id}: lexical diagnostics changed"
     );
+    if let Some(case) = dotted {
+        case.adjust_expected_pair(tree, lexical);
+    }
     let token_key = |t: &dax_core::Token| (t.kind, t.state, t.span);
     assert!(
         tree.descendant_tokens(root, true)
@@ -147,7 +159,7 @@ fn check_properties(id: &str, source: &str, tree: &ParseArena, lexical: &mut Par
 }
 
 // One VAR operand across nine source kinds, plus ten recovery cases.
-// Keep all other inputs (including seeded fuzz) on the exact comparison.
+// No seeded fuzz inputs qualify for this VAR exception.
 fn var_operand_fixture(source: &str, options: ParseOptions) -> bool {
     if options.allow_leading_equals || options.max_depth != 256 {
         return false;
@@ -276,13 +288,20 @@ pub(super) fn compare(
     id: &str,
     tree: &mut ParseArena,
     lexical: &mut ParseArena,
+    cases: &mut DottedCases,
 ) -> bool {
+    let source_kind = KINDS[stream.byte() as usize];
+    let leading_equals = stream.byte();
     let options = ParseOptions {
-        source_kind: KINDS[stream.byte() as usize],
-        allow_leading_equals: stream.byte() != 0,
+        source_kind,
+        allow_leading_equals: leading_equals != 0,
         max_depth: stream.int(),
     };
     let source = stream.text();
+    let dotted = cases.record(id);
+    if let Some(case) = dotted {
+        case.check_identity(source, source_kind, leading_equals, options.max_depth);
+    }
     let expected = stream.text();
     let units = Utf16Mapper::new(source);
     let root = parse_into(source, options, tree);
@@ -297,7 +316,9 @@ pub(super) fn compare(
     let actual = render(tree, &units);
     let var_operand = var_operand_fixture(source, options);
     let define_target = check_define_targets(id, expected, &actual, tree, &units, stream);
-    if var_operand {
+    if let Some(case) = dotted {
+        case.check_trees(expected, &actual, tree, &units, stream);
+    } else if var_operand {
         check_var_operand(id, source, tree, stream);
     } else if !define_target && actual != expected {
         let mismatch = actual
@@ -316,7 +337,7 @@ pub(super) fn compare(
         stream.diagnostics(id, tree, &units);
     }
     let diagnostics = tree.diagnostics.clone();
-    check_properties(id, source, tree, lexical);
+    check_properties(id, source, tree, lexical, dotted);
     parse_into(source, options, tree);
     assert_eq!(
         render(tree, &units),
@@ -351,5 +372,5 @@ pub(super) fn compare(
             baseline = Some(snapshot);
         }
     }
-    var_operand || define_target
+    var_operand || define_target || dotted.is_some()
 }

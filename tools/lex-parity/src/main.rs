@@ -133,13 +133,14 @@ fn main() {
     let mut lexical = ParseArena::default();
     let (mut fixtures, mut fuzz, mut boundaries) = (0, 0, 0);
     let mut extensions = 0;
+    let mut dotted = parser::DottedCases::default();
     loop {
         let id = stream.text();
         if id.is_empty() {
             break;
         }
         if parser {
-            if parser::compare(&mut stream, id, &mut arena, &mut lexical) {
+            if parser::compare(&mut stream, id, &mut arena, &mut lexical, &mut dotted) {
                 extensions += 1;
             }
         } else {
@@ -173,7 +174,10 @@ fn main() {
             (66_981, 100_000, 41_811, 2)
         }
     );
-    assert_eq!(extensions, if parser { 19 + 6 } else { 0 });
+    if parser {
+        dotted.finish();
+    }
+    assert_eq!(extensions, if parser { 19 + 6 + 23 } else { 0 });
     println!(
         "{fixtures} fixtures, {fuzz}/{generated} fuzz ({} unpaired), {boundaries} boundaries: {extensions} grammar exceptions, rest identical",
         generated - fuzz
