@@ -1,5 +1,15 @@
 use super::*;
-use dax_core::{DiagCode as D, DiagnosticOwner as Owner, NodeId, ParseOptions};
+use dax_core::{DiagCode as D, DiagnosticOwner as Owner, NodeId};
+
+/// Evidence from the retained parse, without a grammar result. Spans are UTF-8 byte ranges.
+#[derive(Debug)]
+pub struct RecoveryExplanation {
+    pub observed: TextSpan,
+    pub related: Option<TextSpan>,
+    pub hint: &'static str,
+    /// Other raw diagnostic ordinals supported by the same recovery evidence.
+    pub grouped: Vec<usize>,
+}
 
 #[derive(Debug)]
 pub struct Explanation {
@@ -12,14 +22,38 @@ pub struct Explanation {
 }
 
 impl Editor {
+    /// Explain a zero-based diagnostic in the current revision without parsing a prefix.
+    /// Set `group` to include related diagnostic ordinals. Use [`Self::explain`] for expectations.
+    pub fn explain_recovery(
+        &mut self,
+        doc: &Document,
+        index: usize,
+        group: bool,
+    ) -> Result<RecoveryExplanation, DocumentError> {
+        self.cursor(doc, 0)?;
+        recovery(doc.arena(), index, group)
+    }
+
+    /// Include grammar expectations at the observed span's start (one prefix parse).
     pub fn explain(
         &mut self,
         doc: &Document,
         index: usize,
         group: bool,
     ) -> Result<Explanation, DocumentError> {
-        self.cursor(doc, 0)?;
-        explain(doc.arena(), doc.source(), doc.options(), index, group)
+        let evidence = self.explain_recovery(doc, index, group)?;
+        Ok(Explanation {
+            observed: evidence.observed,
+            related: evidence.related,
+            hint: evidence.hint,
+            expected: grammar::at(
+                doc.arena(),
+                doc.source(),
+                doc.options(),
+                evidence.observed.start,
+            ),
+            grouped: evidence.grouped,
+        })
     }
 }
 
@@ -68,13 +102,11 @@ pub(super) fn result_gap(tree: &ParseArena, i: usize) -> Option<ResultGap> {
     })
 }
 
-fn explain(
+fn recovery(
     tree: &ParseArena,
-    source: &str,
-    options: ParseOptions,
     i: usize,
     group: bool,
-) -> Result<Explanation, DocumentError> {
+) -> Result<RecoveryExplanation, DocumentError> {
     let d = tree.diagnostics.get(i).ok_or(DocumentError::InvalidRange)?;
     let mut observed = d.span;
     let mut related = None;
@@ -138,12 +170,10 @@ fn explain(
         }
         _ => d.code.default_message(),
     };
-    let expected = grammar::at(tree, source, options, observed.start);
-    Ok(Explanation {
+    Ok(RecoveryExplanation {
         observed,
         related,
         hint,
-        expected,
         grouped,
     })
 }
@@ -152,12 +182,12 @@ fn explain(
 pub fn evidence(
     tree: &ParseArena,
     source: &str,
-    options: ParseOptions,
+    options: dax_core::ParseOptions,
     index: usize,
     group: bool,
     span: impl Fn(TextSpan) -> (u32, u32),
 ) -> Result<Vec<String>, DocumentError> {
-    let e = explain(tree, source, options, index, group)?;
+    let e = recovery(tree, index, group)?;
     let (start, len) = span(e.observed);
     let (other, width) = e.related.map(span).unwrap_or_default();
     let mut out = vec![
@@ -169,6 +199,11 @@ pub fn evidence(
         e.grouped.len().to_string(),
     ];
     out.extend(e.grouped.iter().map(usize::to_string));
-    out.extend(bindings::expected_words(e.expected));
+    out.extend(bindings::expectations(
+        tree,
+        source,
+        options,
+        e.observed.start,
+    ));
     Ok(out)
 }

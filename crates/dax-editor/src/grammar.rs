@@ -22,6 +22,8 @@ pub(super) fn at(
     options: ParseOptions,
     byte: u32,
 ) -> Fact<Expectations> {
+    #[cfg(test)]
+    tests::PREFIX_PARSES.set(tests::PREFIX_PARSES.get() + 1);
     let (mut items, can_terminate, damaged) = frontier(&source[..byte as usize], options);
     let mut confidence = if damaged {
         if items.is_empty() {
@@ -75,5 +77,40 @@ pub(super) fn at(
             can_terminate,
             items,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static PREFIX_PARSES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn batch_recovery_skips_the_frontier() {
+        for n in [4_000, 8_000] {
+            let doc = Document::parse(
+                "EVALUATE {1 + }\n".repeat(n),
+                ParseOptions {
+                    source_kind: dax_core::SourceKind::Query,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(doc.diagnostics().len(), n);
+            let mut editor = Editor::new(&doc);
+            PREFIX_PARSES.set(0);
+            for i in 0..doc.diagnostics().len() {
+                let detail = editor.explain_recovery(&doc, i, true).unwrap();
+                assert!(!detail.hint.is_empty());
+                assert!(detail.grouped.is_empty());
+            }
+            assert_eq!(PREFIX_PARSES.get(), 0);
+            editor.explain(&doc, n - 1, true).unwrap();
+            assert_eq!(PREFIX_PARSES.get(), 1);
+        }
     }
 }
