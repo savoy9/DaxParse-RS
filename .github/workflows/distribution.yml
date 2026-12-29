@@ -98,6 +98,17 @@ jobs:
           cargo package --locked -p dax-core
           mkdir assets
           cp target/package/dax-core-*.crate assets/
+      - name: Package standalone CLI
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cargo build --locked --release -p daxparse
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          folder="daxparse-$VERSION-$host"
+          mkdir "$folder"
+          binary=daxparse${{ matrix.platform == 'windows' && '.exe' || '' }}
+          cp LICENSE "target/release/$binary" "$folder/"
+          tar -czf "assets/$folder.tar.gz" "$folder/LICENSE" "$folder/$binary"
       - name: Build WASM and test the downstream Rust project
         run: |
           rustup target add wasm32-unknown-unknown
@@ -130,7 +141,11 @@ jobs:
         with:
           name: packages-${{ matrix.platform }}
           # Only Linux supplies the platform-independent archives.
-          path: ${{ matrix.platform == 'linux' && 'assets/*' || 'assets/*.whl' }}
+          path: |
+            assets/*.whl
+            assets/*.tar.gz
+            ${{ matrix.platform == 'linux' && 'assets/*.crate' || '' }}
+            ${{ matrix.platform == 'linux' && 'assets/*.tgz' || '' }}
           if-no-files-found: error
 
   # A tolerated failure inside the package matrix would still make PRs wait.
@@ -159,7 +174,7 @@ jobs:
         with:
           name: packages-windows
           path: assets/windows
-      - name: Verify both PR wheels with the common Linux archives
+      - name: Verify both PR wheels and CLIs with the common Linux archives
         run: |
           python3 tools/release/verify.py --platform linux assets/linux
           ln assets/linux/*.crate assets/linux/*.tgz assets/windows/

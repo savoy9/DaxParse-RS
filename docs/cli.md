@@ -1,11 +1,10 @@
 # daxparse: validation, inspection and analysis
 
-Build from this checkout with `cargo install --locked --path crates/daxparse`,
-or replace `daxparse` below with `cargo run --locked -p daxparse --`.
-Use an edition 2024 Rust toolchain. This is the proposed 0.4 interface,
-not a registry package or a promise of 1.0 compatibility. The
-[v0.3.0 release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0)
-has library artifacts, **not** standalone `daxparse` binaries.
+[Install a standalone v0.4.0 binary](releases.md#standalone-cli) or build from
+the tagged checkout with `cargo install --locked --path crates/daxparse`
+using an edition 2024 Rust toolchain. For development replace `daxparse`
+below with `cargo run --locked -p daxparse --`. This is the 0.4 interface,
+not a registry package or a promise of 1.0 compatibility.
 
 ```sh
 daxparse -e 'SUM(Sales[Amount])'

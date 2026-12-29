@@ -2,20 +2,19 @@
 
 Use the optional `dax-analysis` workspace crate alongside `dax-core`, or
 use the [Python](../crates/dax-py/README.md) or
-[TypeScript](../packages/dax-wasm/README.md) bindings in v0.3.0.
+[TypeScript](../packages/dax-wasm/README.md) bindings in v0.4.0.
 No model or engine is involved.
 
-**Source only:** [Structural fingerprints](#structural-fingerprints), literal
-inspection and their Arrow selectors require a build of main. They are not in
-the v0.3.0 tag or packages. Compare the [source-build declarations](source-signatures.md)
-with the [released declarations](signatures.md).
+[Structural fingerprints](#structural-fingerprints), literal inspection and
+their Arrow selectors require v0.4.0, not the v0.3.0 cookbook packages.
+See the [binding declarations](source-signatures.md).
 
 | Request | Rust | Python / TypeScript |
 | --- | --- | --- |
 | Open | `let a = Analysis::new(&doc)?;` | `a = doc.analysis()` / `const a = doc.analysis()` |
 | Measure syntax | `a.metrics()` | `a.metrics()` |
-| Group workloads (source only) | `a.fingerprints(Digest, Digest)?` | `a.fingerprints()` |
-| Inspect literals (source only) | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | `a.fingerprints(["literals", "template"])` |
+| Group workloads | `a.fingerprints(Digest, Digest)?` | `a.fingerprints()` |
+| Inspect literals | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | `a.fingerprints(["literals", "template"])` |
 | Inspect a destination | `a.visible(*call)?` | `a.visible(call)` |
 | Inspect the document | `a.graph()` | `a.graph()` |
 | Follow one result | `a.traverse(*evaluation, Direction::Above)?` | `a.traverse(evaluation)` |
@@ -42,8 +41,6 @@ of paging. For raw inventories without a document, keep using
 `ReducedReferences`, `extract_references` or `references`.
 
 ## Structural fingerprints
-
-Build from main for this section, including the [Python, TypeScript and Arrow examples](#fingerprints-in-python-typescript-and-arrow).
 
 On a validated `Analysis`, import `dax_analysis::FingerprintMode::*` and
 choose `Skip`, `Digest` or `Canonical` for each level, normalized first:
@@ -175,11 +172,11 @@ Spark fields; for sinks that drop it, persist the manifest separately. Never
 pool unlike contexts. Group across models or add tenant/model columns to
 group within them; neither is part of the DAX identity.
 
-Install the [Python wheel built from main](../crates/dax-py/README.md) and
+Install the [v0.4.0 Python wheel](../crates/dax-py/README.md) and
 PyArrow, then run the [Python/Arrow example](../examples/fingerprints.py) with
 `python examples/fingerprints.py` (add `--spark` with PySpark 4, pandas,
 a full Java 17 runtime and the same worker Python). For the
-[WASM package built from main](../packages/dax-wasm/README.md#build-and-measure), run the
+[WASM package built from the tag](../packages/dax-wasm/README.md#build-and-measure), run the
 [TypeScript example](../packages/dax-wasm/examples/fingerprints.ts) with
 `node --experimental-strip-types packages/dax-wasm/examples/fingerprints.ts`.
 Four executions give three exact texts, two L1
@@ -277,7 +274,7 @@ Python and Arrow names; TypeScript uses camelCase.
 returns a struct array or chunked struct column. It always includes `status`
 and a list of `diagnostics` matching the scalar format. Select any nonempty
 combination of the structural fields, `outputs`, `declarations`, `occurrences`,
-`edges`, `cycles`, `reachable` and `max_chain`. Builds from main also support
+`edges`, `cycles`, `reachable` and `max_chain`. v0.4.0 also supports
 the [fingerprint fields](#fingerprints-in-python-typescript-and-arrow).
 Only `edges`, `cycles`, `reachable` and `max_chain` require the graph.
 Lists of facts contain structs; cycles, reachable IDs and edge sites
@@ -286,7 +283,7 @@ intact. `null`, `empty` and `invalid` rows have null analysis values; `valid`
 rows keep actual zeros and empty lists. Include the input row key when
 exploding nested lists. Use `extract_references_arrow` for syntax alone.
 
-### Native Arrow batches (source only)
+### Native Arrow batches
 
 Use the optional `dax-arrow` workspace crate with `arrow-array` 60.2.
 It implements the same five in-memory operations as the Python Arrow

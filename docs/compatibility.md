@@ -1,4 +1,4 @@
-# Syntax compatibility: DaxParse-RS v0.3.0
+# Syntax compatibility: DaxParse-RS v0.4.0
 
 [API guide](api.md) · [Cookbook](../examples/cookbook/README.md) ·
 [Detailed parity contract](v1.0.1-spec.md)
@@ -24,7 +24,7 @@ The kind selects the root even on malformed input; it is not inferred.
 
 ## Contract and differences
 
-| Area | Pinned behavior | DaxParse-RS v0.3.0 |
+| Area | Pinned behavior | DaxParse-RS v0.4.0 |
 |---|---|---|
 | Lexing | ASCII bare identifiers; quoted and bracketed names with doubled delimiters; numeric, date and string literals; `//`, `--`, `///`, nested block comments | Same syntax for representable input. Keep the source to recover raw spelling. |
 | Expressions and definitions | Operators including `IN` and right-associative power, calls with omitted arguments, rows, tables, `VAR`/`RETURN`, dotted calls, lambdas in their grammar roles, query definitions and annotations | Also accepts `VAR` operands and column variation suffixes. Invalid query `DEFINE` targets produce `DAXP1207`–`DAXP1209`. See [differences](v1.0.1-spec.md). |
@@ -43,7 +43,7 @@ link is local to the syntax; it is not a semantic model lookup.
 
 ## Versions and evidence
 
-The [package release](../README.md#install-v030) and the upstream grammar tag
+The [package release](../README.md#install-v040) and the upstream grammar tag
 are separate pins. Use matching release artifacts and their checksums;
 pin the Rust git tag and consumer lockfile if using Git. This matrix describes
 that release. [Diagnostic helpers](api.md#diagnostic-details)

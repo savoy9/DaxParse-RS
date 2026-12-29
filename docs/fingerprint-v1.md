@@ -1,7 +1,7 @@
 # DAX structural fingerprints, version 1
 
 This is the normative contract for [#6](https://github.com/savoy9/DaxParse-RS/issues/6),
-implemented in [unreleased document analysis](analysis.md#structural-fingerprints).
+implemented in [v0.4.0 document analysis](analysis.md#structural-fingerprints).
 The [shared vectors](../fixtures/fingerprint-v1.jsonl)
 are synthetic. Rust, Python, TypeScript and Arrow must consume the same file.
 

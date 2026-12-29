@@ -3,7 +3,7 @@
 Install the prebuilt package directly from GitHub Releases:
 
 ```sh
-npm install https://github.com/savoy9/DaxParse-RS/releases/download/v0.3.0/daxparse-wasm-0.3.0.tgz
+npm install https://github.com/savoy9/DaxParse-RS/releases/download/v0.4.0/daxparse-wasm-0.4.0.tgz
 ```
 
 Typed ESM for Node and browsers. Call `await init()` once. Node reads the
@@ -28,11 +28,11 @@ try {
 }
 ```
 
-For [local analysis](../../docs/analysis.md) in v0.3.0, use
+For [local analysis](../../docs/analysis.md) in v0.4.0, use
 `doc.analysis()` and select `metrics()`, `occurrences()` or `graph()`.
 `release()` drops the shared analysis indexes without freeing `doc`.
-For [`fingerprints()`](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
-[build the package](#build-and-measure) from main; the v0.3.0 tarball does not include it.
+For [workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
+select `analysis.fingerprints(['l2'])` on a valid document's analysis.
 
 For one-shot calls use `parse` (validity and diagnostics), `validate`,
 `references`, `lex` (tokens including EOF and lexer diagnostics), `syntaxFacts`

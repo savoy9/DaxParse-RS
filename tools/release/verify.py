@@ -17,6 +17,11 @@ PLATFORMS = {
     "macos": "macosx_11_0_arm64",
     "windows": "win_amd64",
 }
+CLI_TARGETS = {
+    "linux": "x86_64-unknown-linux-gnu",
+    "macos": "aarch64-apple-darwin",
+    "windows": "x86_64-pc-windows-msvc",
+}
 
 
 def require(condition, message):
@@ -48,16 +53,33 @@ def license_text(data):
     require(data.decode().splitlines() == (ROOT / "LICENSE").read_text().splitlines(), "MIT text mismatch")
 
 
-def tar_files(path, prefix):
+def tar_files(path, prefix, executable=None):
     files = {}
     with tarfile.open(path, "r:gz") as archive:
         for entry in archive:
             name = entry.name.removeprefix(prefix + "/")
             require(entry.isfile() and name != entry.name and name not in files and entry.size > 0,
                     f"Unexpected or empty member: {entry.name}")
+            if name == executable:
+                require(entry.mode & 0o100, f"Not executable: {entry.name}")
             files[name] = archive.extractfile(entry).read()
     license_text(files["LICENSE"])
     return files
+
+
+def check_cli(path, platform):
+    name = "daxparse.exe" if platform == "windows" else "daxparse"
+    files = tar_files(path, path.name.removesuffix(".tar.gz"), None if platform == "windows" else name)
+    require(files.keys() == {name, "LICENSE"}, f"Unexpected CLI contents: {path}")
+    binary = files[name]
+    if platform == "windows":
+        pe = int.from_bytes(binary[60:64], "little")
+        matches = binary.startswith(b"MZ") and binary[pe:pe + 6] == b"PE\0\0\x64\x86"
+    elif platform == "linux":
+        matches = binary.startswith(b"\x7fELF\x02\x01") and binary[18:20] == b"\x3e\0"
+    else:
+        matches = binary.startswith(b"\xcf\xfa\xed\xfe\x0c\0\0\x01")
+    require(matches, f"Wrong CLI format or architecture: {path}")
 
 
 def check_crate(path, release):
@@ -122,12 +144,14 @@ def verify(directory, release, platform):
     js = directory / f"daxparse-wasm-{release}.tgz"
     wheels = {key: directory / f"dax_parse-{release}-cp39-abi3-{value}.whl"
               for key, value in PLATFORMS.items() if not platform or platform == key}
-    expected = {crate, js, *wheels.values()}
+    clis = {key: directory / f"daxparse-{release}-{CLI_TARGETS[key]}.tar.gz" for key in wheels}
+    expected = {crate, js, *wheels.values(), *clis.values()}
     require(set(directory.iterdir()) == expected, f"Expected exactly: {sorted(p.name for p in expected)}")
     check_crate(crate, release)
     check_js(js, release)
     for key, path in wheels.items():
         check_wheel(path, release, key)
+        check_cli(clis[key], key)
     if not platform:
         with (directory / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as sums:
             for path in sorted(expected):
