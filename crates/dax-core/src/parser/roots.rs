@@ -18,10 +18,13 @@ fn next_definition(source: &str, tokens: &[Token], observing: bool) -> Option<us
     let mut blocks = 0;
     let mut pending = None;
     let mut segment = None;
+    let mut total_clause = None;
     let mut densify = false;
     for (i, t) in tokens.iter().enumerate().skip(2) {
         // The lexer still sees `.2VAR` as a decimal and a keyword here.
-        if (matches!(tokens[i - 2].kind, IdentifierToken | TotalKeyword) || segment == Some(i - 2))
+        if total_clause != Some(i - 2)
+            && (matches!(tokens[i - 2].kind, IdentifierToken | TotalKeyword)
+                || segment == Some(i - 2))
             && expressions::digit_segment(source, tokens[i - 1], *t)
         {
             segment = Some(i);
@@ -40,6 +43,20 @@ fn next_definition(source: &str, tokens: &[Token], observing: bool) -> Option<us
             OpenParenToken | OpenBraceToken => depth += 1,
             CloseParenToken | CloseBraceToken if depth > 0 => depth -= 1,
             _ if depth != 0 => {}
+            // After an axis label or completed item, TOTAL introduces a
+            // clause: `.5VAR` is a literal followed by a definition. In
+            // operand position (or after a dot), TOTAL can start a name.
+            TotalKeyword => {
+                let prev = tokens[i - 1].kind;
+                if prev.is_identifier()
+                    || prev.is_literal()
+                    || matches!(prev, CloseParenToken | CloseBraceToken)
+                    || (prev == GroupKeyword && tokens[i - 2].kind == AtToken)
+                    || (prev == TotalKeyword && total_clause != Some(i - 1))
+                {
+                    total_clause = Some(i);
+                }
+            }
             // DENSIFY ends the axis clauses. In its expression TOTAL,
             // @TOTAL and @GROUP end operands, not new clause headers.
             DensifyKeyword if observing => densify = true,

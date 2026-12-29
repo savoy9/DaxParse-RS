@@ -244,6 +244,53 @@ fn visual_shape_stops_at_the_next_definition_or_statement() {
 }
 
 #[test]
+fn decimal_total_keeps_the_following_query_boundary() {
+    for (tail, table_owned) in [
+        ("VAR a=1 EVALUATE V", true),
+        ("EVALUATE VAR a=1 RETURN V", false),
+    ] {
+        for (axis, value, reference) in [
+            ("r GROUP [X]", ".5", Some("X")),
+            ("r GROUP [X]", ".2", Some("X")),
+            ("r GROUP [X]", "1.5", Some("X")),
+            ("r GROUP [X]", ".5 ", Some("X")),
+            ("r", ".5", None),
+            ("r GROUP @GROUP", ".5", Some("GROUP")),
+            ("r GROUP TOTAL", ".5", Some("TOTAL")),
+            ("r TOTAL TOTAL.2VAR()", ".5", Some("TOTAL.2VAR")),
+            ("r GROUP F.TOTAL.2X()", ".5", Some("F.TOTAL.2X")),
+        ] {
+            let src = format!("DEFINE TABLE V=T WITH VISUAL SHAPE AXIS {axis} TOTAL {value}{tail}");
+            let tree = query(&src);
+            assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
+            assert!(
+                tree.references(&src)
+                    .map(|r| r.name)
+                    .eq(["T"].into_iter().chain(reference).chain(["V"])),
+                "{src}"
+            );
+            let root = tree.root().unwrap();
+            let section = tree.children(root)[0].node().unwrap();
+            let defs = tree.declarations(section).collect::<Vec<_>>();
+            let shape = tree
+                .nodes
+                .iter()
+                .find(|n| n.kind == N::VisualShapeClause)
+                .unwrap();
+            assert_eq!(
+                shape.parent,
+                Some(if table_owned { defs[0] } else { root }),
+                "{src}"
+            );
+            assert_eq!(defs.len(), if table_owned { 2 } else { 1 }, "{src}");
+            if table_owned {
+                assert_eq!(tree.trimmed_span(defs[1]).text(&src), "VAR a=1");
+            }
+        }
+    }
+}
+
+#[test]
 fn missing_shape_operands_keep_the_marked_query_var() {
     for op in ["1 + ", "1 ^ ", "1 IN ", "+ ", "- ", "NOT "] {
         for depth in [1, 40] {
@@ -372,6 +419,8 @@ fn shape_lookahead_respects_dotted_segments_and_recovers_at_missing_var_names() 
         ("F.2VAR()", ""),
         ("F.2TABLE.2VAR()", ""),
         ("F.2EVALUATE()", "VAR a=1"),
+        ("F.TOTAL.2EVALUATE()", "VAR a=1"),
+        ("TOTAL.2VAR()", ""),
     ] {
         let src = format!("{prefix} DENSIFY {expr} {next} EVALUATE V");
         let tree = query(&src);
