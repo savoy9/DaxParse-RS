@@ -5,7 +5,7 @@ mod proposal;
 mod rename;
 pub use proposal::{Change, Decision, Proposal, Reason, Refusal};
 mod grammar;
-pub use explain::Explanation;
+pub use explain::{Explanation, RecoveryExplanation};
 mod scope;
 use dax_analysis::bindings::Cache;
 use dax_core::syntax::{
@@ -303,9 +303,7 @@ pub mod bindings {
         options: dax_core::ParseOptions,
         byte: u32,
     ) -> Vec<String> {
-        expected_words(grammar::at(tree, source, options, byte))
-    }
-    pub(super) fn expected_words(fact: Fact<Expectations>) -> Vec<String> {
+        let fact = grammar::at(tree, source, options, byte);
         let mut out = vec![
             format!("{:?}", fact.confidence),
             fact.value.can_terminate.to_string(),
