@@ -58,8 +58,9 @@ ROW(
   includes every dotted segment. The last supplied match wins. A `DEFINE
   FUNCTION` shadows a match throughout the query, preserving each occurrence's
   spelling. No model lookup, quote changes, qualification or other rewrites.
-- Use the first input line ending (LF if none) and retain the presence of a
-  final newline. Keep comment order, own-line and trailing placement, and
+- Use the first line ending outside literals and comments (falling back to
+  the first embedded break, then LF) and retain the presence of a final
+  newline. Keep comment order, own-line and trailing placement, and
   block interiors. Trim trailing whitespace on line comments. A separator
   may change sides to keep a trailing comment with its code. For example,
   `F(1, // first` followed by `2)` becomes:
@@ -94,20 +95,28 @@ on additional live heap, **not** peak RSS).
 
 | Shape | Count | Input bytes | Output bytes | Median ms | Allocated bytes |
 |---|---:|---:|---:|---:|---:|
-| Literal list | 1,024 | 2,049 | 7,170 | 0.38 | 724,655 |
-| Literal list | 4,096 | 8,193 | 28,674 | 1.22 | 2,896,955 |
-| Literal list | 16,384 | 32,769 | 114,690 | 4.64 | 11,585,711 |
-| Literal list | 65,536 | 131,073 | 458,754 | 25.11 | 49,323,847 |
-| Addition chain | 1,024 | 2,047 | 8,185 | 0.39 | 585,589 |
-| Addition chain | 65,536 | 131,071 | 524,281 | 27.28 | 38,837,913 |
-| Depth-256 call trees | 1 | 769 | 263,681 | 0.69 | 1,512,951 |
-| Depth-256 call trees | 2 | 1,539 | 529,417 | 1.49 | 2,436,981 |
-| Depth-256 call trees | 4 | 3,079 | 1,060,889 | 2.35 | 4,285,041 |
-| Depth-256 call trees | 8 | 6,159 | 2,123,833 | 4.89 | 7,981,161 |
+| Literal list | 1,024 | 2,049 | 7,170 | 0.565 | 724,655 |
+| Literal list | 4,096 | 8,193 | 28,674 | 1.924 | 2,896,955 |
+| Literal list | 16,384 | 32,769 | 114,690 | 7.508 | 11,585,711 |
+| Literal list | 65,536 | 131,073 | 458,754 | 30.257 | 49,323,847 |
+| Addition chain | 1,024 | 2,047 | 8,185 | 0.603 | 585,589 |
+| Addition chain | 65,536 | 131,071 | 524,281 | 31.199 | 38,837,913 |
+| Single spine (depth) | 32 | 97 | 4,289 | 0.053 | 51,111 |
+| Single spine (depth) | 64 | 193 | 16,769 | 0.130 | 164,895 |
+| Single spine (depth) | 128 | 385 | 66,305 | 0.322 | 542,367 |
+| Single spine (depth) | 256 | 769 | 263,681 | 0.930 | 1,512,951 |
+| Depth-256 call trees | 1 | 769 | 263,681 | 0.952 | 1,512,951 |
+| Depth-256 call trees | 2 | 1,539 | 529,417 | 1.696 | 2,436,981 |
+| Depth-256 call trees | 4 | 3,079 | 1,060,889 | 3.295 | 4,285,041 |
+| Depth-256 call trees | 8 | 6,159 | 2,123,833 | 6.386 | 7,981,161 |
 
 Flat widths are computed once in arena order. An explicit stack avoids
 recursion on long chains. Costs scale roughly with input plus emitted text
 for a fixed name set (ordered name lookup is logarithmic in the set size).
-Depth matters: increasing the depth of a single broken spine produces
-quadratic indentation up to the parser cap. The last four rows scale the
-number of complete trees at that cap, not just shallow calls.
+Depth matters: for a single spine of `d` broken calls, the argument and
+closing lines require `4 * d²` spaces. Doubling depth from 128 to 256
+therefore nearly quadruples output; time and memory cannot stay linear in
+input alone as depth increases. The parser caps depth at 256. At that
+fixed limit, eight times as many trees took 6.7 times the time and 5.3
+times the allocated bytes. For flat lists, 64 times the elements took
+54 times the time and 68 times the allocated bytes.

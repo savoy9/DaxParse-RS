@@ -107,6 +107,7 @@ fn mark_pairs(tree: &ParseArena, list: NodeId, name: &str, words: &mut [Word<'_>
         return;
     }
     let children = tree.children(list);
+    let rank_order = rank && tree.argument_slots(list).nth(3).flatten().is_some();
     let mut pairs = 0;
     let mut was_name = false;
     // ArgumentList alternates slot nodes (including omissions) and commas.
@@ -118,7 +119,7 @@ fn mark_pairs(tree: &ParseArena, list: NodeId, name: &str, words: &mut [Word<'_>
                 && string_argument(tree, pair[0].node().unwrap())
         } else if rank {
             // RANKX(table, expression, [value], [order], [ties]).
-            matches!(i, 1 | 2)
+            rank_order && matches!(i, 1 | 2)
         } else if top || concat {
             let start = if top { 2 } else { 3 };
             i >= start && (i - start).is_multiple_of(2)

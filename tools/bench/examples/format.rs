@@ -39,6 +39,13 @@ fn main() {
         run("chain", size, format!("{}0", "0+".repeat(size - 1)));
     }
     let depth = MAX_NESTING_DEPTH as usize;
+    for size in [32, 64, 128, depth] {
+        run(
+            "spine",
+            size,
+            format!("{}0{}", "F(".repeat(size), ")".repeat(size)),
+        );
+    }
     let nested = format!("{}0{}", "F(".repeat(depth), ")".repeat(depth));
     for size in [1, 2, 4, 8] {
         run("depth-limit", size, vec![nested.as_str(); size].join("+"));

@@ -45,3 +45,13 @@
 {"id":"rename-long","source_kind":"Expression","source":"var longerName=f(g(1,2),h(3,4)) return longerName","line_width":26,"expected":"VAR longerName =\n    f (\n        g ( 1, 2 ),\n        h ( 3, 4 )\n    )\nRETURN\n    longerName"}
 {"id":"forward-udf","source_kind":"Query","source":"define var a=row(1,2,3,4) function Row=(a,b,c,d)=>a evaluate a","known_functions":["ROW"],"expected":"DEFINE\n    VAR a = row ( 1, 2, 3, 4 )\n    FUNCTION Row = ( a, b, c, d ) => a\nEVALUATE a"}
 {"id":"leading-equals","source_kind":"Expression","source":"= sum( [C] )","allow_leading_equals":true,"known_functions":["SUM"],"expected":"= SUM ( [C] )"}
+{"id":"leading-break-mixed","source_kind":"Expression","source":"\r\n/* a\nb */\r\n1\r\n","expected":"/* a\nb */\r\n1\r\n"}
+{"id":"literal-eol","source_kind":"Expression","source":"VAR s=\"a\nb\"\r\nRETURN s","expected":"VAR s =\r\n    \"a\nb\"\r\nRETURN\r\n    s"}
+{"id":"leading-comments-both-sides","source_kind":"Expression","source":"f(1 /*one*/, // two\n2)","leading_commas":true,"expected":"f (\n    1 /*one*/ // two\n    , 2\n)"}
+{"id":"trailing-comments-both-sides","source_kind":"Expression","source":"f(1 //one\n, /*two*/ 2)","expected":"f (\n    1, //one\n    /*two*/ 2\n)"}
+{"id":"rank-no-order","source_kind":"Expression","source":"RANKX(Sales,[Revenue],[Target])","line_width":20,"expected":"RANKX (\n    Sales,\n    [Revenue],\n    [Target]\n)"}
+{"id":"fit-with-separator","source_kind":"Expression","source":"f(g(1,2),3)","line_width":14,"expected":"f (\n    g (\n        1,\n        2\n    ),\n    3\n)"}
+{"id":"fit-leading-separator","source_kind":"Expression","source":"f(g(1,2),3)","line_width":14,"leading_commas":true,"expected":"f (\n    g ( 1, 2 )\n    , 3\n)"}
+{"id":"visual-total","source_kind":"Query","source":"EVALUATE {1} WITH VISUAL SHAPE AXIS 0 GROUP [Year] total [Flag]","expected":"EVALUATE { 1 }\nWITH VISUAL SHAPE\nAXIS 0 GROUP [Year] TOTAL [Flag]"}
+{"id":"nested-definition","source_kind":"Query","source":"define measure T[M]=var a=1 var b=2 return a+b var c=3 evaluate {c}","expected":"DEFINE\n    MEASURE T[M] =\n        VAR a = 1\n        VAR b = 2\n        RETURN\n            a + b\n    VAR c = 3\nEVALUATE { c }"}
+{"id":"nested-lambda","source_kind":"Query","source":"define function f=(x)=>var a=x return a evaluate var y=f(1) return {y}","expected":"DEFINE\n    FUNCTION f = ( x ) =>\n        VAR a = x\n        RETURN\n            a\nEVALUATE\n    VAR y = f ( 1 )\n    RETURN\n        { y }"}

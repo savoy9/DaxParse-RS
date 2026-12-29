@@ -36,7 +36,8 @@ fn layout_gap(tree: &ParseArena, i: usize, leading: bool) -> &[Trivia] {
         return original;
     };
     // Don't strand a comma with an end-of-line comment and no code.
-    // Omitted arguments and comments on both sides keep their exact gaps.
+    // Consecutive separators represent omitted arguments, not a pair of
+    // independent gaps: keep them in place.
     if tree.tokens[comma - 1].kind == K::CommaToken || tree.tokens[comma + 1].kind == K::CommaToken
     {
         return original;
@@ -45,10 +46,14 @@ fn layout_gap(tree: &ParseArena, i: usize, leading: bool) -> &[Trivia] {
     let to = gap(tree, comma + usize::from(!leading));
     if from.iter().any(|t| t.kind.is_comment_trivia())
         && from.iter().any(|t| t.kind == T::EndOfLineTrivia)
-        && !to.iter().any(|t| t.kind.is_comment_trivia())
     {
         if i == comma + usize::from(leading) {
             &[]
+        } else if to.iter().any(|t| t.kind.is_comment_trivia()) {
+            // Trivia on the two sides is contiguous in the arena. Move the
+            // separator, not the comments relative to one another.
+            &tree.trivia[tree.tokens[comma - 1].trailing_start as usize
+                ..tree.tokens[comma + 1].trailing_start as usize]
         } else {
             from
         }
@@ -59,7 +64,17 @@ fn layout_gap(tree: &ParseArena, i: usize, leading: bool) -> &[Trivia] {
 
 const BREAKS: [char; 5] = ['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'];
 
-fn ending(source: &str) -> &str {
+fn ending(doc: &Document) -> &str {
+    let source = doc.source();
+    // Embedded breaks survive verbatim even if earlier whitespace disappears.
+    if let Some(line) = doc
+        .arena()
+        .trivia
+        .iter()
+        .find(|t| t.kind == T::EndOfLineTrivia)
+    {
+        return line.span.text(source);
+    }
     let Some((i, ch)) = source.match_indices(BREAKS).next() else {
         return "\n";
     };
@@ -122,7 +137,7 @@ impl<'a> Writer<'a> {
         }
         Self {
             doc,
-            ending: ending(doc.source()),
+            ending: ending(doc),
             leading,
             text,
             column: 0,

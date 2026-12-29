@@ -22,14 +22,11 @@ fn space(tree: &ParseArena, i: usize, compact: bool) -> bool {
     match (prev, next) {
         (_, CommaToken | DotToken | ColonToken) | (DotToken | AtToken, _) => false,
         (OpenParenToken, CloseParenToken) | (OpenBraceToken, CloseBraceToken) => false,
-        (_, BracketedIdentifierToken)
-            if matches!(
-                prev,
-                IdentifierToken | QuotedIdentifierToken | BracketedIdentifierToken | TotalKeyword
-            ) =>
-        {
-            false
-        }
+        (TotalKeyword, BracketedIdentifierToken) => role(i - 1) == N::VisualTotalClause,
+        (
+            IdentifierToken | QuotedIdentifierToken | BracketedIdentifierToken,
+            BracketedIdentifierToken,
+        ) => false,
         (MinusToken, MinusToken) => true, // Never introduce a -- comment.
         (PlusToken | MinusToken, _) if role(i - 1) == N::PrefixUnaryExpression => false,
         (_, OpenParenToken) if role(i) == N::ArgumentList => !compact,
@@ -100,6 +97,7 @@ fn measure(doc: &Document, words: &[Word<'_>], options: FormatOptions) -> Vec<Me
 struct Position {
     indent: usize,
     br: Break,
+    trailing_comma: bool,
     // Same-precedence chains share a single continuation indent, including
     // the right-associative exponentiation case.
     continuation: Option<usize>,
@@ -133,7 +131,8 @@ pub(super) fn render(doc: &Document, options: FormatOptions, words: &[Word<'_>])
         };
         let m = measures[id.index()];
         let broken = m.width == usize::MAX
-            || m.width > options.line_width.saturating_sub(writer.column)
+            || m.width.saturating_add(usize::from(pos.trailing_comma))
+                > options.line_width.saturating_sub(writer.column)
             || (tree.nodes[id.index()].kind == N::ArgumentList
                 && trivia::gap_width(doc, i, false) == usize::MAX);
         let children = tree.children(id);
@@ -141,6 +140,15 @@ pub(super) fn render(doc: &Document, options: FormatOptions, words: &[Word<'_>])
         for (j, &part) in children.iter().enumerate().rev() {
             let mut p = Position {
                 indent: pos.indent,
+                // Carry a following separator down the right edge, e.g.
+                // Argument -> CallExpression -> ArgumentList.
+                trailing_comma: match children.get(j + 1) {
+                    None => pos.trailing_comma,
+                    Some(next) => next.token().is_some_and(|t| {
+                        tree.tokens[t.index()].kind == K::CommaToken
+                            && (!options.leading_commas || words[t.index()].joined)
+                    }),
+                },
                 ..Position::default()
             };
             match kind {
@@ -226,6 +234,23 @@ pub(super) fn render(doc: &Document, options: FormatOptions, words: &[Word<'_>])
                     p.br = Break::Line;
                 }
                 N::EvaluateStatement if j > 1 => p.br = Break::Line,
+                N::MeasureDefinition
+                | N::ColumnDefinition
+                | N::TableDefinition
+                | N::MParameterDefinition
+                | N::EntityDefinition
+                | N::DefinitionAnnotation
+                | N::FormulaDefinitionCompilationUnit
+                | N::EvaluateStatement
+                | N::LambdaExpression
+                    if j > 0
+                        && part.node().is_some_and(|n| {
+                            tree.nodes[n.index()].kind == N::VariableExpression
+                        }) =>
+                {
+                    p.indent += 1;
+                    p.br = Break::Line;
+                }
                 _ => {}
             }
             stack.push((part, p));
