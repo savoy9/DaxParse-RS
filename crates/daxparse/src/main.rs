@@ -1,6 +1,7 @@
 mod args;
 mod input;
 mod render;
+mod selection;
 
 use args::{Format, Options};
 use dax_core::{Document, ParseOptions};

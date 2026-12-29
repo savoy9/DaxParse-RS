@@ -1,4 +1,5 @@
 use crate::input::Input;
+use crate::selection::Selection;
 use dax_core::SourceKind::{self, *};
 use lexopt::prelude::*;
 use serde::Serialize;
@@ -28,6 +29,10 @@ pub enum Command {
     Tokens,
     Tree,
     Refs,
+    Analyze,
+    Fingerprint,
+    Literals,
+    Template,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,6 +60,7 @@ impl Unit {
 
 pub struct Options {
     pub command: Command,
+    pub selection: Selection,
     pub kind: SourceKind,
     pub unit: Unit,
     pub format: Format,
@@ -71,12 +77,16 @@ pub fn help(out: &mut impl Write) -> io::Result<()> {
     writeln!(
         out,
         "\
-Usage: daxparse [check|tokens|tree|refs] [OPTIONS] [PATH | GLOB | -]...
+Usage: daxparse [COMMAND] [OPTIONS] [PATH | GLOB | -]...
 
   daxparse check -e 'SUM(Sales[Amount])'       Validate (default)
   daxparse tokens --query -e 'EVALUATE Sales'  Inspect parsed tokens
   daxparse tree --full -e '1 /*note*/ + 2'     Inspect syntax and trivia
   daxparse refs --json -e 'VAR x = [A] RETURN x'
+  daxparse analyze --select metrics,dependencies,l2 -e 'VAR x = 1 RETURN x'
+  daxparse fingerprint --level l2 --canonical --json -e '1 + 2'
+  daxparse literals -e 'ROW(\"Name\", 42)'
+  daxparse template -e 'ROW(\"Name\", @P0 + 42)'
 
   -e TEXT                Inline DAX; repeat or mix with paths and - for stdin
   --recursive            Traverse directories for .dax files; honor .gitignore
@@ -86,6 +96,9 @@ Usage: daxparse [check|tokens|tree|refs] [OPTIONS] [PATH | GLOB | -]...
   --format FORMAT        human (default), json (--json) or jsonl
   --include-source       Include decoded source in machine results
   --full                 Include exact tokens and trivia in the human tree
+  --select LIST          Analyze only these comma-separated groups/fields (repeatable)
+  --level l1|l2|both     Fingerprint normalized or parameterized syntax (default both)
+  --canonical            Also emit Base64 canonical bytes for selected levels
   --quiet                Human check status only; still report operational errors
   --deny-warnings        Fail on warnings without changing severity
   --output PATH          Atomically install results instead of writing stdout
@@ -99,7 +112,8 @@ Kinds: {}",
             .map(|k| format!("{k:?}"))
             .collect::<Vec<_>>()
             .join(", ")
-    )
+    )?;
+    crate::selection::help(out)
 }
 
 pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
@@ -110,6 +124,9 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
     let mut unit = None;
     let mut recursive = false;
     let mut full = false;
+    let mut selectors = Vec::new();
+    let mut level = None;
+    let mut canonical = false;
     let mut include_source = false;
     let mut deny_warnings = false;
     let mut quiet = false;
@@ -131,6 +148,9 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
             }
             Long("recursive") => recursive = true,
             Long("full") => full = true,
+            Long("select") => selectors.push(parser.value()?.string()?),
+            Long("level") if level.is_none() => level = Some(parser.value()?.string()?),
+            Long("canonical") => canonical = true,
             Long("quiet") => quiet = true,
             Long("include-source") => include_source = true,
             Long("deny-warnings") => deny_warnings = true,
@@ -168,6 +188,10 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
                         Some("tokens") => Some(Command::Tokens),
                         Some("tree") => Some(Command::Tree),
                         Some("refs") => Some(Command::Refs),
+                        Some("analyze") => Some(Command::Analyze),
+                        Some("fingerprint") => Some(Command::Fingerprint),
+                        Some("literals") => Some(Command::Literals),
+                        Some("template") => Some(Command::Template),
                         Some("check") => Some(Command::Check),
                         _ => None,
                     };
@@ -189,6 +213,7 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
         }
     }
     let command = command.unwrap_or(Command::Check);
+    let selection = Selection::new(command, &selectors, level.as_deref(), canonical)?;
     let format = format.unwrap_or(Format::Human);
     if overwrite && output.is_none() {
         return Err("--overwrite requires --output".into());
@@ -211,6 +236,7 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
     Ok(Some((
         Options {
             command,
+            selection,
             kind: kind.unwrap_or(Expression),
             unit: unit.unwrap_or(Unit::Utf16),
             format,

@@ -6,7 +6,10 @@ use dax_core::{
 };
 use serde::Serialize;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::io::{self, Write};
+
+mod products;
 
 pub const SCHEMA_VERSION: u8 = 1;
 
@@ -24,14 +27,19 @@ impl std::fmt::Display for Span {
 
 struct View<'a> {
     arena: &'a ParseArena,
-    lines: LineIndex<'a>,
+    source: &'a str,
+    lines: OnceCell<LineIndex<'a>>,
     unit: Unit,
 }
 
 impl View<'_> {
+    fn lines(&self) -> &LineIndex<'_> {
+        self.lines.get_or_init(|| LineIndex::new(self.source))
+    }
+
     fn span(&self, span: TextSpan) -> Span {
         let (start, length) = match self.unit {
-            Unit::Utf16 => self.lines.mapper().span_to_utf16(span).unwrap(),
+            Unit::Utf16 => self.lines().mapper().span_to_utf16(span).unwrap(),
             Unit::Utf8 => (span.start, span.length),
         };
         Span {
@@ -44,8 +52,8 @@ impl View<'_> {
         self.arena
             .diagnostics()
             .map(|d| {
-                let (start, length) = self.lines.mapper().span_to_utf16(d.span).unwrap();
-                let loc = dax_diagnostics::locate(&self.lines, start, length, false).unwrap();
+                let (start, length) = self.lines().mapper().span_to_utf16(d.span).unwrap();
+                let loc = dax_diagnostics::locate(self.lines(), start, length, false).unwrap();
                 Diagnostic {
                     code: d.code.as_str(),
                     severity: format!("{:?}", d.severity),
@@ -62,7 +70,7 @@ impl View<'_> {
 
     fn references(&self) -> Vec<Reference<'_>> {
         self.arena
-            .references(self.lines.source())
+            .references(self.source)
             .map(|r| {
                 let binding = match r.kind {
                     ReferenceKind::Variable if r.declaration.is_some() => "local",
@@ -205,7 +213,7 @@ impl View<'_> {
             "",
             t.kind,
             self.span(t.span),
-            serde_json::to_string(t.span.text(self.lines.source()))?
+            serde_json::to_string(t.span.text(self.source))?
         )
     }
 
@@ -218,7 +226,7 @@ impl View<'_> {
             t.kind,
             t.state,
             self.span(t.span),
-            serde_json::to_string(t.span.text(self.lines.source()))?
+            serde_json::to_string(t.span.text(self.source))?
         )
     }
 }
@@ -296,7 +304,8 @@ struct Row<'a> {
     offset_unit: Unit,
     status: &'static str,
     valid: bool,
-    diagnostics: Vec<Diagnostic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diagnostics: Option<Vec<Diagnostic>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -305,6 +314,8 @@ struct Row<'a> {
     tree: Option<Tree>,
     #[serde(skip_serializing_if = "Option::is_none")]
     refs: Option<Vec<Reference<'a>>>,
+    #[serde(flatten)]
+    products: products::Fields,
 }
 
 pub fn document(
@@ -314,13 +325,15 @@ pub fn document(
     out: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<bool> {
-    let status = match Analysis::new(doc) {
+    let analysis = Analysis::new(doc);
+    let status = match &analysis {
         Ok(_) => "valid",
         Err(InputError::Empty) => "empty",
         Err(InputError::Invalid(_)) => "invalid",
     };
     let valid = status == "valid";
-    let failed = (options.command == Command::Check && !valid)
+    let selection = &options.selection;
+    let mut failed = ((options.command == Command::Check || selection.strict()) && !valid)
         || (options.deny_warnings
             && doc
                 .diagnostics()
@@ -331,10 +344,13 @@ pub fn document(
     }
     let view = View {
         arena: doc.arena(),
-        lines: LineIndex::new(doc.source()),
+        source: doc.source(),
+        lines: OnceCell::new(),
         unit: options.unit,
     };
-    let diagnostics = view.diagnostics();
+    let diagnostics = selection.diagnostics.then(|| view.diagnostics());
+    let products = products::collect(selection, &view, &analysis);
+    failed |= products.contains_key("fingerprintError");
     if options.format != Format::Human {
         let row = Row {
             schema_version: SCHEMA_VERSION,
@@ -348,7 +364,8 @@ pub fn document(
             source: options.include_source.then_some(doc.source()),
             tokens: (options.command == Command::Tokens).then(|| view.tokens(false)),
             tree: (options.command == Command::Tree).then(|| view.tree()),
-            refs: (options.command == Command::Refs).then(|| view.references()),
+            refs: selection.refs.then(|| view.references()),
+            products,
         };
         serde_json::to_writer(&mut *out, &row)?;
         if options.format == Format::Jsonl {
@@ -357,7 +374,7 @@ pub fn document(
         return Ok(failed);
     }
     let unit = options.unit.label();
-    for d in diagnostics {
+    for d in diagnostics.into_iter().flatten() {
         writeln!(
             errors,
             "{name}:{}:{}: {} {}: {} ({unit} {})",
@@ -366,7 +383,6 @@ pub fn document(
     }
     writeln!(out, "{name}: {status} ({:?}, {unit})", options.kind)?;
     match options.command {
-        Command::Check => {}
         Command::Tree => view.human_tree(out, options.full)?,
         Command::Tokens => {
             for id in doc
@@ -376,7 +392,7 @@ pub fn document(
                 view.human_token(out, id, 0)?;
             }
         }
-        Command::Refs => {
+        _ if selection.refs => {
             for r in view.references() {
                 write!(out, "{} {} {} ", r.span, r.kind, r.binding)?;
                 if let Some(qualifier) = r.qualifier {
@@ -389,6 +405,8 @@ pub fn document(
                 writeln!(out)?;
             }
         }
+        _ => {}
     }
+    products::human(products, name, out, errors)?;
     Ok(failed)
 }

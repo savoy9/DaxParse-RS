@@ -2,12 +2,27 @@
 param([Parameter(Mandatory)] [string] $Binary)
 $ErrorActionPreference = 'Stop'
 $schema = Join-Path $PSScriptRoot '../../../docs/schemas/daxparse-v1.schema.json'
-foreach ($command in 'check', 'tokens', 'tree', 'refs') {
+foreach ($command in 'check', 'tokens', 'tree', 'refs', 'analyze', 'fingerprint', 'literals', 'template') {
     foreach ($format in 'json', 'jsonl') {
-        $lines = @(& $Binary $command --format $format --include-source -e 'VAR x = [A] RETURN x + T[Z]' -e '1 2' -e '/*😀*/')
-        $expected = if ($command -eq 'check') { 1 } else { 0 }
+        $lines = @(& $Binary $command --format $format --include-source -e 'VAR x = [A] RETURN x + T[Z] + 42' -e '1 2' -e '/*😀*/')
+        $expected = if ($command -in 'tokens', 'tree', 'refs') { 0 } else { 1 }
         if ($LASTEXITCODE -ne $expected -or $lines.Count -ne $(if ($format -eq 'json') { 1 } else { 3 })) {
             throw "Unexpected $command $format result"
+        }
+        $selected = & $Binary analyze --format jsonl --select metrics,dependencies,fingerprint,l1_canonical,literals,template -e 'VAR x=1 RETURN ROW("😀", x+2)'
+        if ($LASTEXITCODE -ne 0 -or !(Test-Json -Json $selected -SchemaFile $schema)) {
+            throw 'Invalid selected analysis'
+        }
+        foreach ($bad in @(
+            ($selected -replace '"l1":"[0-9a-f]+"', '"l1":"NOT_HEX"')
+            ($selected -replace '"l1_canonical":"[^"]+"', '"l1_canonical":"!"')
+            ($selected.Replace('"placeholders":', '"missing":'))
+            ($selected.Replace('"slot":null', '"slot":0'))
+            ($selected.Replace('"valid":true', '"valid":false').Replace('"status":"valid"', '"status":"invalid"'))
+        )) {
+            if (Test-Json -Json $bad -SchemaFile $schema -ErrorAction SilentlyContinue) {
+                throw "Schema accepted malformed analysis: $bad"
+            }
         }
         foreach ($line in $lines) {
             if (!(Test-Json -Json $line -SchemaFile $schema)) { throw "Invalid $command $format" }

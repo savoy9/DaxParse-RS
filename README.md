@@ -6,7 +6,7 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 
 | Module | Use |
 |---|---|
-| [`daxparse`](docs/cli.md) | Source-build CLI: validate DAX or inspect tokens, the syntax tree and reference occurrences |
+| [`daxparse`](docs/cli.md) | Source-build CLI: validate DAX, inspect syntax and references, analyze dependencies, or extract fingerprints, literals and templates |
 | [`dax-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
 | [`dax-analysis`](docs/analysis.md) | Optional, revision-bound local uses, dependency families and structural metrics (v0.3.0 Git tag, not the core archive); [workload fingerprints](docs/analysis.md#structural-fingerprints) require a build of main |
 | [`dax-editor`](docs/editor.md) | Optional caret context, grammar, local navigation, recovery explanations and verified edit proposals (v0.3.0 Git tag, not the core archive) |

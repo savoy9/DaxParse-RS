@@ -193,19 +193,7 @@ pub fn reference_kind(kind: ReferenceKind) -> &'static str {
     }
 }
 
-pub fn metric_fields(m: dax_analysis::Metrics) -> [(&'static str, u32); 9] {
-    [
-        ("calls", m.calls),
-        ("max_call_depth", m.max_call_depth),
-        ("max_expression_depth", m.max_expression_depth),
-        ("argument_slots", m.argument_slots),
-        ("supplied", m.supplied),
-        ("omitted", m.omitted),
-        ("references", m.references),
-        ("variables", m.variables),
-        ("max_scope_depth", m.max_scope_depth),
-    ]
-}
+pub use dax_analysis::bindings::metric_fields;
 
 pub fn references<'a, 'src: 'a>(
     arena: &'a mut ParseArena,

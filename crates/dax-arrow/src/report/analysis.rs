@@ -4,7 +4,7 @@ use super::*;
 use arrow_array::builder::{BinaryBuilder, FixedSizeBinaryBuilder, ListBuilder};
 use dax_analysis::{
     InputError,
-    bindings::{Cache, FingerprintFields, check},
+    bindings::{Cache, DEPENDENCY_FIELDS, FingerprintFields, check},
 };
 
 /// Ordered, validated analysis fields. Derived columns cannot be selected directly.
@@ -30,18 +30,10 @@ impl Selection {
                 fingerprints = true;
                 continue;
             }
-            if !matches!(
-                name.as_str(),
-                "outputs"
-                    | "declarations"
-                    | "occurrences"
-                    | "edges"
-                    | "cycles"
-                    | "reachable"
-                    | "max_chain"
-            ) && !metric_fields(Default::default())
-                .iter()
-                .any(|(field, _)| field == name)
+            if !DEPENDENCY_FIELDS.contains(&name.as_str())
+                && !metric_fields(Default::default())
+                    .iter()
+                    .any(|(field, _)| field == name)
             {
                 return Err(format!("unknown analysis field: {name}"));
             }
