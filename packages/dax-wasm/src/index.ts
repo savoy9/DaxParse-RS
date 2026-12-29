@@ -20,6 +20,13 @@ export interface ParseOptions {
     allowLeadingEquals?: boolean;
     maxDepth?: number;
 }
+export interface FormatOptions {
+    lineWidth?: number;
+    compactParentheses?: boolean;
+    leadingCommas?: boolean;
+    /** Preferred spellings, not a catalog used to validate calls. */
+    knownFunctions?: readonly string[];
+}
 /** Zero-based UTF-16 code units in the original buffer. */
 export interface Span { start: number; length: number }
 export interface TextEdit extends Span { replacement: string }
@@ -416,6 +423,38 @@ export class DaxDocument {
         }
     }
     render(): string { return this.#source ??= this.#doc.render(); }
+    /** Return checked DAX without changing this revision or its live views. */
+    format(options: FormatOptions = {}): string {
+        const revision = this.revision;
+        if (!options || typeof options !== 'object' || Array.isArray(options)) {
+            throw coded(new TypeError('Expected formatting options'), 'InvalidOptions');
+        }
+        const { lineWidth = 100, compactParentheses = false, leadingCommas = false, knownFunctions = [] } = options;
+        if (!Number.isInteger(lineWidth) || lineWidth < 0 || lineWidth > 0xffffffff) {
+            throw coded(new RangeError('Expected an unsigned 32-bit line width'), 'InvalidOptions');
+        }
+        if (typeof compactParentheses !== 'boolean' || typeof leadingCommas !== 'boolean') {
+            throw coded(new TypeError('Expected boolean formatting switches'), 'InvalidOptions');
+        }
+        if (!Array.isArray(knownFunctions)) {
+            throw coded(new TypeError('Expected an array of function names'), 'InvalidInput');
+        }
+        const names = Array.from(knownFunctions, text);
+        if (revision !== this.revision) throw coded(new Error('Stale document'), 'StaleRevision');
+        try {
+            return this.#doc.format(lineWidth, compactParentheses, leadingCommas, names);
+        } catch (error) {
+            if (error === 'SyntaxRejected') {
+                throw Object.assign(new SyntaxError('DAX contains syntax errors'), {
+                    code: error, diagnostics: this.diagnostics(),
+                });
+            }
+            if (error === 'FormatValidationFailed') {
+                throw coded(new Error('Formatted DAX failed round-trip validation'), error);
+            }
+            throw error;
+        }
+    }
     valid(): boolean { return this.#doc.valid(); }
     diagnostics(): Diagnostic[] { return diagnostics(reply(this.#doc.diagnostics()), header); }
     references(): Reference[] { return readReferences(this.#doc); }
@@ -1423,6 +1462,13 @@ const constructors = new Map<string, typeof LiveNode>([
 type NamedKind = 'Name' | 'ReferenceUse' | 'CallExpression' | 'IdentifierName' | 'QuotedName' | 'BracketedName' | 'QualifiedName' | 'DottedName' | 'VariableDeclaration' | 'QueryVariableDefinition' | 'Parameter' | 'MeasureDefinition' | 'FunctionDefinition' | 'DefinitionAnnotation' | 'ColumnDefinition' | 'TableDefinition' | 'MParameterDefinition' | 'EntityDefinition';
 const namedKinds = new Set<string>(['Name', 'ReferenceUse', 'CallExpression', 'IdentifierName', 'QuotedName', 'BracketedName', 'QualifiedName', 'DottedName', 'VariableDeclaration', 'QueryVariableDefinition', 'Parameter', 'MeasureDefinition', 'FunctionDefinition', 'DefinitionAnnotation', 'ColumnDefinition', 'TableDefinition', 'MParameterDefinition', 'EntityDefinition']);
 // END generated syntax
+
+/** Format a whole source locally, releasing the temporary document even on refusal. */
+export function format(source: string, options: ParseOptions & FormatOptions = {}): string {
+    const doc = new DaxDocument(source, options);
+    try { return doc.format(options); }
+    finally { doc.free(); }
+}
 
 export function parse(source: string, options?: ParseOptions): ParseResult {
     const w = reply(wasm.parse(...parseArgs(source, options)));

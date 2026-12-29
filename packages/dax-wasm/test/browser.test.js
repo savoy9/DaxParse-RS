@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { init, validate } from '../dist/index.js';
+import { format, init, validate } from '../dist/index.js';
 
 test('browser entry accepts bundled bytes and can retry after failed initialization', async () => {
     assert.throws(() => validate('1'), /init/);
@@ -9,4 +9,5 @@ test('browser entry accepts bundled bytes and can retry after failed initializat
     const bytes = await readFile(new URL(import.meta.resolve('@daxparse/wasm/wasm')));
     await init(bytes);
     assert.equal(validate('SUM([Price])'), true);
+    assert.equal(format('sum([Price])', {knownFunctions: ['SUM']}), 'SUM ( [Price] )');
 });
