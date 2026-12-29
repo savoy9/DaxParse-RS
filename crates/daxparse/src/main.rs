@@ -71,7 +71,8 @@ fn process(
         return batch::process(options, inputs, files, &mut out, errors);
     }
     let mut status = 0;
-    let mut first = true;
+    let mut single = None;
+    let mut multiple = false;
     let parse = ParseOptions {
         source_kind: options.kind,
         ..Default::default()
@@ -83,6 +84,21 @@ fn process(
             render::SCHEMA_VERSION
         )?;
     }
+    let mut first = true;
+    let mut emit = |name: &str, text: String, errors: &mut dyn Write| {
+        let doc = match Document::parse(text, parse) {
+            Ok(doc) => doc,
+            Err(error) => {
+                writeln!(errors, "{name}: {error}")?;
+                return Ok(5);
+            }
+        };
+        if options.format == Format::Json && !first {
+            write!(out, ",")?;
+        }
+        first = false;
+        render::document(options, name, doc, &mut out, errors)
+    };
     for input in inputs {
         let loaded = input.and_then(|input| {
             let name = input.name();
@@ -104,21 +120,25 @@ fn process(
                 continue;
             }
         };
-        let doc = match Document::parse(text, parse) {
-            Ok(doc) => doc,
-            Err(error) => {
-                writeln!(errors, "{name}: {error}")?;
-                status = 5;
-                continue;
+        // Wait for expansion, file identity deduplication and all input errors
+        // before emitting a single-document result (especially a rewrite).
+        if options.command.single() {
+            if single.is_some() {
+                multiple = true;
+            } else {
+                single = Some((name, text));
             }
-        };
-        if options.format == Format::Json && !first {
-            write!(out, ",")?;
+            continue;
         }
-        first = false;
-        if render::document(options, &name, &doc, &mut out, errors)? {
-            status = status.max(1);
-        }
+        status = status.max(emit(&name, text, errors)?);
+    }
+    if multiple {
+        writeln!(errors, "daxparse: expected exactly one document")?;
+        status = status.max(2);
+    } else if status == 0
+        && let Some((name, text)) = single
+    {
+        status = emit(&name, text, errors)?;
     }
     if options.format == Format::Json {
         writeln!(out, "]}}")?;

@@ -2,7 +2,10 @@
 
 Build from this checkout with `cargo install --locked --path crates/daxparse`,
 or replace `daxparse` below with `cargo run --locked -p daxparse --`.
-This is the 0.4 source-build interface, not a published package.
+Use an edition 2024 Rust toolchain. This is the proposed 0.4 interface,
+not a registry package or a promise of 1.0 compatibility. The
+[v0.3.0 release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0)
+has library artifacts, **not** standalone `daxparse` binaries.
 
 ```sh
 daxparse -e 'SUM(Sales[Amount])'
@@ -14,6 +17,10 @@ daxparse analyze --select metrics,dependencies,l2 -e 'VAR x = 1 RETURN x'
 daxparse fingerprint --level l2 --canonical --json -e '1 + 2'
 daxparse literals -e 'ROW("Name", 42)'
 daxparse template --json -e 'ROW("Name", @P0 + 42)'
+daxparse context --at 1:6 -e 'F(1, '
+daxparse explain --diagnostic 0 -e 'F(1'
+daxparse fix --diagnostic 0 -e 'F(1'
+daxparse rename --offset 4 --to amount -e 'VAR x=1 RETURN x'
 echo '1 +' | daxparse check --quiet
 ```
 
@@ -49,6 +56,100 @@ decoded. Spans are zero-based `[start, end)` in UTF-16 code units by
 default. `--offset-unit utf8` selects bytes **in decoded UTF-8**, not
 positions in the original file encoding. Diagnostic line and column
 numbers are always one-based with UTF-16 columns; CRLF is one break.
+
+## Interactive assistance
+
+These four commands demonstrate [application editor APIs](editor.md) on
+**one** decoded document, not a batch. They use the same input expansion
+and alias checks as `check`. No model, in-place updates, arbitrary edits,
+diffs or bulk fixes. For a live buffer keep a library document instead.
+
+```sh
+# Navigate a proven use even before the call is complete.
+daxparse context --at 1:18 --json -e 'VAR x=1 RETURN F(x, '
+daxparse context --offset 20 -e 'VAR x=1 RETURN F(x, '
+# Read all diagnostics, then select the missing closer, not the missing argument.
+daxparse explain -e 'F(1,'
+daxparse explain --diagnostic 1 --json -e 'F(1,'
+daxparse fix --diagnostic 1 -e 'F(1,'
+# Use a local parameter, not an external @parameter.
+daxparse rename --kind UdfBody --offset 6 --to arg -e '(x, y=x) => x+y'
+```
+
+`context` and `rename` take exactly one cursor. `--at LINE:COLUMN` uses
+one-based UTF-16 columns even with `--offset-unit utf8`. `--offset N`
+counts from zero in the selected unit. EOF is a valid gap. Out-of-range
+positions and positions splitting a scalar are usage errors, never rounded.
+`context` includes neighbors (left, right), calls (innermost first, zero-based
+argument positions), prefix expectations, visible declarations, definition
+and references. Read confidence per fact: `Partial` can help while typing;
+`Unavailable` is not a proven empty list. Spans refer to the input, so
+`--include-source` lets a consumer display the corresponding spellings.
+
+`diagnostics[].index` is the zero-based ordinal in this input's raw report,
+also printed with human diagnostics. `explain` adds `explanations` for all
+indices or just `--diagnostic N`, without filtering or renumbering the
+raw report. `observed` and `related` locate recovery evidence; `grouped`
+links other indices, not additional edits. `suggestion` is display text
+only when the library verified a correction, otherwise null. Use the
+same input, kind and index for `fix --diagnostic N`. An absent index is a
+usage error. One correction may expose more diagnostics; validate again.
+
+`rename --to NAME` accepts only a local VAR or lambda parameter at the
+declaration or a resolved use. Capture, duplicates, bad identifiers,
+invalid syntax and model references are refused. `fix` and `rename`
+write only the verified DAX to stdout by default (UTF-8, no encoding BOM).
+Comments, whitespace, CRLF and the presence or absence of a final newline
+are preserved outside changed spellings. Never redirect onto the input:
+the shell can truncate it before `daxparse` starts. Use `--output` for
+another path instead.
+
+With `--json` or `--format jsonl`, `status`, `valid`, `diagnostics` and
+optional `source` describe the **input**. `fix` also reports the selected
+`diagnostic`. Success adds `rewritten` (the requested output, even without
+`--include-source`). A refusal returns 4 with no human stdout, or a machine
+result with `rewritten: null` and `refusal` containing `reason` and `span`.
+Refusal never installs a named output, even with `--overwrite`.
+
+### Cookbook: shell, CI and applications
+
+With `daxparse` on PATH, run in Bash from a scratch directory. `pipefail`
+keeps a refused operation from being masked by a later stage.
+
+```sh
+set -eo pipefail
+printf 'VAR x=1\r\nF(x)' | daxparse fix --diagnostic 0 |
+  daxparse rename --offset 4 --to amount | daxparse check --json --include-source
+
+# CI: fail the step on errors, warnings or unmatched inputs.
+mkdir measures
+printf '%s\n' 'SUM(Sales[Amount])' > measures/revenue.dax
+daxparse check --kind Measure --recursive --deny-warnings --quiet measures
+
+# Keep row identity through a typed IPC stream, without grouping rows.
+printf '%s\n' '{"id":1,"dax":"F(1)"}' '{"id":2,"dax":"F("}' '{"id":3,"dax":null}' |
+  daxparse analyze --input-format jsonl --select calls --keep id,dax --format arrow |
+  daxparse analyze --input-format arrow --select calls,l2 --keep id --format jsonl
+```
+
+The first pipeline returns `VAR amount=1\r\nRETURN F(amount)` in `source`.
+The CI command is silent on success. The batch returns `valid`, `invalid`
+and `null` rows in order; see [batch contracts](#batch-pipelines) and the
+[PyArrow recipe](../examples/cookbook/README.md#arrow-and-pyspark-keep-nulls-separate-from-errors).
+
+For the same interactive workflow in an application, run these examples
+from the repository root. Each inspects `F(1, `, navigates a local use,
+explains and repairs the missing `RETURN`, then reacquires the cursor to
+rename `x` to `amount`. A separate **library-only** transaction replaces
+both numbers in `1 /*keep*/ + 2` using original coordinates. Rust uses
+bytes; Python and TypeScript use UTF-16 code units. Inspect proposals
+before accepting them in an application and discard stale cursors.
+
+| Example | Run |
+| --- | --- |
+| [Rust](../crates/dax-editor/examples/editor.rs) | `cargo run --locked -p dax-editor --example editor` |
+| [Python](../examples/editor.py) | `python examples/editor.py` with the [installed wheel](../examples/cookbook/README.md#python-names-and-comment-preserving-edits) |
+| [TypeScript](../packages/dax-wasm/examples/editor.ts) | After the [WASM build](../packages/dax-wasm/README.md#build-and-measure), `node --experimental-strip-types packages/dax-wasm/examples/editor.ts` (Node 22.12+) |
 
 ## Select analysis products
 
@@ -171,6 +272,7 @@ be partial on stream failure.
 | 1 | `check` rejected input, a requested strict product was blocked, or `--deny-warnings` encountered a warning |
 | 2 | Usage or option error |
 | 3 | I/O, unmatched paths or decoding error |
+| 4 | Library refused a correction or rename; no transformed text |
 | 5 | Operational failure constructing a document |
 
 Independent inputs continue even after malformed globs (exit 2) or
@@ -307,6 +409,44 @@ occurrences, median of three runs, RSS sampled every 5 ms:
 1024 rows supplied four slices without the larger chunk's memory cost.
 With the same defaults, 524,288 rows reached 248,533 rows/s and 19.4 MiB
 in one run. These are workload-specific measurements, not a memory limit.
+
+### Release size, startup and output costs
+
+Run from the repository root (append `.exe` on Windows):
+
+```sh
+cargo build --locked --release -p daxparse
+uv run --no-project --with psutil==7.2.2 python crates/daxparse/tests/measure.py target/release/daxparse --costs
+```
+
+Windows x64, Ryzen 9 5950X, rustc 1.100.1, CPython 3.12: **7,990,272
+bytes** for the release executable alone. Wall time from process launch
+through exit with output discarded (one warm-up, median of 20 fresh
+processes): `--help` 38.44 ms, quiet check of `1` 38.42 ms, recovered
+`context` 38.44 ms, local `rename` 38.23 ms. These include OS process
+costs, not just parsing. Use a library for each keystroke.
+
+The [cost run](../crates/daxparse/tests/measure.py) repeats one synthetic
+VAR with two calls and six references in 65,536 JSONL rows. Four workers,
+1,024 rows per batch, stdout to a fresh temporary file, median `--stats`
+rate of three runs, maximum 5 ms RSS sample across runs. Bytes count the
+entire uncompressed result; storage and process overhead vary by host.
+
+| Selection | Output | Rows/s | RSS (MiB) | Output bytes |
+| --- | --- | ---: | ---: | ---: |
+| `calls` | IPC stream | 553,178 | 8.8 | 2,670,920 |
+| `calls` | JSONL | 387,313 | 7.3 | 10,671,258 |
+| `metrics,refs,l2,occurrences` | IPC stream | 98,725 | 17.4 | 50,251,720 |
+| `metrics,refs,l2,occurrences` | JSONL | 38,862 | 11.1 | 127,915,162 |
+
+### Distribution prerequisites
+
+Standalone GitHub Release binaries for Windows, Linux and macOS are
+intended for 0.4, not installed by the library packages. Before shipping,
+maintainers still need to choose targets and minimum runtimes, build and
+smoke-test each artifact on its target, package binaries with licenses and
+checksums, and authorize the release workflow, tag and publication. Those
+steps are separate from this source installation.
 
 ## Verify a source build
 

@@ -16,7 +16,10 @@
       "description": "Generated JSONL fields after removing passthrough and stripping --prefix.",
       "type": "object",
       "required": ["row_index"],
-      "properties": { "row_index": { "$ref": "#/$defs/index" } },
+      "properties": {
+        "row_index": { "$ref": "#/$defs/index" },
+        "command": { "not": { "$ref": "#/$defs/editorCommand" } }
+      },
       "oneOf": [
         { "$ref": "#/$defs/result" },
         {
@@ -60,7 +63,10 @@
       "properties": {
         "row_index": { "$ref": "#/$defs/index" },
         "schemaVersion": { "const": 1 },
-        "command": { "enum": ["check", "tokens", "tree", "refs", "analyze", "fingerprint", "literals", "template"] },
+        "command": { "anyOf": [
+          { "enum": ["check", "tokens", "tree", "refs", "analyze", "fingerprint", "literals", "template"] },
+          { "$ref": "#/$defs/editorCommand" }
+        ] },
         "input": { "type": "string" },
         "sourceKind": {
           "enum": [
@@ -73,6 +79,9 @@
         "status": { "enum": ["valid", "invalid", "empty"] },
         "valid": { "type": "boolean" },
         "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } },
+        "context": { "$ref": "#/$defs/context" },
+        "explanations": { "type": "array", "items": { "$ref": "#/$defs/explanation" } },
+        "diagnostic": { "$ref": "#/$defs/index" },
         "source": { "type": "string" },
         "tokens": { "$ref": "#/$defs/tokens" },
         "tree": { "$ref": "#/$defs/tree" },
@@ -87,6 +96,37 @@
         "template": ["fingerprintVersion", "placeholders"], "placeholders": ["template"]
       },
       "allOf": [
+        {
+          "if": { "properties": { "command": { "$ref": "#/$defs/editorCommand" } } },
+          "then": {
+            "properties": { "row_index": false, "diagnostics": { "items": { "required": ["index"] } } }
+          }
+        },
+        {
+          "if": { "properties": { "command": { "const": "context" } } },
+          "then": { "required": ["context"] },
+          "else": { "properties": { "context": false } }
+        },
+        {
+          "if": { "properties": { "command": { "const": "explain" } } },
+          "then": { "required": ["explanations"] },
+          "else": { "properties": { "explanations": false } }
+        },
+        {
+          "if": { "properties": { "command": { "const": "fix" } } },
+          "then": { "required": ["diagnostic"] },
+          "else": { "properties": { "diagnostic": false } }
+        },
+        {
+          "if": { "properties": { "command": { "enum": ["fix", "rename"] } } },
+          "then": {
+            "required": ["rewritten"],
+            "if": { "required": ["refusal"] },
+            "then": { "properties": { "rewritten": { "type": "null" }, "refusal": { "$ref": "#/$defs/refusal" } } },
+            "else": { "properties": { "rewritten": { "type": "string" } } }
+          },
+          "else": { "properties": { "rewritten": false, "refusal": false } }
+        },
         {
           "if": { "properties": { "status": { "const": "valid" } } },
           "then": { "properties": { "valid": { "const": true } } },
@@ -169,6 +209,84 @@
         "l2": { "$ref": "#/$defs/keyCommand" },
         "l1_canonical": { "$ref": "#/$defs/keyCommand" },
         "l2_canonical": { "$ref": "#/$defs/keyCommand" }
+      }
+    },
+    "editorCommand": { "enum": ["context", "explain", "fix", "rename"] },
+    "confidence": { "enum": ["Complete", "Partial", "Unavailable"] },
+    "optionalSpan": { "anyOf": [{ "$ref": "#/$defs/span" }, { "type": "null" }] },
+    "availability": {
+      "type": "object", "required": ["confidence"],
+      "properties": { "confidence": { "$ref": "#/$defs/confidence" } },
+      "if": { "properties": { "confidence": { "const": "Unavailable" } } },
+      "then": { "patternProperties": { "^(frames|items|spans)$": { "type": "null" } } },
+      "else": { "patternProperties": { "^(frames|items|spans)$": { "type": "array" } } }
+    },
+    "spanFact": {
+      "$ref": "#/$defs/availability", "required": ["spans"],
+      "properties": { "spans": { "items": { "$ref": "#/$defs/span" } } }
+    },
+    "expected": {
+      "$ref": "#/$defs/availability", "required": ["canTerminate", "items"],
+      "properties": {
+        "canTerminate": { "type": "boolean" },
+        "items": { "items": {
+          "type": "object", "required": ["role", "spelling"],
+          "properties": { "role": { "type": "string" }, "spelling": { "type": ["string", "null"] } }
+        } }
+      }
+    },
+    "context": {
+      "type": "object",
+      "required": ["offset", "line", "column", "neighbors", "calls", "expected", "visible", "definition", "references"],
+      "properties": {
+        "offset": { "$ref": "#/$defs/index" },
+        "line": { "$ref": "#/$defs/position" }, "column": { "$ref": "#/$defs/position" },
+        "neighbors": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": {
+            "type": ["object", "null"], "required": ["kind", "span"],
+            "properties": { "kind": { "type": "string" }, "span": { "$ref": "#/$defs/span" } }
+          }
+        },
+        "calls": {
+          "$ref": "#/$defs/availability", "required": ["frames"],
+          "properties": { "frames": { "items": {
+            "type": "object", "required": ["callee", "position", "slot"],
+            "properties": {
+              "callee": { "$ref": "#/$defs/span" }, "position": { "$ref": "#/$defs/index" },
+              "slot": { "enum": ["Present", "Omitted", "Missing", "Recovered", null] }
+            }
+          } } }
+        },
+        "expected": { "$ref": "#/$defs/expected" },
+        "visible": { "$ref": "#/$defs/spanFact" }, "references": { "$ref": "#/$defs/spanFact" },
+        "definition": {
+          "type": "object", "required": ["confidence", "kind", "declaration"],
+          "properties": {
+            "confidence": { "$ref": "#/$defs/confidence" },
+            "kind": { "enum": ["Local", "External", "Ambiguous", "Unknown"] }
+          },
+          "if": { "properties": { "kind": { "const": "Local" } } },
+          "then": { "properties": { "declaration": { "$ref": "#/$defs/span" } } },
+          "else": { "properties": { "declaration": { "type": "null" } } }
+        }
+      }
+    },
+    "explanation": {
+      "type": "object", "required": ["index", "hint", "observed", "related", "grouped", "expected", "suggestion"],
+      "properties": {
+        "index": { "$ref": "#/$defs/index" }, "hint": { "type": "string" },
+        "observed": { "$ref": "#/$defs/span" }, "related": { "$ref": "#/$defs/optionalSpan" },
+        "grouped": { "type": "array", "items": { "$ref": "#/$defs/index" } },
+        "expected": { "$ref": "#/$defs/expected" }, "suggestion": { "type": ["string", "null"] }
+      }
+    },
+    "refusal": {
+      "type": "object", "required": ["reason", "span"],
+      "properties": {
+        "reason": { "enum": ["Unsupported", "AmbiguousPlacement", "Unverified", "InvalidDocument",
+                             "InvalidIdentifier", "NotLocal", "Duplicate", "Capture", "AmbiguousBinding"] },
+        "span": { "$ref": "#/$defs/span" }
       }
     },
     "keyCommand": { "properties": { "command": { "enum": ["fingerprint", "analyze"] } } },
@@ -263,6 +381,7 @@
       "type": "object",
       "required": ["code", "severity", "message", "span", "line", "column", "endLine", "endColumn"],
       "properties": {
+        "index": { "$ref": "#/$defs/index" },
         "code": { "type": "string" },
         "severity": { "enum": ["Error", "Warning", "Info", "Hidden"] },
         "message": { "type": "string" },

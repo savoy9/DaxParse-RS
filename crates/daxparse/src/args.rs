@@ -40,6 +40,46 @@ pub enum Command {
     Fingerprint,
     Literals,
     Template,
+    Context,
+    Explain,
+    Fix,
+    Rename,
+}
+
+impl Command {
+    pub fn single(self) -> bool {
+        matches!(
+            self,
+            Self::Context | Self::Explain | Self::Fix | Self::Rename
+        )
+    }
+}
+
+pub enum Position {
+    Line(u32, u32),
+    Offset(u32),
+}
+
+#[derive(Default)]
+pub struct EditorArgs {
+    pub position: Option<Position>,
+    pub diagnostic: Option<usize>,
+    pub to: Option<String>,
+}
+
+impl EditorArgs {
+    fn validate(&self, command: Command) -> Result<(), lexopt::Error> {
+        if matches!(command, Command::Context | Command::Rename) != self.position.is_some() {
+            return Err("context and rename require exactly one of --at or --offset; other commands accept neither".into());
+        }
+        if (command == Command::Rename) != self.to.is_some() {
+            return Err("--to is required for rename only".into());
+        }
+        if command != Command::Explain && (command == Command::Fix) != self.diagnostic.is_some() {
+            return Err("--diagnostic is required for fix and optional for explain only".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -119,6 +159,7 @@ impl Unit {
 
 pub struct Options {
     pub batch: Batch,
+    pub editor: EditorArgs,
     pub command: Command,
     pub selection: Selection,
     pub kind: SourceKind,
@@ -147,6 +188,10 @@ Usage: daxparse [COMMAND] [OPTIONS] [PATH | GLOB | -]...
   daxparse fingerprint --level l2 --canonical --json -e '1 + 2'
   daxparse literals -e 'ROW(\"Name\", 42)'
   daxparse template -e 'ROW(\"Name\", @P0 + 42)'
+  daxparse context --at 1:6 -e 'F(1, '
+  daxparse explain -e 'F(1'
+  daxparse fix --diagnostic 0 -e 'F(1'
+  daxparse rename --offset 4 --to amount -e 'VAR x=1 RETURN x'
   daxparse analyze --input-format jsonl --keep id --format arrow rows.jsonl
   daxparse check --input-format arrow --format jsonl --stats -
   daxparse fingerprint --input-format arrow-file --format arrow-file in.arrow --output out.arrow
@@ -156,6 +201,10 @@ Usage: daxparse [COMMAND] [OPTIONS] [PATH | GLOB | -]...
   --kind KIND            Source kind (default Expression); never inferred
   --query                Shorthand for --kind Query
   --offset-unit UNIT     utf16 (default) or utf8; half-open, zero-based
+  --at LINE:COLUMN       Context/rename: one-based line and UTF-16 column
+  --offset N             Instead of --at: zero-based in --offset-unit
+  --diagnostic N         Zero-based diagnostic for fix or explain (default explain all)
+  --to NAME              Rename one local VAR or parameter by declaration or use
   --format FORMAT        human (default), json (--json), jsonl, arrow or arrow-file
   --include-source       Include decoded source in machine results
   --full                 Include exact tokens and trivia in the human tree
@@ -180,6 +229,8 @@ Usage: daxparse [COMMAND] [OPTIONS] [PATH | GLOB | -]...
   -h, --help             Show this help
 
 With no inputs, read piped stdin or show help on a terminal.
+Context, explain, fix and rename require one document, never a batch.
+Fix and rename print verified DAX by default; refusal exits 4. Never edit inputs.
 Kinds: {}",
         KINDS
             .iter()
@@ -208,6 +259,7 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
     let mut overwrite = false;
     let mut inputs = Vec::new();
     let mut batch = Batch::default();
+    let mut editor = EditorArgs::default();
     let mut stdin = false;
     let mut inline = 0;
     loop {
@@ -222,6 +274,21 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
                 inputs.push(Input::Inline(inline, parser.value()?.string()?));
             }
             Long("recursive") => recursive = true,
+            Long("at") if editor.position.is_none() => {
+                let value = parser.value()?.string()?;
+                let (line, column) = value.split_once(':').ok_or("expected --at LINE:COLUMN")?;
+                editor.position = Some(Position::Line(
+                    line.parse().map_err(|_| "invalid line")?,
+                    column.parse().map_err(|_| "invalid column")?,
+                ));
+            }
+            Long("offset") if editor.position.is_none() => {
+                editor.position = Some(Position::Offset(parser.value()?.parse()?));
+            }
+            Long("diagnostic") if editor.diagnostic.is_none() => {
+                editor.diagnostic = Some(parser.value()?.parse()?);
+            }
+            Long("to") if editor.to.is_none() => editor.to = Some(parser.value()?.string()?),
             Long("full") => full = true,
             Long("select") => selectors.push(parser.value()?.string()?),
             Long("level") if level.is_none() => level = Some(parser.value()?.string()?),
@@ -288,6 +355,10 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
                         Some("fingerprint") => Some(Command::Fingerprint),
                         Some("literals") => Some(Command::Literals),
                         Some("template") => Some(Command::Template),
+                        Some("context") => Some(Command::Context),
+                        Some("explain") => Some(Command::Explain),
+                        Some("fix") => Some(Command::Fix),
+                        Some("rename") => Some(Command::Rename),
                         Some("check") => Some(Command::Check),
                         _ => None,
                     };
@@ -316,6 +387,9 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
         Format::Human
     });
     if let Some(input) = batch.input {
+        if command.single() {
+            return Err("editor commands require one document, not --input-format".into());
+        }
         if inline > 0 || !matches!(format, Format::Jsonl | Format::Arrow | Format::ArrowFile) {
             return Err(
                 "batches require files or stdin and jsonl, arrow or arrow-file output".into(),
@@ -377,9 +451,11 @@ pub fn parse() -> Result<Option<(Options, Vec<Input>)>, lexopt::Error> {
         }
         inputs.push(Input::Stdin);
     }
+    editor.validate(command)?;
     Ok(Some((
         Options {
             batch,
+            editor,
             command,
             selection,
             kind: kind.unwrap_or(Expression),

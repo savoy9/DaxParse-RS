@@ -95,6 +95,18 @@ fn explicit_kinds_help_and_usage() {
         ],
         vec!["literals", "-e", "ROW(\"Name\", 42)"],
         vec!["template", "-e", "ROW(\"Name\", @P0 + 42)"],
+        vec!["context", "--at", "1:6", "-e", "F(1, "],
+        vec!["explain", "-e", "F(1"],
+        vec!["fix", "--diagnostic", "0", "-e", "F(1"],
+        vec![
+            "rename",
+            "--offset",
+            "4",
+            "--to",
+            "amount",
+            "-e",
+            "VAR x=1 RETURN x",
+        ],
     ] {
         assert!(help.contains(&format!("daxparse {}", args[0])));
         run(&mut cli(&args), 0);
@@ -139,6 +151,300 @@ fn explicit_kinds_help_and_usage() {
     ] {
         let out = run(&mut cli(args), 2);
         assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    }
+}
+
+#[test]
+fn recovered_context_tracks_scalar_boundaries_calls_and_local_bindings() {
+    let source = "VAR x=1 /*😀*/\r\nRETURN F(x, ";
+    let bytes: Vec<_> = format!("\u{feff}{source}")
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let context = |unit, flag, pos| {
+        let out = pipe(
+            &["context", "--json", "--offset-unit", unit, flag, pos],
+            &bytes,
+            0,
+        );
+        assert!(out.stderr.is_empty());
+        let row = &results(&out)[0];
+        assert_eq!(row["status"], "invalid");
+        assert!(row.get("source").is_none());
+        assert_eq!(row["diagnostics"][1]["index"], 1);
+        row["context"].clone()
+    };
+    let c = context("utf16", "--at", "2:10");
+    assert_eq!(c, context("utf16", "--offset", "25"));
+    assert_eq!(c["definition"]["declaration"], json!({"start":4,"end":5}));
+    assert_eq!(c["visible"]["spans"], json!([{"start":4,"end":5}]));
+    assert_eq!(c["references"]["confidence"], "Partial");
+    assert_eq!(c["references"]["spans"], json!([{"start":25,"end":26}]));
+    let utf8 = context("utf8", "--offset", "27");
+    assert_eq!(utf8, context("utf8", "--at", "2:10"));
+    assert_eq!(utf8["neighbors"][1]["span"], json!({"start":27,"end":28}));
+    let end = context("utf16", "--offset", "28");
+    assert_eq!(end["calls"]["frames"][0]["position"], 1);
+    assert!(
+        end["expected"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["role"] == "Expression")
+    );
+    for (unit, flag, value) in [
+        ("utf16", "--offset", "11"),
+        ("utf8", "--offset", "11"),
+        ("utf8", "--at", "1:12"),
+        ("utf16", "--at", "0:1"),
+        ("utf16", "--at", "1:30"),
+        ("utf16", "--offset", "29"),
+    ] {
+        let out = pipe(&["context", "--offset-unit", unit, flag, value], &bytes, 2);
+        assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    }
+}
+
+#[test]
+fn explanation_indices_select_one_verified_correction_not_a_bulk_repair() {
+    let all = run(&mut cli(&["explain", "--json", "-e", "F(1,"]), 0);
+    assert!(all.stderr.is_empty());
+    let rows = &results(&all)[0]["explanations"];
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert_eq!(rows[0]["suggestion"], Value::Null);
+    assert_eq!(rows[1]["suggestion"], "Insert \")\" at utf16 4");
+    assert_eq!(rows[1]["related"], json!({"start":1,"end":2}));
+    let selected = run(
+        &mut cli(&[
+            "explain",
+            "--diagnostic",
+            "1",
+            "--format",
+            "jsonl",
+            "-e",
+            "F(1,",
+        ]),
+        0,
+    );
+    let row: Value = serde_json::from_slice(&selected.stdout).unwrap();
+    assert_eq!(row["explanations"], json!([rows[1]]));
+    assert_eq!(row["diagnostics"][1]["index"], 1);
+    assert_eq!(
+        results(&run(&mut cli(&["explain", "--json", "-e", "1"]), 0))[0]["explanations"],
+        json!([])
+    );
+    let out = run(
+        &mut cli(&["explain", "--diagnostic", "0", "-e", "VAR x=1 F(x)"]),
+        0,
+    );
+    let report = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        report.contains("diagnostic 0:")
+            && report.contains("grouped: [1]")
+            && report.contains("verified:")
+    );
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("diagnostic 0, utf16")
+    );
+    let out = run(&mut cli(&["fix", "--diagnostic", "1", "-e", "F(1,"]), 0);
+    assert_eq!(out.stdout, b"F(1,)");
+    let out = pipe(
+        &["fix", "--diagnostic", "0"],
+        "VAR x=1 // 😀\r\n  F(x,\r\n".as_bytes(),
+        0,
+    );
+    assert_eq!(out.stdout, "VAR x=1 // 😀\r\n  RETURN F(x,\r\n".as_bytes());
+}
+
+#[test]
+fn rename_by_declaration_or_use_preserves_shadowing_comments_and_newlines() {
+    let source = "/*😀*/VAR x=1\r\nRETURN (VAR x=x RETURN x)+'x'+\"x\" /*x*/\r\n";
+    let expected = "/*😀*/VAR amount=1\r\nRETURN (VAR x=amount RETURN x)+'amount'+\"x\" /*x*/\r\n";
+    for position in [["--at", "2:15"], ["--offset", "10"]] {
+        let out = run(
+            cli(&["rename", "--to", "amount", "-e", source]).args(position),
+            0,
+        );
+        assert!(out.stderr.is_empty());
+        assert_eq!(out.stdout, expected.as_bytes());
+    }
+    let out = run(
+        &mut cli(&[
+            "rename",
+            "--kind",
+            "UdfBody",
+            "--offset",
+            "6",
+            "--to",
+            "arg",
+            "--json",
+            "--include-source",
+            "-e",
+            "(x, y=x) => x+y",
+        ]),
+        0,
+    );
+    let row = &results(&out)[0];
+    assert_eq!(row["rewritten"], "(arg, y=arg) => arg+y");
+    assert_eq!(row["source"], "(x, y=x) => x+y");
+    assert!(row.get("refusal").is_none());
+}
+
+#[test]
+fn refusals_never_print_a_rewrite_or_install_output() {
+    for (args, reason) in [
+        (
+            &["fix", "--diagnostic", "0", "-e", "F(-1"][..],
+            "AmbiguousPlacement",
+        ),
+        (
+            &[
+                "rename",
+                "--to",
+                "y",
+                "--offset",
+                "4",
+                "-e",
+                "VAR x=1 RETURN (VAR y=2 RETURN x+y)",
+            ],
+            "Capture",
+        ),
+        (
+            &[
+                "rename",
+                "--to",
+                "z",
+                "--offset",
+                "4",
+                "-e",
+                "VAR x=1 RETURN x+",
+            ],
+            "InvalidDocument",
+        ),
+        (
+            &["rename", "--to", "z", "--offset", "0", "-e", "[Sales]"],
+            "NotLocal",
+        ),
+        (
+            &[
+                "rename",
+                "--to",
+                "RETURN",
+                "--offset",
+                "4",
+                "-e",
+                "VAR x=1 RETURN x",
+            ],
+            "InvalidIdentifier",
+        ),
+    ] {
+        let blocked = run(&mut cli(args), 4);
+        assert!(blocked.stdout.is_empty());
+        assert!(String::from_utf8(blocked.stderr).unwrap().contains(reason));
+        let out = run(cli(args).arg("--json"), 4);
+        assert!(out.stderr.is_empty());
+        let row = &results(&out)[0];
+        assert_eq!(row["refusal"]["reason"], reason);
+        assert_eq!(row.get("rewritten"), Some(&Value::Null));
+        assert!(row.get("source").is_none());
+    }
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("original.dax");
+    let alias = dir.path().join("alias.dax");
+    let dest = dir.path().join("result.txt");
+    fs::write(&source, "F(1").unwrap();
+    fs::hard_link(&source, &alias).unwrap();
+    let fix = ["fix", "--diagnostic", "0", "--overwrite", "--output"];
+    for path in [&source, &alias] {
+        run(cli(&fix).arg(path).arg(&source), 3);
+        assert_eq!(fs::read(path).unwrap(), b"F(1");
+    }
+    run(cli(&fix).arg(&dest).arg(&source).arg(&alias), 0);
+    assert_eq!(fs::read(&dest).unwrap(), b"F(1)");
+    fs::write(dir.path().join("another.dax"), "F(2").unwrap();
+    let multi = run(cli(&fix).current_dir(dir.path()).arg(&dest).arg("*.dax"), 2);
+    assert!(multi.stdout.is_empty());
+    run(cli(&fix).arg(&dest).args(["-e", "F(-1"]), 4);
+    run(
+        cli(&fix)
+            .arg(&dest)
+            .arg(&source)
+            .arg(dir.path().join("missing")),
+        3,
+    );
+    assert_eq!(fs::read(&dest).unwrap(), b"F(1)");
+    assert_eq!(fs::read(&source).unwrap(), b"F(1");
+}
+
+#[test]
+fn multiple_documents_do_not_mask_input_failures_in_either_order() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("bad.dax"), [0xff]).unwrap();
+    for args in [
+        [
+            "-e",
+            "F(1",
+            "-e",
+            "F(2",
+            "-e",
+            "F(3",
+            "missing.dax",
+            "bad.dax",
+        ],
+        [
+            "bad.dax",
+            "missing.dax",
+            "-e",
+            "F(1",
+            "-e",
+            "F(2",
+            "-e",
+            "F(3",
+        ],
+    ] {
+        let out = run(
+            cli(&["fix", "--diagnostic", "0"])
+                .current_dir(dir.path())
+                .args(args),
+            3,
+        );
+        assert!(out.stdout.is_empty());
+        let errors = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(errors.matches("expected exactly one document").count(), 1);
+        assert!(errors.contains("missing.dax") && errors.contains("bad.dax: invalid UTF-8"));
+    }
+}
+
+#[test]
+fn editor_commands_reject_invalid_options_and_multiple_documents() {
+    for args in [
+        &["context"][..],
+        &["context", "--at", "1:1", "--offset", "0"],
+        &["context", "--at", "1:1:1"],
+        &["context", "--offset", "0", "--diagnostic", "0"],
+        &["rename", "--offset", "0"],
+        &["rename", "--to", "x"],
+        &["fix"],
+        &["fix", "--diagnostic", "99"],
+        &["fix", "--diagnostic", "0", "--to", "x"],
+        &["explain", "--diagnostic", "2"],
+        &["explain", "--offset", "0"],
+        &["check", "--at", "1:1"],
+        &["refs", "--to", "x"],
+        &["fix", "--diagnostic", "0", "-e", "F(1"],
+    ] {
+        let out = run(cli(args).args(["-e", "F(1"]), 2);
+        assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    }
+    for args in [
+        &["context", "--offset", "0"][..],
+        &["explain"],
+        &["fix", "--diagnostic", "0"],
+        &["rename", "--offset", "0", "--to", "x"],
+    ] {
+        run(cli(args).args(["--input-format", "jsonl", "-"]), 2);
     }
 }
 

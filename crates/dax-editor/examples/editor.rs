@@ -1,5 +1,5 @@
 use dax_core::{
-    Document, TextSpan,
+    Document, Edit, TextSpan,
     syntax::{Call, Lambda, NodeView, Parentheses, RowConstructor, TableConstructor, TokenView},
 };
 use dax_editor::Editor;
@@ -92,6 +92,27 @@ fn main() -> Result<(), dax_core::DocumentError> {
         println!("{:?}", p.changes());
         p.apply(&mut doc)?;
     }
+    assert_eq!(doc.source(), "VAR amount=1\r\nRETURN F(amount)");
+
+    // Both ranges refer to the same pre-edit buffer.
+    doc.update("1 /*keep*/ + 2".into())?;
+    doc.apply_edits(&[
+        Edit::raw(
+            TextSpan {
+                start: 0,
+                length: 1,
+            },
+            "10",
+        ),
+        Edit::raw(
+            TextSpan {
+                start: 13,
+                length: 1,
+            },
+            "20",
+        ),
+    ])?;
+    assert_eq!(doc.source(), "10 /*keep*/ + 20");
     for line in include_str!("../../../fixtures/editor-structure.tsv").lines() {
         let mut fields = line.split('\t');
         doc.update(fields.next().unwrap().replace("\\r\\n", "\r\n"))?;
