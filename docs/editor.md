@@ -42,6 +42,15 @@ its whole span, not the prefix of the token. At `rev|` both interpretations
 remain available. Comments and literals suppress ordinary gap completions;
 delimited names expose a name role. No catalog or intent ranking is involved.
 
+At an expression gap `VAR|` offers a variable name or `.`; `VAR.|` offers
+the dotted segments `P` and `S`, and `VAR.P|` offers `(`. These suggestions
+do not change the diagnostics for an incomplete declaration. In `F(ROWS |`
+the name's ordinary continuations remain available alongside `COLUMNS`.
+At `F(ASC BLANKS |` only `FIRST` and `LAST` fit. To replace an existing
+placement word, ask at its start, not after its first letter. After a
+`DEFINE TABLE` shape, `EVALUATE` keeps the shape on the query; `VAR`,
+`MEASURE`, `COLUMN`, `TABLE` or `FUNCTION` continues the definition section.
+
 `visible`, `definition` and `references` take a live cursor (in Python and
 TypeScript, call them on the cursor). They return source-ordered spans, not
 reusable declaration IDs. A definition is local, external to the lexical

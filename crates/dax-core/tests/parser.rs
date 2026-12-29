@@ -103,6 +103,24 @@ fn dotted_calls_keep_segments_and_do_not_start_declarations() {
 }
 
 #[test]
+fn incomplete_variance_calls_keep_declaration_diagnostics() {
+    for source in ["VAR.", "VAR.P", "VAR.S"] {
+        let tree = parse(source, ParseOptions::default());
+        assert_eq!(
+            tree.diagnostics()
+                .map(|d| (d.code.as_str(), d.span.start, d.span.length))
+                .collect::<Vec<_>>(),
+            [
+                ("DAXP1083", 3, source.len() as u32 - 3),
+                ("DAXP1082", 3, 0),
+                ("DAXP1001", 3, 0),
+                ("DAXP1080", 3, 0),
+            ]
+        );
+    }
+}
+
+#[test]
 fn contextual_phrases_only_fill_whole_call_slots() {
     for expression in [
         "ORDERBY(T[X], ASC)",
@@ -223,6 +241,48 @@ fn visual_shape_stops_at_the_next_definition_or_statement() {
             .iter()
             .any(|n| n.kind == N::QueryVariableDefinition)
     );
+}
+
+#[test]
+fn missing_shape_operands_keep_the_marked_query_var() {
+    for op in ["1 + ", "1 ^ ", "1 IN ", "+ ", "- ", "NOT "] {
+        for depth in [1, 40] {
+            let prefix = format!(
+                "DEFINE TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP {}",
+                op.repeat(depth)
+            );
+            let src = format!("{prefix}VAR a=1 EVALUATE V");
+            let tree = query(&src);
+            assert_eq!(
+                tree.diagnostics()
+                    .map(|d| (d.code, d.span.start, d.span.length))
+                    .collect::<Vec<_>>(),
+                [(D::ExpressionExpected, prefix.len() as u32, 0)],
+                "{src}"
+            );
+            let section = tree.children(tree.root().unwrap())[0].node().unwrap();
+            let defs = tree.declarations(section).collect::<Vec<_>>();
+            assert_eq!(defs.len(), 2, "{src}");
+            assert_eq!(tree.nodes[defs[1].index()].kind, N::QueryVariableDefinition);
+            assert_eq!(tree.trimmed_span(defs[1]).text(&src), "VAR a=1");
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|n| n.kind == N::VisualShapeClause && n.parent == Some(defs[0]))
+            );
+            assert!(tree.nodes.iter().any(|n| n.kind == N::EvaluateStatement));
+
+            let control = format!("{prefix}VAR a=VAR b=1 RETURN b RETURN a VAR q=2 EVALUATE V");
+            let tree = query(&control);
+            assert!(
+                tree.diagnostics.is_empty(),
+                "{control}: {:?}",
+                tree.diagnostics
+            );
+            let section = tree.children(tree.root().unwrap())[0].node().unwrap();
+            assert_eq!(tree.declarations(section).count(), 2);
+        }
+    }
 }
 
 #[test]

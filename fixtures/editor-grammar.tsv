@@ -1,4 +1,37 @@
 Expression	VAR x = 1 | x + 2	0	VAR RETURN	Expression
+Expression	VAR|	0	VariableName .	(	256	false	Complete
+Expression	VAR.|P()	0	P S	VariableName	256	false	Complete
+Expression	VAR.P|	0	(	VariableName	256	false	Complete
+Expression	1 + vAr . s |()	0	(	.	256	false	Complete
+Expression	F(VAR|.S())	0	. VariableName	)	256	false	Complete
+Expression	F(VAR.P|)	0	-	(	1
+Expression	VAR.X|	0	-	(
+Expression	VAR x=1 VAR|	0	VariableName	.
+Query	DEFINE VAR|	0	VariableName	.
+Query	DEFINE VAR x=VAR.P|	0	(	VariableName	256	false	Complete
+Query	DEFINE TABLE V=T WITH VISUAL SHAPE DENSIFY VAR|	0	VariableName .	(	256	false	Complete
+Query	DEFINE TABLE V=T WITH VISUAL SHAPE DENSIFY 1 VAR|	0	VariableName	.
+Query	DEFINE TABLE V=T WITH VISUAL SHAPE DENSIFY "d" |EVALUATE V	0	VAR TABLE COLUMN MEASURE FUNCTION EVALUATE	ENTITY	256	false	Complete
+Query	DEFINE TABLE V=T WITH VISUAL SHAPE AXIS r GROUP [X] |	0	VAR TABLE COLUMN MEASURE FUNCTION EVALUATE DENSIFY	MPARAMETER	256	false	Complete
+Query	DEFINE VAR v=T WITH VISUAL SHAPE AXIS r |	0	EVALUATE	VAR
+Query	EVALUATE V WITH VISUAL SHAPE AXIS r |	1	EVALUATE	TABLE
+Expression	T.INV.2T|	0	. (	BracketedMember	256	false	Complete
+Query	DEFINE FUNCTION F.2T|	0	. =	(	256	false	Complete
+Expression	F(|ROWS)	0	ROWS COLUMNS ASC DESC Expression , )	BLANKS	256	false	Complete
+Expression	F(ROWS |COLUMNS)	0	COLUMNS , ) BinaryOperator (	ROWS	256	false	Complete
+Expression	F("😀", columns|	0	ROWS , ) BinaryOperator	COLUMNS	256	false	Complete
+Expression	F(ASC |	0	BLANKS , ) BinaryOperator	FIRST	256	false	Complete
+Expression	F(DESC |	0	BLANKS , ) BinaryOperator	LAST	256	false	Complete
+Expression	F(ASC BLANKS |	0	FIRST LAST	)	256	false	Complete
+Expression	F(1, desc /*x*/ blanks |FIRST)	0	FIRST LAST	,	256	false	Complete
+Expression	F(ASC BLANKS F|	0	-	FIRST	256	false	Partial
+Expression	F(ASC BLANKS FIRST|	0	, )	BinaryOperator	256	false	Complete
+Expression	F(ROWS COLUMNS|	0	, )	BinaryOperator	256	false	Complete
+Expression	F(1 + ROWS |	0	BinaryOperator	COLUMNS
+Expression	F('DESC' |	0	BinaryOperator	BLANKS
+Expression	{ROWS |	0	}	COLUMNS
+Expression	F(BLANKS |	0	, )	FIRST
+Query	EVALUATE T ORDER BY [X] ASC |	1	START	BLANKS
 Expression	T[X].|	0	BracketedVariation	Expression
 Expression	F(1|	0	) BinaryOperator	RETURN
 Expression	F(1|)	0	) BinaryOperator	^	1

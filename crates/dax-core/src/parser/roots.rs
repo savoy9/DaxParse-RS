@@ -2,6 +2,14 @@ use super::*;
 use K::*;
 use core::option::Option::None;
 
+const DEFINITION_KEYWORDS: &[K] = &[
+    MeasureKeyword,
+    ColumnKeyword,
+    TableKeyword,
+    FunctionKeyword,
+    VarKeyword,
+];
+
 // Keep a final WITH at query level. Only a shape separating definitions
 // belongs to TABLE. Ignore nested expressions and match top-level local
 // VAR blocks with RETURN; an unmatched VAR can follow a missing shape item.
@@ -181,12 +189,13 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         let root = self.mark();
         self.resync = Resync::Statement;
         self.offer(&[DefineKeyword]);
-        if self.kind() == DefineKeyword {
-            self.definitions();
-        }
+        let table_shape = self.kind() == DefineKeyword && self.definitions();
         self.offer(&[WithKeyword]);
         if self.kind() == WithKeyword {
             self.shape(false);
+            if O::ACTIVE && table_shape {
+                self.offer(DEFINITION_KEYWORDS);
+            }
         }
         let empty = self.index == self.eof;
         while self.index != self.eof {
@@ -236,9 +245,11 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         root
     }
 
-    fn definitions(&mut self) {
+    // At prefix EOF a query-level shape can still become part of a TABLE.
+    fn definitions(&mut self) -> bool {
         let section = self.mark();
         let mut resumed_after_shape = false;
+        let mut table_shape = false;
         self.defining = true;
         self.resync = Resync::Definition;
         self.eat();
@@ -304,28 +315,24 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 self.lookahead_token(EqualsToken);
             }
             self.words(recovery::ANNOTATIONS);
-            if kind == N::TableDefinition
-                && self.with_visual()
-                && let Some(offset) = next_definition(self.source, self.remaining())
-            {
-                self.shape_boundary = Some(self.index + offset);
-                self.shape(false);
-                self.shape_boundary = None;
-                resumed_after_shape = true;
+            if kind == N::TableDefinition && self.with_visual() {
+                if let Some(offset) = next_definition(self.source, self.remaining()) {
+                    self.shape_boundary = Some(self.index + offset);
+                    self.shape(false);
+                    self.shape_boundary = None;
+                    resumed_after_shape = true;
+                } else if O::ACTIVE {
+                    table_shape = true;
+                }
             }
             self.finish(mark, kind);
         }
-        self.offer(&[
-            MeasureKeyword,
-            ColumnKeyword,
-            TableKeyword,
-            FunctionKeyword,
-            VarKeyword,
-        ]);
+        self.offer(DEFINITION_KEYWORDS);
         self.words(&["MPARAMETER", "ENTITY"]);
         self.finish(section, N::DefineSection);
         self.defining = false;
         self.resync = Resync::Statement;
+        table_shape
     }
 
     fn clause(&mut self, kind: N) {
@@ -340,7 +347,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         loop {
             let item = self.mark();
-            self.clause_expression();
+            self.expression();
             if kind == N::OrderByClause {
                 self.words(&["ASC", "DESC"]);
                 if self.contextual("ASC") || self.contextual("DESC") {
@@ -371,7 +378,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                     self.visual = Visual::None;
                     self.resync = saved;
                     self.eat();
-                    self.clause_expression();
+                    self.expression();
                     self.finish_fixed::<2>(densify, N::VisualDensifyClause);
                     break;
                 }
@@ -390,13 +397,6 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.resync = saved;
     }
 
-    fn clause_expression(&mut self) {
-        if self.shape_boundary == Some(self.index) {
-            self.missing_expr();
-        } else {
-            self.expression();
-        }
-    }
     fn axis(&mut self) {
         let mark = self.mark();
         self.visual = Visual::Items;
