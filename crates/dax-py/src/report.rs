@@ -273,23 +273,33 @@ impl Document {
 
     fn format(
         &self,
+        py: Python<'_>,
+        revision: u64,
         line_width: u32,
         compact_parentheses: bool,
         leading_commas: bool,
         known_functions: Vec<String>,
     ) -> PyResult<String> {
+        self.check_revision(revision)?;
         let options = dax_format::FormatOptions {
             line_width: line_width as usize,
             compact_parentheses,
             leading_commas,
         };
         let names: Vec<_> = known_functions.iter().map(String::as_str).collect();
-        dax_format::format(&self.0, options, &names).map_err(|error| match error {
-            dax_format::FormatError::Syntax(_) => {
-                pyo3::exceptions::PySyntaxError::new_err(error.to_string())
+        match dax_format::format(&self.0, options, &names) {
+            Ok(output) => Ok(output),
+            Err(error @ dax_format::FormatError::Syntax(_)) => {
+                // Snapshot under this borrow: exception delivery can run Python that edits the document.
+                let exc = pyo3::exceptions::PySyntaxError::new_err(error.to_string());
+                exc.value(py).setattr("code", "SyntaxRejected")?;
+                exc.value(py).setattr("diagnostics", self.diagnostics())?;
+                Err(exc)
             }
-            dax_format::FormatError::Validation => DocumentError::new_err("FormatValidationFailed"),
-        })
+            Err(dax_format::FormatError::Validation) => {
+                Err(DocumentError::new_err("FormatValidationFailed"))
+            }
+        }
     }
 
     fn snapshot(&self) -> Self {

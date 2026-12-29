@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,27 @@ def test_format_keeps_views_and_original_utf16_diagnostics():
     assert doc.revision == 1 and doc.source == broken and root.text == "f(1 +"
     doc.apply_edits([(12, 0, "2)")])
     assert doc.format() == "/*😀*/ f ( 1 + 2 )"
+
+
+def test_format_snapshots_diagnostics_before_exception_delivery():
+    doc = dax.Document("/*😀*/ (x:futureHint)=>MyFunc(x+", source_kind="UdfBody")
+    original = doc.diagnostics
+
+    def update_on_refusal(frame, event, arg):
+        if (frame.f_code is dax.Document.format.__code__ and event == "exception"
+                and isinstance(arg[1], SyntaxError)):
+            doc.update("(x)=>x")
+        return update_on_refusal
+
+    previous = sys.gettrace()
+    try:
+        sys.settrace(update_on_refusal)
+        with pytest.raises(SyntaxError) as exc:
+            doc.format()
+    finally:
+        sys.settrace(previous)
+    assert doc.revision == 1 and doc.is_valid
+    assert exc.value.code == "SyntaxRejected" and exc.value.diagnostics == original
 
 
 def test_format_rejects_revision_change_while_reading_names():

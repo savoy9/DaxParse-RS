@@ -140,14 +140,8 @@ class Document:
             raise _error("InvalidOptions", "invalid formatting options")
         revision = self.revision
         names = [_source(name) for name in _items(known_functions)]
-        if self.revision != revision:
-            raise DocumentError("StaleRevision")
         try:
-            return self._handle.format(line_width, compact_parentheses, leading_commas, names)
-        except SyntaxError as error:
-            error.code = "SyntaxRejected"
-            error.diagnostics = self.diagnostics
-            raise
+            return self._handle.format(revision, line_width, compact_parentheses, leading_commas, names)
         except UnicodeError as exc:
             raise _error("InvalidInput", "unpaired surrogate") from exc
 
