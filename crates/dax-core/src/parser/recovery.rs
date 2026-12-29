@@ -7,7 +7,7 @@ const PRIMARY: u64 =
     LITERALS | IDENTIFIERS | token_set(&[DotToken, OpenParenToken, OpenBraceToken, NotKeyword]);
 const STATEMENT: u64 = token_set(&[DefineKeyword, EvaluateKeyword, OrderKeyword, StartKeyword]);
 const DEFINITION: u64 = token_set(&[MeasureKeyword, ColumnKeyword, TableKeyword, FunctionKeyword]);
-const DEFINITION_BOUNDARY: u64 =
+pub(super) const DEFINITION_BOUNDARY: u64 =
     DEFINITION | token_set(&[VarKeyword, EvaluateKeyword, DefineKeyword]);
 const PARAMETERS: u64 = token_set(&[CommaToken, CloseParenToken, LambdaArrowToken]);
 const SHAPE: u64 = token_set(&[AxisKeyword, GroupKeyword, TotalKeyword, DensifyKeyword]);

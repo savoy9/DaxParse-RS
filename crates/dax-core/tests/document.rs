@@ -20,6 +20,24 @@ fn contextual_controls_have_typed_order_without_spurious_references() {
         .collect::<Vec<_>>();
     assert_eq!(order, [(true, true), (false, false)]);
     assert_eq!(doc.references().len(), 1);
+    let doc = Document::parse(
+        "DATEADD(T[X],1,MONTH,EXTENDING,BLANKS)".into(),
+        Default::default(),
+    )
+    .unwrap();
+    assert!(doc.diagnostics().is_empty());
+    let slot = doc
+        .root()
+        .walk::<Call>()
+        .next()
+        .unwrap()
+        .arguments()
+        .get(4)
+        .unwrap();
+    assert_eq!(
+        slot.expression().unwrap().kind(),
+        dax_core::NodeKind::IdentifierName
+    );
 }
 
 #[test]

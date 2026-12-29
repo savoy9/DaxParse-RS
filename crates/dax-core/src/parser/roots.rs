@@ -5,11 +5,19 @@ use core::option::Option::None;
 // Keep a final WITH at query level. Only a shape separating definitions
 // belongs to TABLE. Ignore nested expressions and match top-level local
 // VAR blocks with RETURN; an unmatched VAR can follow a missing shape item.
-fn next_definition(tokens: &[Token]) -> Option<usize> {
+fn next_definition(source: &str, tokens: &[Token]) -> Option<usize> {
     let mut depth = 0;
     let mut blocks = 0;
     let mut pending = None;
+    let mut segment = None;
     for (i, t) in tokens.iter().enumerate().skip(2) {
+        // The lexer still sees `.2VAR` as a decimal and a keyword here.
+        if (matches!(tokens[i - 2].kind, IdentifierToken | TotalKeyword) || segment == Some(i - 2))
+            && expressions::digit_segment(source, tokens[i - 1], *t)
+        {
+            segment = Some(i);
+            continue;
+        }
         match t.kind {
             EndOfFileToken | EvaluateKeyword | DefineKeyword => break,
             OpenParenToken | OpenBraceToken => depth += 1,
@@ -231,6 +239,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
 
     fn definitions(&mut self) {
         let section = self.mark();
+        let mut resumed_after_shape = false;
         self.defining = true;
         self.resync = Resync::Definition;
         self.eat();
@@ -242,8 +251,23 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 TableKeyword => N::TableDefinition,
                 FunctionKeyword => N::FunctionDefinition,
                 VarKeyword => {
-                    self.variable_header();
-                    self.expression();
+                    if resumed_after_shape && self.peek(1).in_set(recovery::DEFINITION_BOUNDARY) {
+                        // Don't take the next definition or EVALUATE as a
+                        // missing variable's name in the resumed section.
+                        self.eat();
+                        if REFS {
+                            self.refs.as_mut().unwrap().names.push(None);
+                        }
+                        self.missing_token(
+                            IdentifierToken,
+                            Some((D::VariableNameExpected, self.insertion())),
+                        );
+                        self.expect(EqualsToken, D::VariableEqualsExpected);
+                        self.missing_expr();
+                    } else {
+                        self.variable_header();
+                        self.expression();
+                    }
                     self.finish(mark, N::QueryVariableDefinition);
                     continue;
                 }
@@ -280,9 +304,10 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             self.words(recovery::ANNOTATIONS);
             if kind == N::TableDefinition
                 && self.with_visual()
-                && let Some(offset) = next_definition(self.remaining())
+                && let Some(offset) = next_definition(self.source, self.remaining())
             {
                 self.shape(false, Some(self.index + offset));
+                resumed_after_shape = true;
             }
             self.finish(mark, kind);
         }

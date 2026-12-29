@@ -29,6 +29,43 @@ pub(super) struct List {
 
 use Frame::*;
 
+pub(super) fn digit_segment(source: &str, number: Token, suffix: Token) -> bool {
+    number.kind == DecimalLiteralToken
+        && number.span.text(source).starts_with('.')
+        && (suffix.kind == IdentifierToken || suffix.kind.is_keyword())
+        && number.span.end() == suffix.span.start
+        && suffix.span.end() - (number.span.start + 1) <= crate::MAX_CANDIDATE_LENGTH
+}
+
+// The first two tokens are bare words. Only a whole call slot can be
+// a control; a lone ROWS or ASC remains an ordinary expression.
+#[cold]
+fn argument_phrase(source: &str, tokens: &[Token]) -> Option<(N, usize)> {
+    let first = tokens[0].span.text(source);
+    let next = tokens[1].span.text(source);
+    let phrase = if (first.eq_ignore_ascii_case("ROWS") && next.eq_ignore_ascii_case("COLUMNS"))
+        || (first.eq_ignore_ascii_case("COLUMNS") && next.eq_ignore_ascii_case("ROWS"))
+    {
+        (N::AxisPair, 2)
+    } else if next.eq_ignore_ascii_case("BLANKS")
+        && (first.eq_ignore_ascii_case("ASC") || first.eq_ignore_ascii_case("DESC"))
+        && tokens[2].kind == IdentifierToken
+    {
+        let placement = tokens[2].span.text(source);
+        if !placement.eq_ignore_ascii_case("FIRST") && !placement.eq_ignore_ascii_case("LAST") {
+            return None;
+        }
+        (N::SortDirection, 3)
+    } else {
+        return None;
+    };
+    matches!(
+        tokens[phrase.1].kind,
+        CommaToken | CloseParenToken | EndOfFileToken
+    )
+    .then_some(phrase)
+}
+
 impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     fn push(&mut self, frame: Frame) {
         self.work.frames.push(frame);
@@ -394,8 +431,12 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             } else if argument
                 && self.kind() == IdentifierToken
                 && self.peek(1) == IdentifierToken
-                && self.argument_phrase(mark)
+                && let Some((kind, width)) = argument_phrase(self.source, self.remaining())
             {
+                for _ in 0..width {
+                    self.eat();
+                }
+                self.finish(mark, kind);
                 self.finish_fixed::<1>(mark, N::Argument);
             } else if budget == 0 {
                 self.push(AfterElement(list));
@@ -414,42 +455,6 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 return;
             }
         }
-    }
-
-    // Contextual words are controls only as a complete, single argument.
-    // In particular a lone ROWS, ASC, etc. remains an ordinary expression.
-    fn argument_phrase(&mut self, mark: Mark) -> bool {
-        let next = self.input_token(self.index + 1).span.text(self.source);
-        let kind = if (self.contextual("ROWS") && next.eq_ignore_ascii_case("COLUMNS"))
-            || (self.contextual("COLUMNS") && next.eq_ignore_ascii_case("ROWS"))
-        {
-            N::AxisPair
-        } else if next.eq_ignore_ascii_case("BLANKS")
-            && (self.contextual("ASC") || self.contextual("DESC"))
-        {
-            if self.peek(2) != IdentifierToken {
-                return false;
-            }
-            let placement = self.input_token(self.index + 2).span.text(self.source);
-            if !placement.eq_ignore_ascii_case("FIRST") && !placement.eq_ignore_ascii_case("LAST") {
-                return false;
-            }
-            N::SortDirection
-        } else {
-            return false;
-        };
-        let width = if kind == N::AxisPair { 2 } else { 3 };
-        if !matches!(
-            self.peek(width),
-            CommaToken | CloseParenToken | EndOfFileToken
-        ) {
-            return false;
-        }
-        for _ in 0..width {
-            self.eat();
-        }
-        self.finish(mark, kind);
-        true
     }
 
     fn next_element(&mut self, list: &mut List) -> bool {
@@ -540,22 +545,16 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     fn split_segment(&mut self) -> bool {
         // Only here may the lexer's `.2` + `T` become `.` + `2T`. Keep
         // both token slots and their trivia, including during recovery.
-        if !self.text().starts_with('.')
-            || !(self.peek(1) == IdentifierToken || self.peek(1).is_keyword())
-            || !self.adjacent()
-        {
-            return false;
-        }
         let tokens = if let Some(start) = self.recovery_start {
             &mut self.work.input.tokens[self.index - start..]
         } else {
             &mut self.tree.tokens[self.index..]
         };
-        let start = tokens[0].span.start + 1;
-        let end = tokens[1].span.end();
-        if end - start > crate::MAX_CANDIDATE_LENGTH {
+        if !digit_segment(self.source, tokens[0], tokens[1]) {
             return false;
         }
+        let start = tokens[0].span.start + 1;
+        let end = tokens[1].span.end();
         tokens[0].kind = DotToken;
         tokens[0].span.length = 1;
         tokens[1].kind = IdentifierToken;

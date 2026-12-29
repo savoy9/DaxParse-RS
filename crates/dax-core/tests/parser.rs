@@ -111,6 +111,7 @@ fn contextual_phrases_only_fill_whole_call_slots() {
         "F(BLANKS LAST)",
         "F(ASC BLANKS)",
         "F(ASC BLANKS OTHER)",
+        "F(ASC BLANKS DEFAULT)",
         "F(ROWS ROWS)",
         "F(COLUMNS COLUMNS)",
         "F(ROWS COLUMNS + 1)",
@@ -213,6 +214,48 @@ fn visual_shape_stops_at_the_next_definition_or_statement() {
             .iter()
             .any(|n| n.kind == N::QueryVariableDefinition)
     );
+}
+
+#[test]
+fn shape_lookahead_respects_dotted_segments_and_recovers_at_missing_var_names() {
+    let prefix = "DEFINE TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP [X]";
+    for (expr, next) in [
+        ("F.2VAR()", ""),
+        ("F.2TABLE.2VAR()", ""),
+        ("F.2EVALUATE()", "VAR a=1"),
+    ] {
+        let src = format!("{prefix} DENSIFY {expr} {next} EVALUATE V");
+        let tree = query(&src);
+        assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
+        let root = tree.root().unwrap();
+        let shape = tree
+            .descendant_nodes(root, false)
+            .find(|n| tree.nodes[n.index()].kind == N::VisualShapeClause)
+            .unwrap();
+        assert_eq!(
+            tree.nodes[shape.index()].parent == Some(root),
+            next.is_empty()
+        );
+    }
+    for densify in ["", " DENSIFY \"d\""] {
+        for next in ["", "MEASURE T[M]=1", "VAR a=1"] {
+            let src = format!("{prefix}{densify} VAR {next} EVALUATE V");
+            let tree = query(&src);
+            assert_eq!(
+                tree.diagnostics()
+                    .map(|d| d.code.as_str())
+                    .collect::<Vec<_>>(),
+                ["DAXP1081", "DAXP1082", "DAXP1001"],
+                "{src}"
+            );
+            assert!(tree.nodes.iter().any(|n| n.kind == N::EvaluateStatement));
+            let section = tree.children(tree.root().unwrap())[0].node().unwrap();
+            assert_eq!(
+                tree.declarations(section).count(),
+                if next.is_empty() { 2 } else { 3 }
+            );
+        }
+    }
 }
 
 #[test]
