@@ -174,6 +174,13 @@ fn usage_and_record_errors_are_distinct() {
         "1e-500",
         "0.1234567890123456789",
     ] {
+        let projection = format!("{{\"dax\":\"1\",\"id\":42,\"unused\":{number}}}");
+        let out = run(
+            &["--input-format", "jsonl", "--keep", "id"],
+            projection.as_bytes(),
+            0,
+        );
+        assert_eq!(jsonl(&out.stdout)[0]["id"], 42);
         let row = format!("{{\"dax\":\"1\",\"id\":{number}}}");
         run(
             &[
@@ -203,6 +210,91 @@ fn usage_and_record_errors_are_distinct() {
             assert_eq!(row["row_index"], 33);
             assert_eq!(row["result_status"], "valid");
         }
+    }
+}
+
+#[test]
+fn corrupt_middle_message_cannot_silently_drop_rows() {
+    let dir = tempdir().unwrap();
+    let dest = dir.path().join("result");
+    fs::write(&dest, "original").unwrap();
+    for format in ["arrow", "arrow-file"] {
+        let mut data = run(
+            &[
+                "--input-format",
+                "jsonl",
+                "--keep",
+                "dax",
+                "--format",
+                format,
+                "--batch-size",
+                "1",
+            ],
+            INPUT,
+            1,
+        )
+        .stdout;
+        // IPC file and stream use the same framed FlatBuffer messages.
+        let mut pos = data.windows(4).position(|w| w == [0xff; 4]).unwrap();
+        for i in 0..=2 {
+            assert_eq!(&data[pos..pos + 4], &[0xff; 4]);
+            let len = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            pos += 8;
+            let msg = arrow_ipc::root_as_message(&data[pos..pos + len]).unwrap();
+            if i == 2 {
+                assert_eq!(msg.header_type(), arrow_ipc::MessageHeader::RecordBatch);
+                let tag = msg._tab.loc()
+                    + msg._tab.vtable().get(arrow_ipc::Message::VT_HEADER_TYPE) as usize;
+                data[pos + tag] = arrow_ipc::MessageHeader::NONE.0;
+                break;
+            }
+            pos += len + msg.bodyLength() as usize;
+        }
+        let out = run(
+            &[
+                "--input-format",
+                format,
+                "--output",
+                dest.to_str().unwrap(),
+                "--overwrite",
+            ],
+            &data,
+            3,
+        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains("row_index 1"));
+        assert_eq!(fs::read(&dest).unwrap(), b"original");
+    }
+}
+
+#[test]
+fn empty_partitions_and_nested_nulls_round_trip() {
+    let args = [
+        "--input-format",
+        "jsonl",
+        "--kind-column",
+        "kind",
+        "--keep",
+        "dax,kind,meta",
+        "--prefix",
+        "a_",
+        "--format",
+        "arrow",
+    ];
+    let next = [
+        "--input-format",
+        "arrow",
+        "--kind-column",
+        "kind",
+        "--keep",
+        "meta",
+    ];
+    let empty = run(&args, b"", 0);
+    assert!(run(&next, &empty.stdout, 0).stdout.is_empty());
+    for meta in [Value::Null, json!([null]), json!({"key":null})] {
+        let raw = json!({"kind":"Expression","dax":"1","meta":meta}).to_string();
+        let data = run(&args, raw.as_bytes(), 0);
+        let result = run(&next, &data.stdout, 0);
+        assert_eq!(jsonl(&result.stdout)[0]["meta"], meta);
     }
 }
 

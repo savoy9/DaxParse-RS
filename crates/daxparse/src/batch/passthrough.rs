@@ -1,14 +1,164 @@
 use super::*;
 use arrow_array::{
-    Array, BooleanArray, Float64Array, Int64Array, ListArray, NullArray, StringArray, StructArray,
+    Array, BooleanArray, FixedSizeListArray, Float64Array, GenericListArray, GenericListViewArray,
+    Int64Array, ListArray, MapArray, NullArray, OffsetSizeTrait, StringArray, StructArray,
     UInt64Array, cast::AsArray, types::*,
 };
 use arrow_buffer::{NullBuffer, OffsetBuffer};
 use arrow_schema::{DataType, Field};
 use std::sync::Arc;
 
+pub(super) fn check_names(ty: &DataType) -> io::Result<()> {
+    use DataType::*;
+    match ty {
+        Struct(fields) => {
+            let mut seen = std::collections::HashSet::new();
+            for field in fields {
+                if !seen.insert(field.name()) {
+                    return Err(invalid(format!(
+                        "duplicate struct field {:?}",
+                        field.name()
+                    )));
+                }
+                check_names(field.data_type())?;
+            }
+        }
+        List(f)
+        | LargeList(f)
+        | FixedSizeList(f, _)
+        | ListView(f)
+        | LargeListView(f)
+        | Map(f, _)
+        | RunEndEncoded(_, f) => check_names(f.data_type())?,
+        Dictionary(_, values) => check_names(values)?,
+        Union(fields, _) => {
+            for (_, f) in fields.iter() {
+                check_names(f.data_type())?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn compact_list<O: OffsetSizeTrait>(
+    list: &GenericListArray<O>,
+    field: &FieldRef,
+) -> io::Result<ArrayRef> {
+    let offsets = list.offsets();
+    let base = offsets[0].as_usize();
+    let values = list
+        .values()
+        .slice(base, offsets[list.len()].as_usize() - base);
+    Ok(Arc::new(
+        GenericListArray::<O>::try_new(
+            field.clone(),
+            OffsetBuffer::from_lengths(offsets.lengths()),
+            compact(&values)?,
+            list.nulls().cloned(),
+        )
+        .map_err(invalid)?,
+    ))
+}
+
+fn compact_struct(s: &StructArray) -> io::Result<StructArray> {
+    let columns = s.columns().iter().map(compact).collect::<io::Result<_>>()?;
+    StructArray::try_new_with_length(s.fields().clone(), columns, s.nulls().cloned(), s.len())
+        .map_err(invalid)
+}
+
+fn compact_list_view<O: OffsetSizeTrait>(a: &GenericListViewArray<O>) -> io::Result<ArrayRef> {
+    // Views can overlap or occur out of order. Pack their union once and
+    // retain each row's original size and position in the output.
+    let mut order: Vec<_> = (0..a.len()).collect();
+    order.sort_unstable_by_key(|&i| a.value_offset(i));
+    let mut offsets = vec![O::default(); a.len()];
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut written = 0;
+    for i in order {
+        let start = a.value_offset(i).as_usize();
+        let end = start + a.value_size(i).as_usize();
+        if start == end {
+            continue;
+        }
+        if let Some(last) = spans.last_mut()
+            && last.end >= start
+        {
+            offsets[i] = O::usize_as(written - (last.end - start));
+            written += end.saturating_sub(last.end);
+            last.end = end.max(last.end);
+        } else {
+            offsets[i] = O::usize_as(written);
+            written += end - start;
+            spans.push(start..end);
+        }
+    }
+    let parts: Vec<_> = spans
+        .iter()
+        .map(|r| a.values().slice(r.start, r.len()))
+        .collect();
+    let child = if parts.is_empty() {
+        arrow_array::new_empty_array(a.values().data_type())
+    } else {
+        arrow_select::concat::concat(&parts.iter().map(|a| a.as_ref()).collect::<Vec<_>>())
+            .map_err(invalid)?
+    };
+    Ok(Arc::new(
+        GenericListViewArray::try_new(
+            a.value_field().clone(),
+            offsets.into(),
+            a.sizes().clone(),
+            compact(&child)?,
+            a.nulls().cloned(),
+        )
+        .map_err(invalid)?,
+    ))
+}
+
+// IPC writes every backing buffer of a view, even for a one-row slice.
+// Slice list children before compacting, or every part repeats the whole input.
+pub(super) fn compact(a: &ArrayRef) -> io::Result<ArrayRef> {
+    let nulls = a.nulls().cloned();
+    Ok(match a.data_type() {
+        DataType::Utf8View => Arc::new(a.as_string_view().gc()),
+        DataType::BinaryView => Arc::new(a.as_binary_view().gc()),
+        DataType::Struct(_) => Arc::new(compact_struct(a.as_struct())?),
+        DataType::List(f) => compact_list(a.as_list::<i32>(), f)?,
+        DataType::LargeList(f) => compact_list(a.as_list::<i64>(), f)?,
+        DataType::ListView(_) => compact_list_view(a.as_list_view::<i32>())?,
+        DataType::LargeListView(_) => compact_list_view(a.as_list_view::<i64>())?,
+        DataType::FixedSizeList(f, size) => Arc::new(
+            FixedSizeListArray::try_new_with_length(
+                f.clone(),
+                *size,
+                compact(a.as_fixed_size_list().values())?,
+                nulls,
+                a.len(),
+            )
+            .map_err(invalid)?,
+        ),
+        DataType::Map(f, sorted) => {
+            let map = a.as_map();
+            let offsets = map.offsets();
+            let base = offsets[0] as usize;
+            let entries = map.entries().slice(base, offsets[a.len()] as usize - base);
+            Arc::new(
+                MapArray::try_new(
+                    f.clone(),
+                    OffsetBuffer::from_lengths(offsets.lengths()),
+                    compact_struct(&entries)?,
+                    nulls,
+                    *sorted,
+                )
+                .map_err(invalid)?,
+            )
+        }
+        _ => a.clone(),
+    })
+}
+
 pub(super) fn decode(a: &ArrayRef, i: usize) -> io::Result<Value> {
-    if a.is_null(i) {
+    if a.data_type() == &DataType::Null || a.is_null(i) {
         return Ok(Value::Null);
     }
     let list = |items: ArrayRef| {
@@ -41,6 +191,8 @@ pub(super) fn decode(a: &ArrayRef, i: usize) -> io::Result<Value> {
         DataType::Float64 => number(a.as_primitive::<Float64Type>().value(i))?,
         DataType::List(_) => list(a.as_list::<i32>().value(i))?,
         DataType::LargeList(_) => list(a.as_list::<i64>().value(i))?,
+        DataType::ListView(_) => list(a.as_list_view::<i32>().value(i))?,
+        DataType::LargeListView(_) => list(a.as_list_view::<i64>().value(i))?,
         DataType::FixedSizeList(_, _) => list(a.as_fixed_size_list().value(i))?,
         DataType::Struct(fields) => {
             let mut object = Object::new();

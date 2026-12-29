@@ -112,14 +112,46 @@ fn check_numbers(line: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn parse(opt: &Options, line: &[u8]) -> io::Result<Row> {
-    let Unique(Value::Object(mut object)) = serde_json::from_slice(line)? else {
-        return Err(invalid("expected a JSON object"));
-    };
-    let b = &opt.batch;
-    if b.keep_all || !b.keep.is_empty() {
-        check_numbers(line)?;
+struct Projection<'a>(&'a Batch);
+
+impl<'de> Visitor<'de> for Projection<'_> {
+    type Value = Object;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON object")
     }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Object, A::Error> {
+        let mut seen = std::collections::HashSet::new();
+        let mut object = Object::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !seen.insert(key.clone()) {
+                return Err(A::Error::custom(format!("duplicate field {key:?}")));
+            }
+            let keep = self.0.keep_all || self.0.keep.contains(&key);
+            let value = if keep {
+                let raw = map.next_value::<&serde_json::value::RawValue>()?.get();
+                let value = serde_json::from_str::<Unique>(raw).map_err(A::Error::custom)?;
+                check_numbers(raw.as_bytes()).map_err(A::Error::custom)?;
+                value.0
+            } else if key == self.0.column() || Some(&key) == self.0.kind_column.as_ref() {
+                map.next_value::<Value>()?
+            } else {
+                map.next_value::<serde::de::IgnoredAny>()?;
+                continue;
+            };
+            object.insert(key, value);
+        }
+        Ok(object)
+    }
+}
+
+fn parse(opt: &Options, line: &[u8]) -> io::Result<Row> {
+    let b = &opt.batch;
+    let mut parser =
+        serde_json::Deserializer::from_str(std::str::from_utf8(line).map_err(invalid)?);
+    let mut object = parser.deserialize_map(Projection(b))?;
+    parser.end()?;
     let kind = if let Some(name) = &b.kind_column {
         object
             .get(name)

@@ -233,13 +233,14 @@ pub fn process(
             .keep
             .iter()
             .map(|name| {
-                let array: ArrayRef = std::sync::Arc::new(arrow_array::NullArray::new(0));
+                let ty = if name == batch.column() || Some(name) == batch.kind_column.as_ref() {
+                    arrow_schema::DataType::Utf8
+                } else {
+                    arrow_schema::DataType::Null
+                };
+                let array = arrow_array::new_empty_array(&ty);
                 (
-                    std::sync::Arc::new(arrow_schema::Field::new(
-                        name,
-                        arrow_schema::DataType::Null,
-                        true,
-                    )),
+                    std::sync::Arc::new(arrow_schema::Field::new(name, ty, true)),
                     array,
                 )
             })

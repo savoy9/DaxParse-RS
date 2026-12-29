@@ -13,11 +13,11 @@ def cli(data, *args, status=0):
     return run.stdout
 
 
-def ipc(table, fmt):
+def ipc(table, fmt, chunk_size=2):
     buf = pa.BufferOutputStream()
     writer = pa.ipc.new_stream if fmt == "arrow" else pa.ipc.new_file
     with writer(buf, table.schema) as out:
-        out.write_table(table, max_chunksize=2)
+        out.write_table(table, max_chunksize=chunk_size)
     return buf.getvalue().to_pybytes()
 
 
@@ -37,8 +37,8 @@ def compare(table, report):
 
 def parity():
     fields = [
-        "calls", "variables", "outputs", "declarations", "occurrences", "edges",
-        "cycles", "reachable", "max_chain", "l1", "l2", "l1_canonical",
+        "variables", "calls", "outputs", "declarations", "occurrences", "edges",
+        "cycles", "reachable", "max_chain", "l2", "l1", "l1_canonical",
         "l2_canonical", "literals", "template",
     ]
     for ty in (pa.string(), pa.large_string(), pa.string_view()):
@@ -52,7 +52,9 @@ def parity():
             compare(check, dax.validate_arrow(values))
             analysis = read(cli(data, "analyze", *opts, "--select",
                                 "diagnostics,refs," + ",".join(fields)), target)
-            compare(analysis, dax.analyze_arrow(values, fields))
+            report = dax.analyze_arrow(values, fields)
+            compare(analysis, report)
+            assert analysis.column_names[3:-1] == [f.name for f in report.type]
             assert analysis["refs"].combine_chunks().equals(dax.extract_references_arrow(values))
             assert analysis["id"].equals(table["id"])
             assert analysis["row_index"].to_pylist() == list(range(len(values)))
@@ -88,7 +90,29 @@ def mixed():
     assert [r["status"] for r in rows] == result["status"].to_pylist()
 
 
+def kept_views():
+    n = 2048
+    text = ["1 /*" + str(i) + "a" * 128 + "*/" for i in range(n)]
+    table = pa.table({
+        "dax": pa.array(text, type=pa.string_view()),
+        "lists": pa.ListViewArray.from_arrays(
+            [i ^ 1 for i in range(n)], [1] * n, pa.array(text, type=pa.string_view())),
+        "nested": pa.array([{"items": [v.encode()]} for v in text],
+                           type=pa.struct([("items", pa.list_(pa.binary_view()))])),
+    })
+    data = ipc(table, "arrow", n)
+    for fmt in ["arrow", "arrow-file"]:
+        out = cli(data, "check", "--input-format", "arrow", "--format", fmt, "--keep-all")
+        assert len(out) < 2 * len(data), (fmt, len(out), len(data))
+        assert read(out, fmt).select(table.column_names).equals(table)
+    duplicate = pa.StructArray.from_arrays([pa.array([1]), pa.array([2])], names=["x", "x"])
+    data = ipc(pa.table({"dax": ["1"], "meta": duplicate}), "arrow")
+    for fmt in ["jsonl", "arrow"]:
+        cli(data, "--input-format", "arrow", "--format", fmt, "--keep", "meta", status=3)
+
+
 if __name__ == "__main__":
     parity()
     mixed()
+    kept_views()
     print("Python and CLI products, metadata and mixed-kind values agree")

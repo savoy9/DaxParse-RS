@@ -4,13 +4,12 @@ use crate::input::Reader;
 use arrow_array::{
     Array, BooleanArray, Int32Array, StringArray, StructArray, UInt64Array, cast::AsArray,
 };
-use arrow_buffer::Buffer;
 use arrow_ipc::{
-    reader::{FileReader, StreamDecoder, read_footer_length},
+    reader::{FileReader, StreamReader, read_footer_length},
     writer::{FileWriter, StreamWriter},
 };
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 pub(super) struct Sink<'a> {
@@ -119,6 +118,9 @@ fn consume(job: &mut Job, name: &str, data: RecordBatch) -> io::Result<()> {
             .map(|k| schema.index_of(k).map_err(invalid))
             .collect::<io::Result<Vec<_>>>()?
     };
+    for &k in &keep {
+        passthrough::check_names(schema.field(k).data_type())?;
+    }
     for start in (0..data.num_rows().max(1)).step_by(b.size()) {
         let len = b.size().min(data.num_rows() - start);
         let mut rows = Vec::with_capacity(len);
@@ -154,31 +156,43 @@ fn consume(job: &mut Job, name: &str, data: RecordBatch) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn stream(job: &mut Job, name: &str, mut reader: Reader) -> io::Result<()> {
-    let mut decoder = StreamDecoder::new();
-    let mut buf = vec![0; 65536];
+struct Counted {
+    reader: BufReader<Reader>,
+    bytes: u64,
+}
+
+impl Read for Counted {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.reader.read(buf)?;
+        self.bytes += n as u64;
+        Ok(n)
+    }
+}
+
+pub(super) fn stream(job: &mut Job, name: &str, reader: Reader) -> io::Result<()> {
+    // StreamReader rejects unknown message types; StreamDecoder skips NONE.
+    let mut input = Counted {
+        reader: BufReader::new(reader),
+        bytes: 0,
+    };
+    let mut batches = StreamReader::try_new(&mut input, None).map_err(invalid)?;
     let mut seen = false;
-    loop {
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        job.bytes += n as u64;
-        let mut bytes = Buffer::from(&buf[..n]);
-        while !bytes.is_empty() {
-            if let Some(data) = decoder.decode(&mut bytes).map_err(invalid)? {
-                consume(job, name, data)?;
-                seen = true;
-            }
-        }
+    for batch in batches.by_ref() {
+        consume(job, name, batch.map_err(invalid)?)?;
+        seen = true;
     }
-    decoder.finish().map_err(invalid)?;
     if !seen {
-        let schema = decoder
-            .schema()
-            .ok_or_else(|| invalid("missing Arrow stream schema"))?;
-        consume(job, name, RecordBatch::new_empty(schema))?;
+        consume(job, name, RecordBatch::new_empty(batches.schema()))?;
     }
+    // EOF at a message boundary is valid; a partial length or data after
+    // an explicit end marker must not silently truncate the result.
+    if !input.bytes.is_multiple_of(4) || !input.reader.fill_buf()?.is_empty() {
+        return Err(invalid(format!(
+            "truncated or trailing IPC data at byte {}",
+            input.bytes
+        )));
+    }
+    job.bytes += input.bytes;
     Ok(())
 }
 
@@ -240,11 +254,14 @@ pub(super) fn file(job: &mut Job, name: &str, reader: Reader) -> io::Result<()> 
     job.bytes += len;
     let mut reader = BufReader::new(file);
     check_file(&mut reader, len)?;
-    let batches = FileReader::try_new(reader, None).map_err(invalid)?;
+    let mut batches = FileReader::try_new(reader, None).map_err(invalid)?;
     if batches.num_batches() == 0 {
         consume(job, name, RecordBatch::new_empty(batches.schema()))?;
     }
-    for batch in batches {
+    for i in 0..batches.num_batches() {
+        let batch = batches
+            .next()
+            .ok_or_else(|| invalid(format!("missing Arrow record batch {i}")))?;
         consume(job, name, batch.map_err(invalid)?)?;
     }
     Ok(())
@@ -258,6 +275,9 @@ pub(super) fn report(
     base: u64,
     counts: &mut Counts,
 ) -> io::Result<RecordBatch> {
+    for (_, column) in &mut columns {
+        *column = passthrough::compact(column)?;
+    }
     let inputs: Vec<_> = rows.iter().map(|r| (r.source.as_deref(), r.kind)).collect();
     let kind = opt.batch.kind_column.is_none().then_some(opt.kind);
     let result = plan.run(&inputs, kind).map_err(worker_failure)?;

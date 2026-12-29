@@ -40,6 +40,7 @@ pub struct Selection {
     pub metrics: Vec<usize>,
     pub dependencies: Vec<&'static str>,
     pub fingerprints: Option<FingerprintFields>,
+    ordered: Vec<String>,
 }
 
 impl Selection {
@@ -92,6 +93,11 @@ impl Selection {
                 }
                 let mut keys = FingerprintFields::default();
                 for field in fields {
+                    if !matches!(field, "diagnostics" | "refs")
+                        && !plan.ordered.iter().any(|f| f == field)
+                    {
+                        plan.ordered.push(field.to_owned());
+                    }
                     if select(&mut keys, field) {
                         plan.fingerprints = Some(keys);
                     }
@@ -129,13 +135,10 @@ impl Selection {
     }
 
     pub fn fields(&self) -> Vec<String> {
-        let metrics = metric_fields(Default::default());
-        let mut fields: Vec<_> = self
-            .metrics
-            .iter()
-            .map(|&i| metrics[i].0.to_owned())
-            .chain(self.dependencies.iter().map(|&name| name.to_owned()))
-            .collect();
+        if !self.ordered.is_empty() {
+            return self.ordered.clone();
+        }
+        let mut fields = Vec::new();
         if let Some(f) = self.fingerprints {
             for (key, enabled) in [
                 ("l1", f.l1),

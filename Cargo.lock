@@ -345,6 +345,7 @@ dependencies = [
  "arrow-buffer",
  "arrow-ipc",
  "arrow-schema",
+ "arrow-select",
  "base64",
  "dax-analysis",
  "dax-arrow",

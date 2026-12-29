@@ -233,7 +233,8 @@ copies all columns, **including the source**. Neither is implicit.
 but not kept columns or nested keys. A kept column and generated column
 cannot have the same output name. `--include-source` adds `source`.
 
-Arrow-to-Arrow preserves kept array types and field metadata. Arrow-to-JSONL
+Arrow-to-Arrow preserves kept array types and field metadata. Duplicate
+names in retained structs are errors. Arrow-to-JSONL
 supports nulls, booleans, integers, finite floats, strings, lists and
 structs; other non-null types fail rather than being stringified. JSON
 numbers for passthrough must round-trip as 64-bit integers or binary64.
@@ -242,7 +243,8 @@ recursively, including list items and struct fields. Objects must have
 the same keys; use explicit null for missing data. Integers infer signed
 64-bit (unsigned if needed), floating-point values infer double. No
 integer/float promotion. All-null fields infer Null, except the declared
-DAX string. Missing, extra or incompatible kept fields fail; unselected
+DAX string. For zero rows, explicitly kept DAX and kind columns are
+strings. Missing, extra or incompatible kept fields fail; unselected
 columns are ignored. Use a typed Arrow input for nullable data whose type
 cannot be inferred from the first batch.
 
@@ -265,7 +267,9 @@ Arrow endpoint requires UTF-16. Column names below are before prefixing:
 | `refs` | `extract_references_arrow` list of `{kind,name,qualifier,start,length}`, including recovered references |
 | Selected analysis and fingerprint fields | the corresponding `analyze_arrow` child fields, including nested lists/structs, nullable int64 metrics and `start,length` UTF-16 ranges |
 
-Selectors and command defaults are the same as for documents. Diagnostics
+Selectors and command defaults are the same as for documents. Arrow
+analysis fields follow first selection order after group expansion, with
+status and any diagnostics first and derived fields and refs last. Diagnostics
 are `{code,severity,start,length}` records. Analysis diagnostics for empty
 or absent input are `[]` as in Python. `l1` and `l2` are fixed-size binary
 (16 bytes); optional canonical bytes are binary. Fingerprint selections
@@ -294,14 +298,14 @@ occurrences, median of three runs, RSS sampled every 5 ms:
 
 | Jobs | Batch | Rows/s | Max sampled RSS (MiB) |
 | ---: | ---: | ---: | ---: |
-| 1 | 1024 | 95,588 | 7.5 |
-| 2 | 1024 | 145,426 | 12.3 |
-| 4 | 512 | 148,705 | 13.0 |
-| 4 | 1024 | 232,161 | 17.1 |
-| 4 | 4096 | 227,718 | 20.8 |
+| 1 | 1024 | 91,135 | 7.5 |
+| 2 | 1024 | 146,265 | 10.7 |
+| 4 | 512 | 141,446 | 11.1 |
+| 4 | 1024 | 197,331 | 16.5 |
+| 4 | 4096 | 229,280 | 19.1 |
 
 1024 rows supplied four slices without the larger chunk's memory cost.
-With the same defaults, 524,288 rows reached 235,140 rows/s and 20.5 MiB
+With the same defaults, 524,288 rows reached 248,533 rows/s and 19.4 MiB
 in one run. These are workload-specific measurements, not a memory limit.
 
 ## Verify a source build
