@@ -180,7 +180,7 @@ impl<'a> Analysis<'a> {
     }
 }
 
-/// Private bridge for adapters that cannot store a borrow between requests.
+/// Private bridge and shared field selectors for in-tree adapters.
 #[doc(hidden)]
 #[cfg(feature = "_bindings")]
 pub mod bindings {
@@ -193,6 +193,43 @@ pub mod bindings {
 
     pub const FINGERPRINT_VERSION: u8 = fingerprint::VERSION;
 
+    pub const DEPENDENCY_FIELDS: &[&str] = &[
+        "outputs",
+        "declarations",
+        "occurrences",
+        "edges",
+        "cycles",
+        "reachable",
+        "max_chain",
+    ];
+
+    pub fn metric_fields(m: Metrics) -> [(&'static str, u32); 9] {
+        [
+            ("calls", m.calls),
+            ("max_call_depth", m.max_call_depth),
+            ("max_expression_depth", m.max_expression_depth),
+            ("argument_slots", m.argument_slots),
+            ("supplied", m.supplied),
+            ("omitted", m.omitted),
+            ("references", m.references),
+            ("variables", m.variables),
+            ("max_scope_depth", m.max_scope_depth),
+        ]
+    }
+
+    pub fn select(selection: &mut FingerprintFields, field: &str) -> bool {
+        match field {
+            "l1" => selection.l1 = true,
+            "l2" => selection.l2 = true,
+            "l1_canonical" => selection.l1_canonical = true,
+            "l2_canonical" => selection.l2_canonical = true,
+            "literals" => selection.literals = true,
+            "template" => selection.template = true,
+            _ => return false,
+        }
+        true
+    }
+
     #[derive(Default, Clone, Copy)]
     pub struct FingerprintFields {
         pub l1: bool,
@@ -204,6 +241,19 @@ pub mod bindings {
     }
 
     impl FingerprintFields {
+        pub fn read_analysis<'a>(
+            self,
+            analysis: &Analysis<'a>,
+        ) -> Result<LiteralInspection<'a>, FingerprintError> {
+            let doc = analysis.doc;
+            self.read(
+                &analysis.cache,
+                doc.arena(),
+                doc.source(),
+                doc.options().source_kind,
+            )
+        }
+
         /// Call only after checking the entire revision, like the other cache reads.
         pub fn read<'a>(
             self,
@@ -259,6 +309,26 @@ pub mod bindings {
 mod tests {
     use super::*;
     use dax_core::{ParseOptions, SourceKind};
+
+    #[cfg(feature = "_bindings")]
+    #[test]
+    fn selected_inspection_builds_only_requested_products() {
+        use bindings::{FingerprintFields, select};
+        let doc = Document::parse("VAR x=1 RETURN x".into(), Default::default()).unwrap();
+        let a = Analysis::new(&doc).unwrap();
+        let mut fields = FingerprintFields::default();
+        assert!(select(&mut fields, "template"));
+        let out = fields.read_analysis(&a).unwrap();
+        assert!(out.inventory.is_none() && out.template.is_some());
+        assert!(out.fingerprints.normalized.is_none() && out.fingerprints.parameterized.is_none());
+        assert!(a.cache.scope.get().is_none());
+        assert!(select(&mut fields, "l2"));
+        let out = fields.read_analysis(&a).unwrap();
+        assert!(out.fingerprints.normalized.is_none());
+        assert!(out.fingerprints.parameterized.unwrap().canonical.is_none());
+        assert!(a.cache.scope.get().is_some());
+        assert!(a.cache.graph.get().is_none() && a.cache.metrics.get().is_none());
+    }
 
     #[test]
     fn fingerprinting_shares_only_lexical_work() {

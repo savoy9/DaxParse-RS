@@ -16,10 +16,10 @@
     },
     "result": {
       "type": "object",
-      "required": ["schemaVersion", "command", "input", "sourceKind", "offsetUnit", "status", "valid", "diagnostics"],
+      "required": ["schemaVersion", "command", "input", "sourceKind", "offsetUnit", "status", "valid"],
       "properties": {
         "schemaVersion": { "const": 1 },
-        "command": { "enum": ["check", "tokens", "tree", "refs"] },
+        "command": { "enum": ["check", "tokens", "tree", "refs", "analyze", "fingerprint", "literals", "template"] },
         "input": { "type": "string" },
         "sourceKind": {
           "enum": [
@@ -35,7 +35,15 @@
         "source": { "type": "string" },
         "tokens": { "$ref": "#/$defs/tokens" },
         "tree": { "$ref": "#/$defs/tree" },
-        "refs": { "type": "array", "items": { "$ref": "#/$defs/reference" } }
+        "refs": { "type": "array", "items": { "$ref": "#/$defs/reference" } },
+        "fingerprintVersion": { "const": 1 },
+        "fingerprintError": { "enum": ["LimitExceeded", "UnsupportedSyntax"] }
+      },
+      "dependentRequired": {
+        "l1": ["fingerprintVersion"], "l2": ["fingerprintVersion"],
+        "l1_canonical": ["fingerprintVersion"], "l2_canonical": ["fingerprintVersion"],
+        "literals": ["fingerprintVersion"], "fingerprintError": ["fingerprintVersion"],
+        "template": ["fingerprintVersion", "placeholders"], "placeholders": ["template"]
       },
       "allOf": [
         {
@@ -55,10 +63,149 @@
         },
         {
           "if": { "properties": { "command": { "const": "refs" } } },
-          "then": { "required": ["refs"] },
-          "else": { "not": { "required": ["refs"] } }
+          "then": { "required": ["refs"] }
+        },
+        {
+          "if": { "properties": { "command": { "const": "analyze" } } },
+          "then": {
+            "anyOf": [
+              { "required": ["diagnostics"] }, { "required": ["refs"] },
+              { "required": ["fingerprintVersion"] },
+              { "not": { "$ref": "#/$defs/noAnalysis" } }
+            ]
+          },
+          "else": { "required": ["diagnostics"], "$ref": "#/$defs/noAnalysis" }
+        },
+        {
+          "if": { "properties": { "command": { "const": "fingerprint" } } },
+          "then": {
+            "anyOf": [{ "required": ["l1"] }, { "required": ["l2"] }],
+            "dependentRequired": { "l1_canonical": ["l1"], "l2_canonical": ["l2"] }
+          }
+        },
+        {
+          "if": { "properties": { "command": { "const": "literals" } } },
+          "then": { "required": ["literals"] }
+        },
+        {
+          "if": { "properties": { "command": { "const": "template" } } },
+          "then": { "required": ["template"] }
+        },
+        {
+          "if": { "required": ["fingerprintVersion"] },
+          "then": {
+            "anyOf": [
+              { "required": ["l1"] }, { "required": ["l2"] },
+              { "required": ["l1_canonical"] }, { "required": ["l2_canonical"] },
+              { "required": ["literals"] }, { "required": ["template"] }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "valid": { "const": true } } },
+          "then": { "$ref": "#/$defs/analysis" },
+          "else": {
+            "patternProperties": {
+              "^(calls|max_call_depth|max_expression_depth|argument_slots|supplied|omitted|references|variables|max_scope_depth|outputs|declarations|occurrences|edges|cycles|reachable|max_chain)$": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "valid": { "const": true } }, "not": { "required": ["fingerprintError"] } },
+          "then": { "$ref": "#/$defs/fingerprints" },
+          "else": {
+            "patternProperties": {
+              "^(l1|l2|l1_canonical|l2_canonical|literals|template|placeholders)$": { "type": "null" }
+            }
+          }
         }
-      ]
+      ],
+      "dependentSchemas": {
+        "refs": { "properties": { "command": { "enum": ["refs", "analyze"] } } },
+        "literals": { "properties": { "command": { "enum": ["literals", "analyze"] } } },
+        "template": { "properties": { "command": { "enum": ["template", "analyze"] } } },
+        "l1": { "$ref": "#/$defs/keyCommand" },
+        "l2": { "$ref": "#/$defs/keyCommand" },
+        "l1_canonical": { "$ref": "#/$defs/keyCommand" },
+        "l2_canonical": { "$ref": "#/$defs/keyCommand" }
+      }
+    },
+    "keyCommand": { "properties": { "command": { "enum": ["fingerprint", "analyze"] } } },
+    "noAnalysis": {
+      "patternProperties": {
+        "^(calls|max_call_depth|max_expression_depth|argument_slots|supplied|omitted|references|variables|max_scope_depth|outputs|declarations|occurrences|edges|cycles|reachable|max_chain)$": false
+      }
+    },
+    "analysis": {
+      "patternProperties": {
+        "^(calls|max_call_depth|max_expression_depth|argument_slots|supplied|omitted|references|variables|max_scope_depth)$": { "$ref": "#/$defs/index" }
+      },
+      "properties": {
+        "outputs": { "type": "array", "items": {
+          "type": "object", "required": ["id", "span"],
+          "properties": { "id": { "$ref": "#/$defs/position" }, "span": { "$ref": "#/$defs/span" } }
+        } },
+        "declarations": { "type": "array", "items": {
+          "type": "object", "required": ["id", "kind", "span", "name", "qualifier", "shadowed"],
+          "properties": {
+            "id": { "$ref": "#/$defs/position" }, "kind": { "type": "string" },
+            "span": { "$ref": "#/$defs/span" }, "name": { "type": "string" },
+            "qualifier": { "type": ["string", "null"] }, "shadowed": { "$ref": "#/$defs/optionalId" }
+          }
+        } },
+        "occurrences": { "type": "array", "items": {
+          "type": "object", "required": ["owner", "target", "ambiguous", "kind", "span", "name", "qualifier", "argument"],
+          "properties": {
+            "owner": { "$ref": "#/$defs/position" }, "target": { "$ref": "#/$defs/optionalId" },
+            "ambiguous": { "type": "boolean" }, "kind": { "type": "string" },
+            "span": { "$ref": "#/$defs/span" }, "name": { "type": "string" },
+            "qualifier": { "type": ["string", "null"] }, "argument": { "$ref": "#/$defs/optionalIndex" }
+          }
+        } },
+        "edges": { "type": "array", "items": {
+          "type": "object", "required": ["owner", "target", "sites"],
+          "properties": {
+            "owner": { "$ref": "#/$defs/position" }, "target": { "$ref": "#/$defs/position" },
+            "sites": { "type": "array", "items": { "$ref": "#/$defs/index" } }
+          }
+        } },
+        "cycles": { "type": "array", "items": { "$ref": "#/$defs/position" } },
+        "reachable": { "type": "array", "items": { "$ref": "#/$defs/position" } },
+        "max_chain": { "$ref": "#/$defs/optionalIndex" }
+      }
+    },
+    "optionalId": { "type": ["integer", "null"], "minimum": 1 },
+    "optionalIndex": { "type": ["integer", "null"], "minimum": 0 },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "canonical": {
+      "type": "string", "contentEncoding": "base64", "minLength": 4,
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+    },
+    "fingerprints": {
+      "properties": {
+        "l1": { "$ref": "#/$defs/digest" }, "l2": { "$ref": "#/$defs/digest" },
+        "l1_canonical": { "$ref": "#/$defs/canonical" }, "l2_canonical": { "$ref": "#/$defs/canonical" },
+        "template": { "type": "string" },
+        "placeholders": {
+          "description": "Indexed by slot; spans refer to template, not source.",
+          "type": "array", "items": { "$ref": "#/$defs/span" }
+        },
+        "literals": { "type": "array", "items": { "$ref": "#/$defs/literal" } }
+      }
+    },
+    "literal": {
+      "type": "object",
+      "required": ["slot", "category", "spelling", "value", "span", "role", "operator", "side", "call", "argument"],
+      "properties": {
+        "category": { "type": "string" }, "spelling": { "type": "string" }, "value": { "type": "string" },
+        "span": { "$ref": "#/$defs/span" }, "role": { "enum": ["Value", "OutputName", "SortDirection", "Uncertain"] },
+        "operator": { "type": ["string", "null"] }, "side": { "enum": ["Unary", "Left", "Right", null] },
+        "call": { "anyOf": [{ "$ref": "#/$defs/span" }, { "type": "null" }] },
+        "argument": { "$ref": "#/$defs/optionalIndex" }
+      },
+      "if": { "properties": { "role": { "const": "Value" } } },
+      "then": { "properties": { "slot": { "$ref": "#/$defs/index" } } },
+      "else": { "properties": { "slot": { "type": "null" } } }
     },
     "index": { "type": "integer", "minimum": 0 },
     "position": { "type": "integer", "minimum": 1 },

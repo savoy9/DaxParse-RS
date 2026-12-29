@@ -77,6 +77,24 @@ fn explicit_kinds_help_and_usage() {
         vec!["tokens", "--query", "-e", "EVALUATE Sales"],
         vec!["tree", "--full", "-e", "1 /*note*/ + 2"],
         vec!["refs", "--json", "-e", "VAR x = [A] RETURN x"],
+        vec![
+            "analyze",
+            "--select",
+            "metrics,dependencies,l2",
+            "-e",
+            "VAR x = 1 RETURN x",
+        ],
+        vec![
+            "fingerprint",
+            "--level",
+            "l2",
+            "--canonical",
+            "--json",
+            "-e",
+            "1 + 2",
+        ],
+        vec!["literals", "-e", "ROW(\"Name\", 42)"],
+        vec!["template", "-e", "ROW(\"Name\", @P0 + 42)"],
     ] {
         assert!(help.contains(&format!("daxparse {}", args[0])));
         run(&mut cli(&args), 0);
@@ -109,6 +127,12 @@ fn explicit_kinds_help_and_usage() {
         &["--quiet", "--json"],
         &["--offset-unit", "utf32"],
         &["--format", "bad"],
+        &["analyze", "--select", "metrics,missing"],
+        &["analyze", "--select", "refs,"],
+        &["analyze", "--canonical"],
+        &["fingerprint", "--select", "l2"],
+        &["fingerprint", "--level", "l3"],
+        &["literals", "--level", "l1"],
         &["-", "-"],
         &["--unknown"],
         &["-e"],
@@ -116,6 +140,295 @@ fn explicit_kinds_help_and_usage() {
         let out = run(&mut cli(args), 2);
         assert!(out.stdout.is_empty() && !out.stderr.is_empty());
     }
+}
+
+#[test]
+fn analysis_defaults_match_shared_metrics_and_refs() {
+    for line in include_str!("../../../fixtures/metrics.tsv").lines() {
+        let [kind, source, expected] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let out = run(
+            &mut cli(&["analyze", "--json", "--kind", kind, "-e", source]),
+            0,
+        );
+        let row = &results(&out)[0];
+        let metrics = [
+            "calls",
+            "max_call_depth",
+            "max_expression_depth",
+            "argument_slots",
+            "supplied",
+            "omitted",
+            "references",
+            "variables",
+            "max_scope_depth",
+        ];
+        assert_eq!(
+            metrics.map(|name| row[name].to_string()).join(" "),
+            expected,
+            "{source}"
+        );
+        assert_eq!(
+            row["refs"].as_array().unwrap().len() as u64,
+            row["references"]
+        );
+        assert_eq!(row["diagnostics"], json!([]));
+        for field in [
+            "outputs",
+            "edges",
+            "fingerprintVersion",
+            "l1",
+            "literals",
+            "template",
+            "source",
+        ] {
+            assert!(row.get(field).is_none(), "{field}");
+        }
+    }
+}
+
+#[test]
+fn dependency_selection_retains_document_local_joins_and_cycles() {
+    for line in include_str!("../../../fixtures/graph.tsv").lines() {
+        let [kind, source, chain, reached, cyclic, edges] =
+            line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let out = run(
+            &mut cli(&[
+                "analyze",
+                "--json",
+                "--kind",
+                kind,
+                "--select",
+                "dependencies",
+                "-e",
+                source,
+            ]),
+            0,
+        );
+        let row = &results(&out)[0];
+        assert_eq!(row["max_chain"], json!(chain.parse::<u32>().ok()));
+        for (name, count) in [("reachable", reached), ("cycles", cyclic), ("edges", edges)] {
+            assert_eq!(
+                row[name].as_array().unwrap().len(),
+                count.parse::<usize>().unwrap()
+            );
+        }
+        for edge in row["edges"].as_array().unwrap() {
+            for site in edge["sites"].as_array().unwrap() {
+                let occurrence = &row["occurrences"][site.as_u64().unwrap() as usize];
+                assert_eq!(occurrence["owner"], edge["owner"]);
+                assert_eq!(occurrence["target"], edge["target"]);
+            }
+        }
+        assert!(row.get("refs").is_none() && row.get("calls").is_none());
+    }
+}
+
+#[test]
+fn selection_is_deterministic_and_does_not_publish_prerequisites() {
+    let args = [
+        "analyze",
+        "--format",
+        "jsonl",
+        "-e",
+        "VAR a=1 RETURN a",
+        "-e",
+        "F(1)",
+    ];
+    let out = run(
+        cli(&args).args(["--select", "calls,edges,l2_canonical", "--select", "calls"]),
+        0,
+    );
+    assert!(out.stderr.is_empty());
+    assert_eq!(
+        out.stdout,
+        run(cli(&args).args(["--select", "l2_canonical,calls,edges"]), 0).stdout
+    );
+    let wire = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(wire.lines().count(), 2);
+    for (i, line) in wire.lines().enumerate() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["schemaVersion"], 1);
+        assert_eq!(row["calls"], i);
+        assert!(row["edges"].is_array() && row["l2_canonical"].is_string());
+        for field in [
+            "diagnostics",
+            "refs",
+            "variables",
+            "declarations",
+            "occurrences",
+            "cycles",
+            "l1",
+            "l2",
+            "l1_canonical",
+            "literals",
+            "template",
+            "source",
+        ] {
+            assert!(row.get(field).is_none(), "{field}");
+        }
+    }
+    let help = String::from_utf8(run(&mut cli(&["analyze", "--help"]), 0).stdout).unwrap();
+    for field in [
+        "dependencies",
+        "edges",
+        "max_chain",
+        "l2_canonical",
+        "max_scope_depth",
+    ] {
+        assert!(help.contains(field));
+    }
+}
+
+#[test]
+fn both_digests_and_canonical_bytes_match_shared_goldens() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    for line in include_str!("../../../fixtures/fingerprint-v1.jsonl").lines() {
+        let vector: Value = serde_json::from_str(line).unwrap();
+        let Some(golden) = vector.get("golden") else {
+            continue;
+        };
+        let args = [
+            "fingerprint",
+            "--json",
+            "--kind",
+            vector["kind"].as_str().unwrap(),
+            "-e",
+            vector["source"].as_str().unwrap(),
+        ];
+        let plain = &results(&run(&mut cli(&args), 0))[0];
+        let full = &results(&run(cli(&args).arg("--canonical"), 0))[0];
+        assert_eq!(plain["fingerprintVersion"], 1);
+        assert!(plain.get("literals").is_none() && plain.get("template").is_none());
+        for level in ["l1", "l2"] {
+            assert_eq!(plain[level], golden[level][1], "{}", vector["id"]);
+            assert_eq!(full[level], plain[level]);
+            let key = format!("{level}_canonical");
+            assert!(plain.get(&key).is_none());
+            let bytes = STANDARD.decode(full[&key].as_str().unwrap()).unwrap();
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, golden[level][0]);
+        }
+    }
+    let one = run(
+        &mut cli(&[
+            "fingerprint",
+            "--json",
+            "--level",
+            "l2",
+            "--canonical",
+            "-e",
+            "1",
+        ]),
+        0,
+    );
+    let row = &results(&one)[0];
+    assert!(row.get("l1").is_none() && row.get("l1_canonical").is_none());
+    assert!(row["l2"].is_string() && row["l2_canonical"].is_string());
+}
+
+#[test]
+fn protected_literals_and_placeholder_ranges_use_distinct_unicode_buffers() {
+    let source = "/*😀 @p1*/ ROW(\"名\", @P0 + -42, \"B\", \"🎈\")\r\n";
+    let template = "/*😀 @p1*/ ROW(\"名\", @P0 + -@p1, \"B\", @p2)\r\n";
+    for unit in ["utf16", "utf8"] {
+        let count = |s: &str| {
+            if unit == "utf16" {
+                s.encode_utf16().count()
+            } else {
+                s.len()
+            }
+        };
+        let span = |s: &str, text: &str| {
+            let start = count(&s[..s.rfind(text).unwrap()]);
+            json!({"start": start, "end": start + count(text)})
+        };
+        let args = ["--offset-unit", unit, "--json", "-e", source];
+        let inventory = &results(&run(cli(&["literals"]).args(args), 0))[0];
+        let rows = &inventory["literals"];
+        assert_eq!(rows.as_array().unwrap().len(), 4);
+        assert_eq!(rows[0]["role"], "OutputName");
+        assert_eq!(rows[0]["slot"], Value::Null);
+        assert_eq!(rows[1]["slot"], 0);
+        assert_eq!(rows[1]["operator"], "MinusToken");
+        assert_eq!(rows[1]["side"], "Unary");
+        assert_eq!(rows[1]["call"], span(source, "ROW"));
+        assert_eq!(rows[1]["argument"], 1);
+        assert_eq!(rows[2]["role"], "OutputName");
+        assert_eq!(rows[3]["slot"], 1);
+        assert_eq!(rows[3]["value"], "🎈");
+        assert_eq!(rows[3]["span"], span(source, "\"🎈\""));
+        assert!(inventory.get("l1").is_none() && inventory.get("template").is_none());
+        let rendered = &results(&run(cli(&["template"]).args(args), 0))[0];
+        assert_eq!(rendered["template"], template);
+        assert_eq!(
+            rendered["placeholders"],
+            json!([span(template, "@p1"), span(template, "@p2")])
+        );
+        assert!(rendered.get("literals").is_none() && rendered.get("l2").is_none());
+    }
+}
+
+#[test]
+fn recovery_blocks_only_strict_products_and_never_emits_partial_keys() {
+    let args = [
+        "analyze",
+        "--json",
+        "-e",
+        "[Sales] +",
+        "-e",
+        "/* trivia */",
+        "-e",
+        "[X]",
+    ];
+    let recovered = results(&run(cli(&args).args(["--select", "diagnostics,refs"]), 0));
+    assert_eq!(recovered[0]["refs"][0]["name"], "Sales");
+    assert_eq!(recovered[1]["status"], "empty");
+    let out = run(
+        cli(&args).args([
+            "--select",
+            "refs,diagnostics,calls,edges,fingerprint,literals,template",
+        ]),
+        1,
+    );
+    assert!(out.stderr.is_empty());
+    let rows = results(&out);
+    for i in 0..2 {
+        assert_eq!(rows[i]["diagnostics"], recovered[i]["diagnostics"]);
+        assert_eq!(rows[i]["refs"], recovered[i]["refs"]);
+        for field in [
+            "calls",
+            "edges",
+            "l1",
+            "l2",
+            "literals",
+            "template",
+            "placeholders",
+        ] {
+            assert_eq!(rows[i].get(field), Some(&Value::Null), "{field}");
+        }
+    }
+    assert_eq!(rows[2]["literals"], json!([]));
+    assert_eq!(rows[2]["placeholders"], json!([]));
+    assert_eq!(rows[2]["template"], "[X]");
+    assert!(rows[2]["l1"].is_string());
+    let out = run(
+        &mut cli(&[
+            "fingerprint",
+            "--query",
+            "--canonical",
+            "--json",
+            "-e",
+            "EVALUATE {1} EVALUATE {",
+        ]),
+        1,
+    );
+    let row = &results(&out)[0];
+    for field in ["l1", "l2", "l1_canonical", "l2_canonical"] {
+        assert_eq!(row.get(field), Some(&Value::Null));
+    }
+    let limit = "(".repeat(1024);
+    let out = pipe(&["fingerprint", "--json"], limit.as_bytes(), 1);
+    assert_eq!(results(&out)[0]["fingerprintError"], "LimitExceeded");
 }
 
 #[test]

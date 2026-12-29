@@ -7,8 +7,9 @@ publish = false
 
 [dependencies]
 dax-core = { path = "../dax-core" }
-dax-analysis = { path = "../dax-analysis" }
+dax-analysis = { path = "../dax-analysis", features = ["_bindings"] }
 dax-diagnostics = { path = "../dax-diagnostics" }
+base64 = "0.22"
 globset = "0.4"
 ignore = "0.4"
 lexopt = "0.3"

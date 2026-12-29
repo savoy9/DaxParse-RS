@@ -1,21 +1,7 @@
 use super::*;
-use dax_analysis::{
-    FingerprintError, Literal,
-    bindings::{FINGERPRINT_VERSION, FingerprintFields},
-};
+use dax_analysis::{FingerprintError, Literal, bindings::FINGERPRINT_VERSION};
 
-pub fn select(selection: &mut FingerprintFields, field: &str) -> bool {
-    match field {
-        "l1" => selection.l1 = true,
-        "l2" => selection.l2 = true,
-        "l1_canonical" => selection.l1_canonical = true,
-        "l2_canonical" => selection.l2_canonical = true,
-        "literals" => selection.literals = true,
-        "template" => selection.template = true,
-        _ => return false,
-    }
-    true
-}
+pub use dax_analysis::bindings::select;
 
 pub fn error_name(error: FingerprintError) -> &'static str {
     match error {
