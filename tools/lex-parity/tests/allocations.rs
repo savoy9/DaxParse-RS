@@ -226,6 +226,10 @@ fn warmed_lexer_and_parser_reuse_storage_even_during_recovery() {
         (SourceKind::Query, rows[0]),
         (
             SourceKind::Query,
+            "DEFINE FUNCTION F.2T = () => 1 EVALUATE t.Dist.2t()",
+        ),
+        (
+            SourceKind::Query,
             "DEFINE TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP [X] VAR a=VAR.P(T[X]) EVALUATE F(T.INV.2T(a), ROWS COLUMNS, ASC BLANKS LAST)",
         ),
         (SourceKind::Expression, rows[1]),

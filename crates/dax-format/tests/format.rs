@@ -95,6 +95,16 @@ fn shared_goldens() {
 }
 
 #[test]
+fn two_t_calls_keep_the_callee_contiguous() {
+    let known = ["T.INV.2T", "T.DIST.2T"];
+    let row = serde_json::json!({"source":"t.inv.2t(t.Dist.2t(1,10),10)"});
+    let doc = parse(&row);
+    let formatted = check(&row, &doc, FormatOptions::default(), &known).unwrap();
+    assert_eq!(formatted, "T.INV.2T ( T.DIST.2T ( 1, 10 ), 10 )");
+    combinations(&row, &doc, &known);
+}
+
+#[test]
 fn existing_corpora() {
     for file in ["cases", "stress", "bmp", "fingerprint-v1"] {
         let data = std::fs::read_to_string(format!("../../fixtures/{file}.jsonl")).unwrap();

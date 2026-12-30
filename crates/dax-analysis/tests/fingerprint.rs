@@ -453,7 +453,7 @@ fn contextual_arguments_preserve_order_without_literal_slots_or_new_tags() {
         src.replace("ROWS COLUMNS", "COLUMNS ROWS"),
         src.replace("LAST", "FIRST"),
         src.replace("ASC", "DESC"),
-        src.replace("2T", "3T"),
+        src.replace("2T", "RT"),
     ] {
         assert_ne!(original.parameterized, keys(&changed, Query).parameterized);
     }

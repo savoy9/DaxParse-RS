@@ -28,8 +28,11 @@ Query	DEFINE TABLE V=T WITH VISUAL SHAPE DENSIFY "d" |EVALUATE V	0	VAR TABLE COL
 Query	DEFINE TABLE V=T WITH VISUAL SHAPE AXIS r GROUP [X] |	0	VAR TABLE COLUMN MEASURE FUNCTION EVALUATE DENSIFY	MPARAMETER	256	false	Complete
 Query	DEFINE VAR v=T WITH VISUAL SHAPE AXIS r |	0	EVALUATE	VAR
 Query	EVALUATE V WITH VISUAL SHAPE AXIS r |	1	EVALUATE	TABLE
-Expression	T.INV.2T|	0	. (	BracketedMember	256	false	Complete
-Query	DEFINE FUNCTION F.2T|	0	. =	(	256	false	Complete
+Expression	T.INV.2T|	0	(	.	256	false	Complete
+Expression	t.Dist.2t|	0	(	.	256	false	Complete
+Expression	F.2T|	0	-	(
+Query	DEFINE FUNCTION F.2T|	0	-	=
+Query	DEFINE FUNCTION T.INV.2T|	0	-	=
 Expression	F(|ROWS)	0	ROWS COLUMNS ASC DESC Expression , )	BLANKS	256	false	Complete
 Expression	F(ROWS |COLUMNS)	0	COLUMNS , ) BinaryOperator (	ROWS	256	false	Complete
 Expression	F("😀", columns|	0	ROWS , ) BinaryOperator	COLUMNS	256	false	Complete

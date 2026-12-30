@@ -345,10 +345,10 @@ UTF-16 spans and lossless byte tiling for 66,981 fixtures, 41,811 representable
 fuzz inputs and two supplementary-character limit cases. Parser replay compares
 canonical trees, ordered diagnostics and reconstruction for the same fixtures,
 14,052 representable parser fuzz inputs and three depth/lexer-limit cases.
-The [48 parser exceptions](docs/v1.0.1-spec.md#reproducible-fuzz-streams)
-cover 19 VAR operands, six DEFINE queries and 23 seeded dotted names.
-For each dotted name, replay checks the original v1.0.1 result and a
-separate v1.0.1 control for the expected Rust tree and diagnostics.
+The [25 parser exceptions](docs/v1.0.1-spec.md#reproducible-fuzz-streams)
+cover 19 VAR operands and six DEFINE queries. The 23 seeded dotted names
+match v1.0.1 directly; replay also checks each modified identifier control
+against its own v1.0.1 snapshot.
 Both streams also check `validate_into` against `parse_into` for exact byte
 spans, codes, severities and diagnostic order.
 Delete both generated `.bin` files after replay. `cargo test --workspace`

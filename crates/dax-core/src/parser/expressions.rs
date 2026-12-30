@@ -29,14 +29,6 @@ pub(super) struct List {
 
 use Frame::*;
 
-pub(super) fn digit_segment(source: &str, number: Token, suffix: Token) -> bool {
-    number.kind == DecimalLiteralToken
-        && number.span.text(source).starts_with('.')
-        && (suffix.kind == IdentifierToken || suffix.kind.is_keyword())
-        && number.span.end() == suffix.span.start
-        && suffix.span.end() - (number.span.start + 1) <= crate::MAX_CANDIDATE_LENGTH
-}
-
 impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     fn push(&mut self, frame: Frame) {
         self.work.frames.push(frame);
@@ -536,7 +528,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.finish(list.mark, list.kind);
     }
 
-    pub(super) fn name(&mut self) -> (NodeId, N) {
+    pub(super) fn name(&mut self, call_start: Option<u32>) -> (NodeId, N) {
         match self.kind() {
             QuotedIdentifierToken => return (self.atom(N::QuotedName), N::QuotedName),
             BracketedIdentifierToken => return (self.atom(N::BracketedName), N::BracketedName),
@@ -553,10 +545,10 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             self.atom(N::IdentifierName)
         };
         self.offer(&[DotToken]);
-        if !self.name_dot() {
+        if self.kind() != DotToken {
             return (first, N::IdentifierName);
         }
-        loop {
+        while self.kind() == DotToken {
             self.eat();
             self.category("DottedSegment");
             if self.kind() == IdentifierToken
@@ -572,45 +564,53 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 self.finish_fixed::<1>(segment, N::IdentifierName);
             }
             self.offer(&[DotToken]);
-            if !self.name_dot() {
-                break;
-            }
+        }
+        if self.kind() == DecimalLiteralToken
+            && let Some(start) = call_start
+        {
+            self.two_t_call_suffix(start);
         }
         (self.finish(mark, N::DottedName), N::DottedName)
     }
 
-    #[inline]
-    fn name_dot(&mut self) -> bool {
-        self.kind() == DotToken || (self.kind() == DecimalLiteralToken && self.split_segment())
-    }
-
     #[cold]
-    fn split_segment(&mut self) -> bool {
-        // Only here may the lexer's `.2` + `T` become `.` + `2T`. Keep
-        // both token slots and their trivia, including during recovery.
+    fn two_t_call_suffix(&mut self, call_start: u32) {
+        if self.peek(1) != IdentifierToken {
+            return;
+        }
+        let end = self.input_token(self.index + 1).span.end();
+        let name = TextSpan::bounds(call_start, end).text(self.source);
+        if !name.eq_ignore_ascii_case("T.INV.2T") && !name.eq_ignore_ascii_case("T.DIST.2T") {
+            return;
+        }
+        if self.peek(2) != OpenParenToken {
+            if O::ACTIVE && self.index + 2 == self.eof && self.depth < self.options.max_depth {
+                self.observer.add(frontier::Expected::fixed(OpenParenToken));
+                self.observer.stop(true);
+            }
+            return;
+        }
+        // Retain the two lexer slots and their trivia, even during recovery.
         let tokens = if let Some(start) = self.recovery_start {
             &mut self.work.input.tokens[self.index - start..]
         } else {
             &mut self.tree.tokens[self.index..]
         };
-        if !digit_segment(self.source, tokens[0], tokens[1]) {
-            return false;
-        }
         let start = tokens[0].span.start + 1;
-        let end = tokens[1].span.end();
         tokens[0].kind = DotToken;
         tokens[0].span.length = 1;
-        tokens[1].kind = IdentifierToken;
         tokens[1].span = TextSpan::bounds(start, end);
         self.current = DotToken;
         self.work.split_decimal = true;
-        true
+        self.eat();
+        self.atom(N::IdentifierName);
     }
+
     fn name_or_call(&mut self, budget: u8) {
         let mark = self.mark();
         let first = self.index;
         let start = self.span().start;
-        let (id, kind) = self.name();
+        let (id, kind) = self.name(Some(start));
         if O::ACTIVE {
             if matches!(kind, N::IdentifierName | N::DottedName)
                 && self.depth < self.options.max_depth

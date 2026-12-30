@@ -188,7 +188,11 @@ fn edits_across_contextual_boundaries_match_fresh_parse() {
         ..Default::default()
     };
     for (source, needle, new) in [
-        ("EVALUATE T.INV.2345Tail(1)", "Tail", ""),
+        ("EVALUATE T.INV.2T(1)", "T.INV", "F.INV"),
+        ("EVALUATE T.DIST.2T(1)", "2T", "2Tail"),
+        ("EVALUATE T.INV.2T(1)", "(", ".More("),
+        ("EVALUATE T.INV.2T(1)", ".2T", " .2T"),
+        ("EVALUATE T.DIST.RT(1)", "RT", "2T"),
         ("EVALUATE T.INV.2T(1)", "2T", "RT"),
         ("EVALUATE F(ROWS COLUMNS)", "COLUMNS", "ROWS"),
         ("EVALUATE F(ASC BLANKS LAST)", "LAST", "FIRST"),
@@ -216,6 +220,17 @@ fn edits_across_contextual_boundaries_match_fresh_parse() {
         )
         .unwrap();
         assert_identical(&tree, &parse(&out, options), &out);
+        let mut restored = String::new();
+        apply_edits_and_parse_into(
+            &out,
+            &[edit(at, at + new.len(), needle)],
+            options,
+            &mut tree,
+            &mut restored,
+        )
+        .unwrap();
+        assert_eq!(restored, source);
+        assert_identical(&tree, &parse(source, options), source);
     }
 }
 
