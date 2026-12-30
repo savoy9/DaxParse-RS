@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Dry run unless you type the exact selected tag (vX.Y.Z) to approve a GitHub Release'
+        description: 'Leave blank for a dry run. Enter the selected tag (vX.Y.Z) to request publication after manual approval.'
         type: string
         required: false
 
@@ -98,6 +98,18 @@ jobs:
           cargo package --locked -p dax-core
           mkdir assets
           cp target/package/dax-core-*.crate assets/
+      - name: Package standalone CLI
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+        run: |
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          cargo build --locked --release -p daxparse --target "$host"
+          folder="daxparse-$VERSION-$host"
+          mkdir "$folder"
+          binary=daxparse${{ matrix.platform == 'windows' && '.exe' || '' }}
+          cp LICENSE "target/$host/release/$binary" "$folder/"
+          tar -czf "assets/$folder.tar.gz" "$folder/LICENSE" "$folder/$binary"
       - name: Build WASM and test the downstream Rust project
         run: |
           rustup target add wasm32-unknown-unknown
@@ -130,7 +142,11 @@ jobs:
         with:
           name: packages-${{ matrix.platform }}
           # Only Linux supplies the platform-independent archives.
-          path: ${{ matrix.platform == 'linux' && 'assets/*' || 'assets/*.whl' }}
+          path: |
+            assets/*.whl
+            assets/*.tar.gz
+            ${{ matrix.platform == 'linux' && 'assets/*.crate' || '' }}
+            ${{ matrix.platform == 'linux' && 'assets/*.tgz' || '' }}
           if-no-files-found: error
 
   # A tolerated failure inside the package matrix would still make PRs wait.
@@ -159,7 +175,7 @@ jobs:
         with:
           name: packages-windows
           path: assets/windows
-      - name: Verify both PR wheels with the common Linux archives
+      - name: Verify both PR wheels and CLIs with the common Linux archives
         run: |
           python3 tools/release/verify.py --platform linux assets/linux
           ln assets/linux/*.crate assets/linux/*.tgz assets/windows/
@@ -219,4 +235,5 @@ jobs:
             echo "::error::Release or draft already exists for $tag"
             exit 1
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ./*
+          notes="Local DAX formatting, new call and visual shape syntax, and Rust recovery-only explanations. [Release notes and Rust migration guidance]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/README.md#changes-since-v040)"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --notes "$notes" --generate-notes ./*

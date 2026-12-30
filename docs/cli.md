@@ -1,11 +1,10 @@
 # daxparse: validation, inspection and analysis
 
-Build from this checkout with `cargo install --locked --path crates/daxparse`,
-or replace `daxparse` below with `cargo run --locked -p daxparse --`.
-Use an edition 2024 Rust toolchain. This is the proposed 0.4 interface,
-not a registry package or a promise of 1.0 compatibility. The
-[v0.3.0 release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0)
-has library artifacts, **not** standalone `daxparse` binaries.
+[Install a standalone v0.5.0 binary](releases.md#standalone-cli) or build from
+the tagged checkout with `cargo install --locked --path crates/daxparse`
+using an edition 2024 Rust toolchain. For development replace `daxparse`
+below with `cargo run --locked -p daxparse --`. This is the 0.5 interface,
+not a registry package or a promise of 1.0 compatibility.
 
 ```sh
 daxparse -e 'SUM(Sales[Amount])'
@@ -439,14 +438,11 @@ entire uncompressed result; storage and process overhead vary by host.
 | `metrics,refs,l2,occurrences` | IPC stream | 98,725 | 17.4 | 50,251,720 |
 | `metrics,refs,l2,occurrences` | JSONL | 38,862 | 11.1 | 127,915,162 |
 
-### Distribution prerequisites
+### Distribution
 
-Standalone GitHub Release binaries for Windows, Linux and macOS are
-intended for 0.4, not installed by the library packages. Before shipping,
-maintainers still need to choose targets and minimum runtimes, build and
-smoke-test each artifact on its target, package binaries with licenses and
-checksums, and authorize the release workflow, tag and publication. Those
-steps are separate from this source installation.
+Library packages do not install the CLI. See the [standalone archives and
+platform policy](releases.md#standalone-cli). The Windows archive links the
+C runtime statically, so its size can differ from the source build above.
 
 ## Verify a source build
 

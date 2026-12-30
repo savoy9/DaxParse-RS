@@ -1,11 +1,10 @@
-# Choose a DaxParse-RS API (v0.3.0)
+# Choose a DaxParse-RS API (v0.5.0)
 
-[Install](../README.md#install-v030) · [Run the cookbook](../examples/cookbook/README.md) ·
-[Syntax compatibility](compatibility.md) · [Released signatures](signatures.md)
+[Install](../README.md#install-v050) · [v0.3.0 cookbook](../examples/cookbook/README.md) ·
+[Syntax compatibility](compatibility.md) · [Binding signatures](source-signatures.md)
 
-This guide targets the shipped packages. The separate
-[source-build signatures](source-signatures.md) and [formatting examples](#format-dax-source-builds-only)
-track the checkout, not a release.
+For one-off inspection, CI or streaming pipelines without a wrapper, use
+the [standalone CLI](cli.md). For library use, choose a binding below.
 
 Choose **Rust** to walk or transform a complete syntax tree, **TypeScript**
 for a browser or Node editor, or **Python** to check a column of formulas.
@@ -19,10 +18,12 @@ names exist in a model.
 | List names and function calls | `ReducedReferences::extract` or `ParseArena::references` | `references`, `doc.references()` | `extract_references` |
 | Navigate syntax | Full CST, parents, children and typed views | `doc.root.walk`, `doc.nodeAtUtf16` | `doc.root.walk` |
 | Edit source | `TextEdit`, `apply_edits`, `PatchMap` | `applyEdits`, `doc.applyEdits` | `apply_edits`, `rename_references` |
+| [Format DAX](#format-dax) | `dax_format::format` | `format`, `doc.format` | `format`, `doc.format` |
 | Reuse across revisions | `Document`, `ParseArena`, `apply_edits_and_parse_into` | `DaxDocument` | `Document` |
 | [Analyze local dependencies](analysis.md) | `dax_analysis::Analysis::new` | `doc.analysis()` | `doc.analysis()` |
 | [Inspect a caret or explain an error](editor.md) | `dax_editor::Editor` | `doc.cursor`, `doc.explain` | `doc.cursor`, `doc.explain` |
-| Process Arrow columns | No built-in adapter | No built-in adapter | Five `_arrow` operations including `analyze_arrow` |
+| [Fingerprint workloads](analysis.md#structural-fingerprints) | `Analysis::fingerprints` | `doc.analysis()?.fingerprints()` | `doc.analysis().fingerprints()` on valid input |
+| Process Arrow columns | [`dax-arrow`](analysis.md#native-arrow-batches) | No built-in adapter | Five `_arrow` operations including `analyze_arrow` |
 
 Use reference extraction for a flat list of names. Choose a [document](documents.md)
 for argument slots, attached comments, repeated queries or revision-checked edits.
@@ -57,17 +58,16 @@ before relying on results from recovered input.
 
 ## Rust
 
-After [cookbook setup](../examples/cookbook/README.md#setup), generate the
-public reference from the shipped crate, from the repository root:
+From the v0.5.0 checkout or [extracted crate](releases.md#consume-the-downloads), run:
 
 ```sh
-cargo doc --manifest-path examples/cookbook/Cargo.toml --locked -p dax-core --open
+cargo doc --locked -p dax-core --no-deps --open
 ```
 
-The archive contains only `dax-core`. For the optional analysis and editor
-crates, use the [same Git tag](../README.md#install-v030) for all Rust
+The archive contains only `dax-core`. For the optional analysis, Arrow, formatting and editor
+crates, use the [same Git tag](../README.md#install-v050) for all Rust
 dependencies. From that tagged checkout run
-`cargo doc --locked --no-deps -p dax-core -p dax-analysis -p dax-editor --open`.
+`cargo doc --locked --no-deps -p dax-core -p dax-analysis -p dax-arrow -p dax-editor -p dax-format --open`.
 
 | Entry point | Result and lifetime |
 |---|---|
@@ -85,7 +85,7 @@ See [core](../README.md#core) and [rewrite details](../README.md#rewriting-and-e
 
 ## TypeScript and JavaScript
 
-[Generated declarations](signatures.md#typescript) · [WASM package](../packages/dax-wasm/README.md)
+[Generated declarations](source-signatures.md#typescript) · [WASM package](../packages/dax-wasm/README.md)
 
 Import from `@daxparse/wasm` and `await init()` once before use. Node ESM
 reads the packaged binary. In a browser, keep it relative to the module
@@ -111,8 +111,8 @@ escape names and values. `stripComments` adds no spaces; tokens can fuse.
 
 ## Python
 
-[Wheel type stubs](signatures.md#python) · [Syntax views](signatures.md#dax_parsesyntax) ·
-[Editor types](signatures.md#dax_parseeditor) · [Offset helpers](signatures.md#dax_parsetext) ·
+[Wheel type stubs](source-signatures.md#python) · [Syntax views](source-signatures.md#dax_parsesyntax) ·
+[Editor types](source-signatures.md#dax_parseeditor) · [Offset helpers](source-signatures.md#dax_parsetext) ·
 [Python package](../crates/dax-py/README.md)
 
 Import `dax_parse`. `validate` returns a dict with `valid`, `error_count`,
@@ -142,10 +142,12 @@ For [selected analysis fields](analysis.md#costs-and-columns), use
 above, it returns a non-null struct with `status` (`null`, `empty`, `invalid`
 or `valid`) and `diagnostics` for every row. Only valid rows have analysis values.
 
-## Format DAX (source builds only)
+<a id="format-dax-source-builds-only"></a>
 
-Use the [cookbook source builds](../examples/cookbook/README.md#format-a-measure-source-builds-only),
-not v0.3.0. Format any of the [13 source kinds](compatibility.md#source-kinds)
+## Format DAX
+
+Use the v0.5.0 wheel or npm tarball, not the v0.3.0 cookbook packages.
+Format any of the [13 source kinds](compatibility.md#source-kinds)
 locally. `format` on text takes the same parse options as a document;
 `doc.format` reuses the current parse without changing the source, revision
 or live views. Only the proposed result is reparsed for validation.

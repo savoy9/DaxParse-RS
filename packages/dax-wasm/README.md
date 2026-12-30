@@ -3,7 +3,8 @@
 Install the prebuilt package directly from GitHub Releases:
 
 ```sh
-npm install https://github.com/savoy9/DaxParse-RS/releases/download/v0.3.0/daxparse-wasm-0.3.0.tgz
+gh release download v0.5.0 --repo savoy9/DaxParse-RS --pattern daxparse-wasm-0.5.0.tgz
+npm install ./daxparse-wasm-0.5.0.tgz
 ```
 
 Typed ESM for Node and browsers. Call `await init()` once. Node reads the
@@ -28,11 +29,14 @@ try {
 }
 ```
 
-For [local analysis](../../docs/analysis.md) in v0.3.0, use
+After `init()`, import `format` from `@daxparse/wasm` for one-shot text or
+use `doc.format()` to [format a retained document](../../docs/api.md#format-dax) without editing it.
+
+For [local analysis](../../docs/analysis.md) in v0.5.0, use
 `doc.analysis()` and select `metrics()`, `occurrences()` or `graph()`.
 `release()` drops the shared analysis indexes without freeing `doc`.
-For [`fingerprints()`](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
-[build the package](#build-and-measure) from main; the v0.3.0 tarball does not include it.
+For [workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
+select `analysis.fingerprints(['l2'])` on a valid document's analysis.
 
 For one-shot calls use `parse` (validity and diagnostics), `validate`,
 `references`, `lex` (tokens including EOF and lexer diagnostics), `syntaxFacts`

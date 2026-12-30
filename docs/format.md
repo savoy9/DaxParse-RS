@@ -1,9 +1,9 @@
-# Format retained DAX (source build)
+# Format retained DAX
 
-[Python and TypeScript examples](api.md#format-dax-source-builds-only)
+[Python and TypeScript examples](api.md#format-dax)
 use this same formatter in the wheel and WASM package.
 
-Use `dax-format` and `dax-core` from the same checkout. Both use `no_std` +
+Use `dax-format` and `dax-core` from the [same Git tag](../README.md#install-v050). Both use `no_std` +
 `alloc`. The formatter is a separate dependency, not a parser feature.
 
 ```rust

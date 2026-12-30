@@ -75,7 +75,7 @@ For queries, walk Rust `syntax::Query`, Python `syntax.Query`, or TS
 statements but excludes `DEFINE` and the query-level visual shape.
 The `evaluations` iterator gives each `EVALUATE`
 with its own table, optional shape, ordering and start-at clause. `define`
-owns ordered definitions. In source builds, a `WITH VISUAL SHAPE` separating
+owns ordered definitions. In v0.5.0, a `WITH VISUAL SHAPE` separating
 a `TABLE` from another definition is the table's `shape`; the final shape
 before `EVALUATE` remains the query's `shape`.
 

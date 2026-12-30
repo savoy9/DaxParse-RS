@@ -6,11 +6,12 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 
 | Module | Use |
 |---|---|
-| [`daxparse`](docs/cli.md) | Source-build CLI: validate DAX, inspect syntax and references, analyze dependencies, stream [JSONL and Arrow IPC](docs/cli.md#batch-pipelines), or try [interactive assistance](docs/cli.md#interactive-assistance) |
+| [`daxparse`](docs/cli.md) | Standalone CLI: validate DAX, inspect syntax and references, analyze dependencies, stream [JSONL and Arrow IPC](docs/cli.md#batch-pipelines), or try [interactive assistance](docs/cli.md#interactive-assistance) |
 | [`dax-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
-| [`dax-analysis`](docs/analysis.md) | Optional, revision-bound local uses, dependency families and structural metrics (v0.3.0 Git tag, not the core archive); [workload fingerprints](docs/analysis.md#structural-fingerprints) require a build of main |
-| [`dax-editor`](docs/editor.md) | Optional caret context, grammar, local navigation, recovery explanations and verified edit proposals (v0.3.0 Git tag, not the core archive) |
-| [`dax-format`](docs/format.md) | Optional Rust formatter for retained documents, with comment preservation and checked output (source build only) |
+| [`dax-analysis`](docs/analysis.md) | Revision-bound local uses, dependency families, structural metrics and [workload fingerprints](docs/analysis.md#structural-fingerprints) |
+| [`dax-arrow`](docs/analysis.md#native-arrow-batches) | Native in-memory Arrow operations shared by Rust, Python and the CLI |
+| [`dax-editor`](docs/editor.md) | Optional caret context, grammar, local navigation, recovery explanations and verified edit proposals |
+| [`dax-format`](docs/format.md) | Optional Rust formatter for retained documents, with comment preservation and checked output |
 | [`dax-diagnostics`](crates/dax-diagnostics) | Internal source-build helper for shared Python and WASM diagnostic ranges and excerpts |
 | [`dax-wasm`](packages/dax-wasm/README.md) | Typed browser/Node ESM, one-shot operations and reusable `DaxDocument` |
 | [`dax-py`](crates/dax-py/README.md) | CPython 3.9+ stable-ABI wheel, scalar helpers, Arrow columns and PySpark examples |
@@ -19,14 +20,45 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
 
-**Start here (v0.3.0):** [Choose an API](docs/api.md) ·
+**Start here (v0.5.0):** [Choose an API](docs/api.md) ·
 [Run the cookbook](examples/cookbook/README.md) ·
 [Work with a document](docs/documents.md) ·
 [Check C# syntax compatibility](docs/compatibility.md).
 
-The cookbook uses the published packages, not the workspace manifests.
-Compare the [released declarations](docs/signatures.md) with the
-[source-build declarations](docs/source-signatures.md) when working from main.
+## Changes since v0.4.0
+
+**Format DAX locally.** [Rust](docs/format.md) formats retained documents.
+[Python and TypeScript](docs/api.md#format-dax) also accept one-shot text.
+Formatting preserves comments and validates the result without editing the
+input. Invalid syntax returns diagnostics, not partially formatted text.
+The formatter shares the WASM module, so even parser-only clients download
+[more bytes](docs/format.md#webassembly-size). The CLI has no format command.
+
+**Explain recovery without completions.** Rust's
+[`Editor::explain_recovery`](docs/editor.md) skips grammar-prefix parsing
+and omits `expected`. Keep `explain` for expectations, including in both
+bindings. The savings depend on the diagnostic and workload; this is not
+a general parser speedup.
+
+**Syntax and migration.** Calls now accept `VAR.P`, `VAR.S`, digit-leading
+dotted segments such as `T.INV.2T`, axis pairs such as `ROWS COLUMNS` and
+directed sort arguments such as `DESC BLANKS LAST`. A visual shape on a
+`DEFINE TABLE` can precede another definition. Update exhaustive Rust
+`NodeKind` matches for `AxisPair` (2303) and `SortDirection` (2304).
+See [syntax compatibility](docs/compatibility.md#upgrading-from-v040)
+for tree, token and diagnostic changes. This is syntax support, not Power BI
+engine validation.
+
+See the [v0.5.0 declarations](docs/source-signatures.md); the standalone
+cookbook and [its declarations](docs/signatures.md) remain pinned to v0.3.0.
+
+## Changes since v0.3.0
+
+Run [daxparse](docs/cli.md) without a language runtime on Windows x64, Linux
+x86-64 or Apple silicon macOS. Its commands and machine schemas are pre-1.0.
+Rust, Python and TypeScript now support [structural fingerprints, literal
+inspection and templates](docs/analysis.md#structural-fingerprints). For native
+Arrow batches, use `dax-arrow` from the same Git tag as `dax-core`.
 
 ## Changes since v0.2.0
 
@@ -51,34 +83,44 @@ Python table renames skip them and reject renames that would capture a local.
 Duplicate `DEFINE VAR` names can leave `Reference::declaration` as `None`
 even for a `Variable`. Reacquire live syntax views after document updates.
 
-## Install v0.3.0
+<a id="install-v030"></a>
 
-Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0),
-not crates.io, npm or PyPI. To download and verify all five packages in a
+For the v0.3.0 cookbook, follow its [pinned setup](examples/cookbook/README.md#setup).
+
+## Install v0.5.0
+
+Use [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases),
+not crates.io, npm or PyPI. To download and verify all eight packages in a
 fresh directory with GitHub CLI and GNU coreutils:
 
 ```sh
-gh release download v0.3.0 --repo savoy9/DaxParse-RS
+gh release download v0.5.0 --repo savoy9/DaxParse-RS
 sha256sum --check SHA256SUMS
 ```
+
+**CLI**: [choose the archive for your platform](docs/releases.md#standalone-cli),
+extract it, then run `daxparse --help` from your PATH. Alternatively, install
+from source with `cargo install --locked --git https://github.com/savoy9/DaxParse-RS.git --tag v0.5.0 daxparse`.
 
 **Rust** (edition 2024 toolchain): add the tagged dependency to `Cargo.toml`.
 
 ```toml
 [dependencies]
-dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.3.0" }
+dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.5.0" }
 ```
 
 Commit the consumer's `Cargo.lock` to pin the resolved commit and build with
-`--locked`. Alternatively, extract `tar -xzf dax-core-0.3.0.crate` beside
-`Cargo.toml` and use `dax-core = { path = "dax-core-0.3.0" }` instead.
+`--locked`. Alternatively, extract `tar -xzf dax-core-0.5.0.crate` beside
+`Cargo.toml` and use `dax-core = { path = "dax-core-0.5.0" }` instead.
+For `dax-analysis`, `dax-editor`, `dax-format` or `dax-arrow`, use the Git dependency
+form for all DaxParse crates, not a mix of Git and extracted sources.
 
 **JavaScript / TypeScript** (Node 22 or browser ESM): install the tarball
 in your project. It includes the WASM binary, loaders and type declarations.
 Call `await init()` before parsing; see the [binding examples](packages/dax-wasm/README.md).
 
 ```sh
-npm install ./daxparse-wasm-0.3.0.tgz
+npm install ./daxparse-wasm-0.5.0.tgz
 ```
 
 **Python** (standard CPython 3.9+): in a virtual environment, install
@@ -88,11 +130,11 @@ Only column operations need PyArrow 16+.
 
 ```sh
 # Linux x86-64 (glibc 2.28+)
-uv pip install ./dax_parse-0.3.0-cp39-abi3-manylinux_2_28_x86_64.whl
+uv pip install ./dax_parse-0.5.0-cp39-abi3-manylinux_2_28_x86_64.whl
 # macOS 11+ (Apple silicon)
-uv pip install ./dax_parse-0.3.0-cp39-abi3-macosx_11_0_arm64.whl
+uv pip install ./dax_parse-0.5.0-cp39-abi3-macosx_11_0_arm64.whl
 # Windows x64
-uv pip install ./dax_parse-0.3.0-cp39-abi3-win_amd64.whl
+uv pip install ./dax_parse-0.5.0-cp39-abi3-win_amd64.whl
 ```
 
 ## Measured results

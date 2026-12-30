@@ -8,6 +8,20 @@ cd "$work"
 
 tar -xzf "$assets"/dax-core-*.crate
 crate=$(basename "$assets"/dax-core-*.crate .crate)
+archive=$(basename "$assets"/daxparse-*.tar.gz .tar.gz)
+tar -xzf "$assets/$archive.tar.gz"
+cli="./$archive/daxparse"
+if [[ -f "$cli.exe" ]]; then cli="$cli.exe"; fi
+"$cli" --help >help.txt
+grep -Fx "daxparse ${crate#dax-core-}" help.txt
+"$cli" check --quiet -e 'SUM(Sales[Amount])'
+"$cli" check --quiet -e 'T.INV.2T(VAR.P(T[X]), ROWS COLUMNS, DESC BLANKS FIRST)'
+status=0
+"$cli" check --quiet -e 'SUM(' || status=$?
+if [[ $status != 1 ]]; then echo "Invalid DAX returned $status, expected 1" >&2; exit 1; fi
+"$cli" analyze --select calls --json -e 'SUM([x])' >report.json
+python -c 'import json; r = json.load(open("report.json")); assert r["schemaVersion"] == 1 and r["results"][0]["calls"] == 1'
+
 cargo test --locked --offline --quiet --manifest-path "$crate/Cargo.toml"
 mkdir src
 cat >Cargo.toml <<EOF
