@@ -235,6 +235,13 @@ Replace each `IdentifierName`, `QuotedName`, `BracketedName` and
 parameter declaration's name token is likewise one atom. Use the most
 specific applicable row; every remaining token is `80`.
 
+For the [source-build argument extensions](v1.0.1-spec.md#rust-grammar-extensions),
+`AxisPair` and `SortDirection` are transparent: the `Argument` counts
+the two or three contextual words as direct `80` atoms in source order.
+There is no new wire tag or literal slot. A digit-leading function segment
+is a single name atom inside `DottedName`. No previously valid input needs
+a different encoding.
+
 | Atom tag | Payload |
 | --- | --- |
 | `80` | `text` ASCII-lowercased token spelling, including punctuation, operators, keywords and hint words |

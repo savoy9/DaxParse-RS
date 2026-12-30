@@ -70,6 +70,35 @@ fn doc(source: &str) -> Document {
 }
 
 #[test]
+fn call_prefixes_preserve_roles_and_distinguish_replacement_from_insertion() {
+    for (source, at, expected) in [
+        (
+            "VAR.P()",
+            4,
+            &[("P", "DottedSegment"), ("S", "DottedSegment")][..],
+        ),
+        ("VAR.P()", 5, &[("(", "Punctuation")]),
+        (
+            "F(ASC BLANKS LAST)",
+            13,
+            &[
+                ("FIRST", "ContextualKeyword"),
+                ("LAST", "ContextualKeyword"),
+            ],
+        ),
+    ] {
+        let d = doc(source);
+        let c = Editor::new(&d).cursor(&d, at).unwrap();
+        let items = c.expectations(&d).unwrap().value.items;
+        let actual: Vec<_> = items
+            .iter()
+            .map(|i| (i.spelling.unwrap(), i.role))
+            .collect();
+        assert_eq!(actual, expected, "{source} at {at}");
+    }
+}
+
+#[test]
 fn recovered_gaps_keep_scope_and_confidence() {
     use dax_editor::Confidence;
     let d = doc("VAR x=1 RETURN (VAR x=2 RETURN )");

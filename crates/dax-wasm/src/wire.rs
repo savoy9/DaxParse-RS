@@ -23,7 +23,7 @@ names! {
     node_name, NodeKind,
     ParenthesizedExpression, PrefixUnaryExpression, BinaryExpression, MembershipExpression,
     CallExpression, LiteralExpression, VariationExpression, IdentifierName, QuotedName, BracketedName, QualifiedName,
-    DottedName, ArgumentList, Argument, OmittedArgument, VariableExpression, VariableDeclaration,
+    DottedName, ArgumentList, Argument, OmittedArgument, AxisPair, SortDirection, VariableExpression, VariableDeclaration,
     ReturnClause, TableConstructorExpression, RowConstructorExpression, LambdaExpression,
     ParameterList, Parameter, ParameterTypeClause, TypeHint, SubtypeHint, PassingModeHint,
     DefaultValueClause, ExpressionCompilationUnit, UdfBodyCompilationUnit, QueryCompilationUnit,

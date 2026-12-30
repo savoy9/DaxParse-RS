@@ -91,7 +91,9 @@ pub fn apply_edits_and_parse_into(
     let site = same_options
         .then(|| reuse::Site::find(tree, edits))
         .flatten();
-    if relex(edits, out, tree) {
+    // A contextual dotted segment has different boundaries from the raw
+    // lexer stream. An edit anywhere can change whether we reach that name.
+    if !tree.workspace.as_ref().unwrap().split_decimal && relex(edits, out, tree) {
         #[cfg(not(target_family = "wasm"))]
         if let Some(site) = site
             && site.apply(tree, out, options)
@@ -198,6 +200,7 @@ fn run<const CST: bool, const REFS: bool>(
     }
     let mut work = tree.workspace.take().unwrap_or_default();
     work.options = options;
+    work.split_decimal = false;
     let eof = tree.tokens.len() - 1;
     let terminal = eof > 0 && tree.tokens[eof - 1].state == TokenState::TerminalRecovery;
     let mut p = Parser::<CST, REFS, _> {
@@ -221,6 +224,7 @@ fn run<const CST: bool, const REFS: bool>(
         braces: 0,
         lists: 0,
         defining: false,
+        shape_boundary: None,
         visual: Visual::None,
         resync: Resync::Root,
         suppress: false,
@@ -257,6 +261,7 @@ struct RecoveryInput {
 #[derive(Default, Debug)]
 pub(crate) struct Workspace {
     options: ParseOptions,
+    split_decimal: bool,
     #[cfg(not(target_family = "wasm"))]
     fragment: Option<alloc::boxed::Box<ParseArena>>,
     input: RecoveryInput,
@@ -313,6 +318,7 @@ struct Parser<'a, const CST: bool, const REFS: bool, O> {
     braces: u32,
     lists: u32,
     defining: bool,
+    shape_boundary: Option<usize>,
     visual: Visual,
     resync: Resync,
     suppress: bool,
@@ -402,6 +408,14 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             &self.work.input.tokens[index - start]
         } else {
             &self.tree.tokens[index]
+        }
+    }
+
+    fn remaining(&self) -> &[Token] {
+        if let Some(start) = self.recovery_start {
+            &self.work.input.tokens[self.index - start..]
+        } else {
+            &self.tree.tokens[self.index..]
         }
     }
 

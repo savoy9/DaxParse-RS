@@ -75,7 +75,20 @@ For queries, walk Rust `syntax::Query`, Python `syntax.Query`, or TS
 statements but excludes `DEFINE` and the query-level visual shape.
 The `evaluations` iterator gives each `EVALUATE`
 with its own table, optional shape, ordering and start-at clause. `define`
-owns ordered definitions. A row or table's `elements` are direct slots:
+owns ordered definitions. In source builds, a `WITH VISUAL SHAPE` separating
+a `TABLE` from another definition is the table's `shape`; the final shape
+before `EVALUATE` remains the query's `shape`.
+
+In a call, `ROWS COLUMNS` and `COLUMNS ROWS` each occupy one supplied slot.
+Walk its expression as `AxisPair` and read `rows_first` (`rowsFirst` in TS).
+For `ASC` or `DESC` followed by `BLANKS FIRST` or `BLANKS LAST`, walk
+`SortDirection` and read `descending` and `blanks_first` (`blanksFirst` in
+TS). These are Boolean methods in Rust and properties in Python and TS.
+The words in these phrases do not produce model references. A lone `ROWS`
+or `ASC` retains its ordinary name syntax. The parser does not check which
+functions accept the phrases.
+
+A row or table's `elements` are direct slots:
 the first element of `{{5}}` is `{5}`, not `5`. To extend a projection,
 edit the inventory in `tools/generate_syntax.py`, run it with Python 3.10+
 and rustfmt, then run `--check`. Consumer builds use checked-in sources.

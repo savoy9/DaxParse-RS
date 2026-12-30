@@ -6,6 +6,26 @@ import { Cursor, DaxDocument as NativeDocument } from '../pkg/dax_wasm.js';
 
 await init();
 
+test('contextual query syntax retains typed controls and UTF-16 callee spans', () => {
+    const source = 'DEFINE TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP [X] DENSIFY "d" VAR a=1 ' +
+        'EVALUATE /*😀*/ T.DIST.2T(VAR.S(T[X]), columns ROWS, ASC blanks LAST)';
+    const doc = new DaxDocument(source, {sourceKind: 'Query', strict: true});
+    try {
+        assert.equal(parse(source, {sourceKind: 'Query'}).valid, true);
+        const [table] = doc.root.walk('TableDefinition');
+        assert.equal(table.shape.densify.expression.text, '"d"');
+        const [axes] = doc.root.walk('AxisPair');
+        const [sort] = doc.root.walk('SortDirection');
+        assert.equal(axes.rowsFirst, false);
+        assert.equal(sort.descending, false);
+        assert.equal(sort.blanksFirst, false);
+        const [call] = doc.root.walk('CallExpression', {name: 'T.DIST.2T'});
+        assert.deepEqual(call.callee.span, {start: source.indexOf('T.DIST'), length: 9});
+        assert.ok(call.arguments.at(1).expression.sameNode(axes));
+        assert.deepEqual(doc.references().map(r => r.name), ['T', 'X', 'T.DIST.2T', 'VAR.S', 'X']);
+    } finally { doc.free(); }
+});
+
 test('optional query and parameter getters close native cursors before returning', t => {
     const created = t.mock.method(NativeDocument.prototype, 'cursor');
     const freed = t.mock.method(Cursor.prototype, 'free');

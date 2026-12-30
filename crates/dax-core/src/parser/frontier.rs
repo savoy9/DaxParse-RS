@@ -9,7 +9,7 @@ pub struct Expected {
 }
 
 impl Expected {
-    fn fixed(k: K) -> Self {
+    pub(super) fn fixed(k: K) -> Self {
         Self {
             role: if k.is_keyword() {
                 "Keyword"
@@ -105,7 +105,11 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     }
     #[inline(always)]
     pub(super) fn words(&mut self, words: &[&'static str]) {
-        if O::ACTIVE && self.index == self.eof {
+        self.words_at(0, words);
+    }
+    #[inline(always)]
+    pub(super) fn words_at(&mut self, offset: usize, words: &[&'static str]) {
+        if O::ACTIVE && self.index + offset == self.eof {
             for &word in words {
                 self.observer.add(Expected {
                     role: "ContextualKeyword",

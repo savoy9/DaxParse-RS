@@ -113,6 +113,10 @@ fn structural_revisions_and_failed_proofs_match_fresh_parse() {
             "([x] + 2) ^ 3",
             "-[x]",
             "G(,2,)",
+            "T.INV.2T(1)",
+            "VAR.P(T[X])",
+            "ROWS COLUMNS",
+            "DESC BLANKS LAST",
             "{(1,2)}",
             "x // comment\n",
             "VAR a=1 RETURN a",
@@ -148,6 +152,69 @@ fn structural_revisions_and_failed_proofs_match_fresh_parse() {
         let mut tree = parse(source, options);
         let mut out = String::new();
         apply_edits_and_parse_into(source, &edits, options, &mut tree, &mut out).unwrap();
+        assert_identical(&tree, &parse(&out, options), &out);
+    }
+}
+
+#[test]
+fn decimal_total_edits_match_fresh_shape_ownership() {
+    let options = ParseOptions {
+        source_kind: SourceKind::Query,
+        ..Default::default()
+    };
+    for tail in ["VAR a=1 EVALUATE V", "EVALUATE VAR a=1 RETURN V"] {
+        let mut source =
+            alloc::format!("DEFINE TABLE V=T WITH VISUAL SHAPE AXIS r GROUP [X] TOTAL 1.5{tail}");
+        let at = source.find("1.5").unwrap();
+        let mut tree = parse(&source, options);
+        let mut out = String::new();
+        for change in [edit(at, at + 1, ""), edit(at, at, "1")] {
+            apply_edits_and_parse_into(&source, &[change], options, &mut tree, &mut out).unwrap();
+            let fresh = parse(&out, options);
+            assert_eq!(tree.diagnostics, fresh.diagnostics, "{out}");
+            assert_identical(&tree, &fresh, &out);
+            assert!(tree.diagnostics.is_empty(), "{out}");
+            assert_eq!(tree.to_full_string(tree.root().unwrap(), &out), out);
+            assert!(tree.references(&out).eq(fresh.references(&out)));
+            mem::swap(&mut out, &mut source);
+        }
+    }
+}
+
+#[test]
+fn edits_across_contextual_boundaries_match_fresh_parse() {
+    let options = ParseOptions {
+        source_kind: SourceKind::Query,
+        ..Default::default()
+    };
+    for (source, needle, new) in [
+        ("EVALUATE T.INV.2345Tail(1)", "Tail", ""),
+        ("EVALUATE T.INV.2T(1)", "2T", "RT"),
+        ("EVALUATE F(ROWS COLUMNS)", "COLUMNS", "ROWS"),
+        ("EVALUATE F(ASC BLANKS LAST)", "LAST", "FIRST"),
+        (
+            "DEFINE TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP [X] EVALUATE V",
+            "EVALUATE",
+            "VAR a=1 EVALUATE",
+        ),
+        (
+            "DEFINE TABLE V=T WITH VISUAL SHAPE DENSIFY \"d\" VAR a=1 EVALUATE V",
+            "VAR a=1 ",
+            "",
+        ),
+    ] {
+        let at = source.find(needle).unwrap();
+        let mut tree = parse(source, options);
+        assert!(tree.diagnostics.is_empty(), "{source}");
+        let mut out = String::new();
+        apply_edits_and_parse_into(
+            source,
+            &[edit(at, at + needle.len(), new)],
+            options,
+            &mut tree,
+            &mut out,
+        )
+        .unwrap();
         assert_identical(&tree, &parse(&out, options), &out);
     }
 }

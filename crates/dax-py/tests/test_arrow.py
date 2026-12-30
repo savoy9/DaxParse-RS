@@ -8,6 +8,17 @@ import pytest
 import dax_parse as dax
 
 
+def test_contextual_query_arguments_match_scalar_references_and_analysis():
+    source = ("DEFINE TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP [X] VAR x=1 "
+              "EVALUATE /*😀*/ F(VAR.S(T[X]), T.INV.2T(x), ROWS COLUMNS, DESC BLANKS LAST)")
+    column = pa.array([source, "EVALUATE F(ROWS ROWS)", None])
+    assert dax.validate_arrow(column, "Query").field("valid").to_pylist() == [True, False, None]
+    assert dax.extract_references_arrow(column, "Query")[0].as_py() == dax.extract_references(source, "Query")
+    report = dax.analyze_arrow(column, ["calls", "l1", "l2"], "Query")[0].as_py()
+    assert report["calls"] == 3 and report["fingerprint_error"] is None
+    assert len(report["l1"]) == len(report["l2"]) == 16
+
+
 @pytest.mark.parametrize("dtype", [pa.string(), pa.large_string()])
 def test_strip_sliced_strings(dtype):
     values = pa.array(["offset", None, '/*😀*/"//x"', "1 --note\r\n+ 2", ""], type=dtype)

@@ -442,6 +442,22 @@ class Densify(NodeView):
         return self._node(1)
 
 
+class AxisPair(NodeView):
+    @property
+    def rows_first(self) -> bool:
+        return self._token(0).text.upper() == "ROWS"
+
+
+class SortDirection(NodeView):
+    @property
+    def descending(self) -> bool:
+        return self._token(0).text.upper() == "DESC"
+
+    @property
+    def blanks_first(self) -> bool:
+        return self._token(2).text.upper() == "FIRST"
+
+
 class Variables(NodeView):
     @property
     def declarations(self) -> Iterator[Variable]:
@@ -637,6 +653,10 @@ class TableDefinition(NodeView):
     def annotations(self) -> Iterator[Annotation]:
         return self._direct(3207)
 
+    @property
+    def shape(self) -> Optional[VisualShape]:
+        return next(self._direct(3300), None)
+
 
 class MParameterDefinition(NodeView):
     @property
@@ -738,6 +758,8 @@ _filters = {NodeView: 0, Name: 1, ReferenceUse: 2, Argument: 3,
             Group: 3302,
             Total: 3303,
             Densify: 3304,
+            AxisPair: 2303,
+            SortDirection: 2304,
             Variables: 2400,
             Variable: 2401,
             QueryVariable: 3203,
@@ -778,6 +800,8 @@ _kinds = {
     2300: ("ArgumentList", NodeView),
     2301: ("Argument", Argument),
     2302: ("OmittedArgument", Argument),
+    2303: ("AxisPair", AxisPair),
+    2304: ("SortDirection", SortDirection),
     2400: ("VariableExpression", Variables),
     2401: ("VariableDeclaration", Variable),
     2402: ("ReturnClause", Return),

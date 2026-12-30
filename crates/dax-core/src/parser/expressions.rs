@@ -29,6 +29,14 @@ pub(super) struct List {
 
 use Frame::*;
 
+pub(super) fn digit_segment(source: &str, number: Token, suffix: Token) -> bool {
+    number.kind == DecimalLiteralToken
+        && number.span.text(source).starts_with('.')
+        && (suffix.kind == IdentifierToken || suffix.kind.is_keyword())
+        && number.span.end() == suffix.span.start
+        && suffix.span.end() - (number.span.start + 1) <= crate::MAX_CANDIDATE_LENGTH
+}
+
 impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     fn push(&mut self, frame: Frame) {
         self.work.frames.push(frame);
@@ -38,12 +46,65 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.climb(EXPR, NATIVE_BUDGET);
     }
 
-    fn starts_variables(&self, max: u8) -> bool {
+    #[inline(always)]
+    fn starts_variables(&mut self, max: u8) -> bool {
+        if self.kind() != VarKeyword {
+            return false;
+        }
+        if O::ACTIVE && self.depth < self.options.max_depth {
+            self.var_prefix();
+        }
         // Preserve recovery at a stray VAR after an operator unless it starts a declaration.
-        self.kind() == VarKeyword
-            && (max == EXPR
+        self.shape_boundary != Some(self.index)
+            && ((max == EXPR && !self.variance_call())
                 || (matches!(self.peek(1), IdentifierToken | TotalKeyword)
                     && self.peek(2) == EqualsToken))
+    }
+
+    fn variance_name(&self) -> bool {
+        self.peek(1) == DotToken
+            && self.peek(2) == IdentifierToken
+            && matches!(
+                self.input_token(self.index + 2)
+                    .span
+                    .text(self.source)
+                    .as_bytes(),
+                b"P" | b"p" | b"S" | b"s"
+            )
+    }
+
+    fn variance_call(&self) -> bool {
+        self.variance_name() && self.peek(3) == OpenParenToken
+    }
+
+    // Observe before declaration recovery skips the dot. Only the first VAR
+    // in an operand can also start a call, not a subsequent declaration.
+    fn var_prefix(&mut self) {
+        match self.eof - self.index {
+            1 => {
+                self.observer.add(frontier::Expected::fixed(DotToken));
+                self.observer.add(frontier::Expected {
+                    role: "VariableName",
+                    spelling: None,
+                });
+            }
+            2 if self.peek(1) == DotToken => {
+                for segment in ["P", "S"] {
+                    self.observer.add(frontier::Expected {
+                        role: "DottedSegment",
+                        spelling: Some(segment),
+                    });
+                }
+            }
+            2 if matches!(self.peek(1), IdentifierToken | TotalKeyword) => {
+                self.observer.add(frontier::Expected::fixed(EqualsToken));
+            }
+            3 if self.variance_name() => {
+                self.observer.add(frontier::Expected::fixed(OpenParenToken));
+            }
+            _ => return,
+        }
+        self.observer.stop(true);
     }
 
     fn climb(&mut self, max: u8, budget: u8) {
@@ -105,18 +166,6 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             }
             if self.kind() == AtToken {
                 self.lookahead("ParameterReference");
-            }
-            if self.kind() == VarKeyword && max != EXPR && self.depth < self.options.max_depth {
-                self.lookahead("VariableName");
-                if self.index + 2 == self.eof
-                    && matches!(self.peek(1), IdentifierToken | TotalKeyword)
-                {
-                    self.observer.add(frontier::Expected {
-                        role: "Operator",
-                        spelling: EqualsToken.fixed_text(),
-                    });
-                    self.observer.stop(true);
-                }
             }
         }
         if max >= NOT && self.kind() == NotKeyword {
@@ -280,6 +329,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 k if k.is_literal() => {
                     self.atom(N::LiteralExpression);
                 }
+                VarKeyword if self.variance_call() => self.name_or_call(budget),
                 IdentifierToken | QuotedIdentifierToken | BracketedIdentifierToken | DotToken => {
                     self.name_or_call(budget)
                 }
@@ -368,15 +418,69 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.elements(list, budget);
     }
 
+    #[cold]
+    fn argument_phrase(&mut self) -> Option<(N, usize)> {
+        let next = if self.contextual("ROWS") {
+            "COLUMNS"
+        } else if self.contextual("COLUMNS") {
+            "ROWS"
+        } else if self.contextual("ASC") || self.contextual("DESC") {
+            "BLANKS"
+        } else {
+            return None;
+        };
+        // A lone ROWS or ASC is still a name, with all its continuations.
+        self.words_at(1, &[next]);
+        let second = self.input_token(self.index + 1);
+        if second.kind != IdentifierToken
+            || !second.span.text(self.source).eq_ignore_ascii_case(next)
+        {
+            return None;
+        }
+        let phrase = if next == "BLANKS" {
+            if O::ACTIVE && self.index + 2 == self.eof {
+                self.words_at(2, &["FIRST", "LAST"]);
+                self.observer.stop(true);
+            }
+            let third = self.input_token(self.index + 2);
+            if third.kind != IdentifierToken {
+                return None;
+            }
+            let placement = third.span.text(self.source);
+            if !placement.eq_ignore_ascii_case("FIRST") && !placement.eq_ignore_ascii_case("LAST") {
+                return None;
+            }
+            (N::SortDirection, 3)
+        } else {
+            (N::AxisPair, 2)
+        };
+        matches!(
+            self.input_token(self.index + phrase.1).kind,
+            CommaToken | CloseParenToken | EndOfFileToken
+        )
+        .then_some(phrase)
+    }
+
     fn elements(&mut self, mut list: List, budget: u8) {
         loop {
             let mark = self.mark();
             let argument = list.kind == N::ArgumentList;
             if O::ACTIVE && argument {
                 self.offer(&[CommaToken, CloseParenToken]);
+                self.words(&["ROWS", "COLUMNS", "ASC", "DESC"]);
             }
             if argument && matches!(self.kind(), CommaToken | CloseParenToken) {
                 self.finish(mark, N::OmittedArgument);
+            } else if argument
+                && self.kind() == IdentifierToken
+                && (self.peek(1) == IdentifierToken || (O::ACTIVE && self.index + 1 == self.eof))
+                && let Some((kind, width)) = self.argument_phrase()
+            {
+                for _ in 0..width {
+                    self.eat();
+                }
+                self.finish(mark, kind);
+                self.finish_fixed::<1>(mark, N::Argument);
             } else if budget == 0 {
                 self.push(AfterElement(list));
                 if argument {
@@ -449,10 +553,11 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             self.atom(N::IdentifierName)
         };
         self.offer(&[DotToken]);
-        if self.kind() != DotToken {
+        if !self.name_dot() {
             return (first, N::IdentifierName);
         }
-        while self.eat_if(DotToken) {
+        loop {
+            self.eat();
             self.category("DottedSegment");
             if self.kind() == IdentifierToken
                 || (self.kind() == TotalKeyword && !self.query_boundary())
@@ -466,8 +571,40 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 );
                 self.finish_fixed::<1>(segment, N::IdentifierName);
             }
+            self.offer(&[DotToken]);
+            if !self.name_dot() {
+                break;
+            }
         }
         (self.finish(mark, N::DottedName), N::DottedName)
+    }
+
+    #[inline]
+    fn name_dot(&mut self) -> bool {
+        self.kind() == DotToken || (self.kind() == DecimalLiteralToken && self.split_segment())
+    }
+
+    #[cold]
+    fn split_segment(&mut self) -> bool {
+        // Only here may the lexer's `.2` + `T` become `.` + `2T`. Keep
+        // both token slots and their trivia, including during recovery.
+        let tokens = if let Some(start) = self.recovery_start {
+            &mut self.work.input.tokens[self.index - start..]
+        } else {
+            &mut self.tree.tokens[self.index..]
+        };
+        if !digit_segment(self.source, tokens[0], tokens[1]) {
+            return false;
+        }
+        let start = tokens[0].span.start + 1;
+        let end = tokens[1].span.end();
+        tokens[0].kind = DotToken;
+        tokens[0].span.length = 1;
+        tokens[1].kind = IdentifierToken;
+        tokens[1].span = TextSpan::bounds(start, end);
+        self.current = DotToken;
+        self.work.split_decimal = true;
+        true
     }
     fn name_or_call(&mut self, budget: u8) {
         let mark = self.mark();

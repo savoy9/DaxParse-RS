@@ -2,6 +2,45 @@ use dax_core::syntax::{Call, ReferenceUse, SlotState::*};
 use dax_core::{Document, DocumentError, ParseOptions, SourceKind::*};
 
 #[test]
+fn contextual_controls_have_typed_order_without_spurious_references() {
+    use dax_core::syntax::{AxisPair, SortDirection};
+    let src = "F(rows /*a*/ COLUMNS, dEsC BLANKS FIRST, columns ROWS, ASC blanks LAST)";
+    let doc = Document::parse(src.into(), Default::default()).unwrap();
+    assert!(doc.diagnostics().is_empty());
+    let call = doc.root().walk::<Call>().next().unwrap();
+    assert_eq!(call.arguments().len(), 4);
+    assert!(call.arguments().iter().all(|a| a.state() == Present));
+    let axes = call.walk::<AxisPair>().collect::<Vec<_>>();
+    assert_eq!(axes[0].text(), "rows /*a*/ COLUMNS");
+    assert!(axes[0].rows_first());
+    assert!(!axes[1].rows_first());
+    let order = call
+        .walk::<SortDirection>()
+        .map(|s| (s.descending(), s.blanks_first()))
+        .collect::<Vec<_>>();
+    assert_eq!(order, [(true, true), (false, false)]);
+    assert_eq!(doc.references().len(), 1);
+    let doc = Document::parse(
+        "DATEADD(T[X],1,MONTH,EXTENDING,BLANKS)".into(),
+        Default::default(),
+    )
+    .unwrap();
+    assert!(doc.diagnostics().is_empty());
+    let slot = doc
+        .root()
+        .walk::<Call>()
+        .next()
+        .unwrap()
+        .arguments()
+        .get(4)
+        .unwrap();
+    assert_eq!(
+        slot.expression().unwrap().kind(),
+        dax_core::NodeKind::IdentifierName
+    );
+}
+
+#[test]
 fn slot_state_and_context() {
     for (source, states) in [
         ("F()", vec![]),

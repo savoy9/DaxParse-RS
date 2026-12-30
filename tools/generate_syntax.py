@@ -49,6 +49,9 @@ roles = {
     "VisualGroupClause": ("Group", [("expressions", "NodeView*", "")]),
     "VisualTotalClause": ("Total", [("expressions", "NodeView*", "")]),
     "VisualDensifyClause": ("Densify", [("expression", "NodeView", 1)]),
+    "AxisPair": ("AxisPair", [("rows_first", "Keyword", (0, "ROWS"))]),
+    "SortDirection": ("SortDirection", [("descending", "Keyword", (0, "DESC")),
+                                        ("blanks_first", "Keyword", (2, "FIRST"))]),
     "VariableExpression": ("Variables", [("declarations", "Variable*", "VariableDeclaration"),
                                          ("return_clause", "Return", -1)]),
     "VariableDeclaration": ("Variable", [("name", "Token", 1), ("initializer", "NodeView", 3)]),
@@ -73,6 +76,8 @@ roles = {
 }
 for kind in ["Column", "Table", "MParameter", "Entity"]:
     roles[kind + "Definition"] = (kind + "Definition", roles["MeasureDefinition"][1])
+roles["TableDefinition"] = ("TableDefinition", roles["MeasureDefinition"][1] +
+                            [("shape", "VisualShape?", "VisualShapeClause")])
 for kind in ["Row", "Table"]:
     roles[kind + "ConstructorExpression"] = (kind + "Constructor", [
         ("open", "Token", 0), ("elements", "NodeView[]", None), ("close", "Token", -1)])
@@ -110,6 +115,11 @@ def js_type(name):
 
 
 def project(role, ty, path):
+    if ty == "Keyword":
+        index, word = path
+        return ("bool", f'self.token({index}).text().eq_ignore_ascii_case("{word}")',
+                "bool", f'self._token({index}).text.upper() == "{word}"',
+                "boolean", f"this.token({index}).text.toUpperCase() === '{word}'")
     if ty == "Token?":
         return ("Option<TokenView<'a>>", f"(self.width() > {path}).then(|| self.token({path}))",
                 "Optional[Token]", f"self._token({path})", "TokenView | undefined", f"this.optionalToken({path})")

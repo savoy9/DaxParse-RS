@@ -7,7 +7,7 @@ const PRIMARY: u64 =
     LITERALS | IDENTIFIERS | token_set(&[DotToken, OpenParenToken, OpenBraceToken, NotKeyword]);
 const STATEMENT: u64 = token_set(&[DefineKeyword, EvaluateKeyword, OrderKeyword, StartKeyword]);
 const DEFINITION: u64 = token_set(&[MeasureKeyword, ColumnKeyword, TableKeyword, FunctionKeyword]);
-const DEFINITION_BOUNDARY: u64 =
+pub(super) const DEFINITION_BOUNDARY: u64 =
     DEFINITION | token_set(&[VarKeyword, EvaluateKeyword, DefineKeyword]);
 const PARAMETERS: u64 = token_set(&[CommaToken, CloseParenToken, LambdaArrowToken]);
 const SHAPE: u64 = token_set(&[AxisKeyword, GroupKeyword, TotalKeyword, DensifyKeyword]);
@@ -45,6 +45,9 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
     pub(super) fn with_visual(&self) -> bool {
         self.kind() == WithKeyword && self.peek(1) == VisualKeyword
     }
+    pub(super) fn shape_definition(&self) -> bool {
+        self.defining && self.kind().in_set(DEFINITION_BOUNDARY)
+    }
     fn visual_boundary(&self) -> bool {
         if self.visual == Visual::None {
             return false;
@@ -60,6 +63,11 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         match self.peek(1) {
             OpenParenToken | DotToken => false,
+            DecimalLiteralToken => !expressions::digit_segment(
+                self.source,
+                *self.input_token(self.index + 1),
+                *self.input_token(self.index + 2),
+            ),
             BracketedIdentifierToken => !self.adjacent(),
             IdentifierToken => !self
                 .input_token(self.index + 1)
@@ -74,6 +82,11 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.kind().in_set(STATEMENT) || self.with_visual()
     }
     pub(super) fn query_boundary(&self) -> bool {
+        // Even an unclosed shape expression must leave the next definition
+        // to the enclosing DEFINE section.
+        if self.shape_boundary == Some(self.index) {
+            return true;
+        }
         self.options.source_kind == SourceKind::Query
             && self.parens == 0
             && self.braces == 0
@@ -83,7 +96,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
                 || self.visual_boundary())
     }
     fn resynced(&self) -> bool {
-        if self.index == self.eof {
+        if self.index == self.eof || self.shape_boundary == Some(self.index) {
             return true;
         }
         let k = self.kind();
@@ -108,9 +121,14 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
             }
             Resync::Statement => self.statement_boundary(),
             Resync::ClauseList => {
-                k == CommaToken || self.statement_boundary() || self.visual_boundary()
+                k == CommaToken
+                    || self.statement_boundary()
+                    || self.visual_boundary()
+                    || self.shape_definition()
             }
-            Resync::Shape => k.in_set(SHAPE | STATEMENT) || self.with_visual(),
+            Resync::Shape => {
+                k.in_set(SHAPE | STATEMENT) || self.with_visual() || self.shape_definition()
+            }
         }
     }
 

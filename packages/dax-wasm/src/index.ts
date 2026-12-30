@@ -1115,6 +1115,15 @@ class Densify extends LiveNode {
     get expression(): NodeView { return this.node(1); }
 }
 
+class AxisPair extends LiveNode {
+    get rowsFirst(): boolean { return this.token(0).text.toUpperCase() === 'ROWS'; }
+}
+
+class SortDirection extends LiveNode {
+    get descending(): boolean { return this.token(0).text.toUpperCase() === 'DESC'; }
+    get blanksFirst(): boolean { return this.token(2).text.toUpperCase() === 'FIRST'; }
+}
+
 class Variables extends LiveNode {
     get declarations(): IterableIterator<Variable> { return this.typed(this.direct(2401), Variable); }
     get returnClause(): Return { return this.cast(this.node(-1), Return); }
@@ -1202,6 +1211,7 @@ class TableDefinition extends LiveNode {
     get name(): LiveName { return asName(this.node(1)); }
     get initializer(): NodeView { return this.node(3); }
     get annotations(): IterableIterator<Annotation> { return this.typed(this.direct(3207), Annotation); }
+    get shape(): VisualShape | undefined { return first(this.typed(this.direct(3300), VisualShape)); }
 }
 
 class MParameterDefinition extends LiveNode {
@@ -1256,6 +1266,8 @@ export type {
     Group,
     Total,
     Densify,
+    AxisPair,
+    SortDirection,
     Variables,
     Variable,
     QueryVariable,
@@ -1298,6 +1310,8 @@ export interface SyntaxMap {
     ArgumentList: NodeView;
     Argument: Argument;
     OmittedArgument: Argument;
+    AxisPair: AxisPair;
+    SortDirection: SortDirection;
     VariableExpression: Variables;
     VariableDeclaration: Variable;
     ReturnClause: Return;
@@ -1355,6 +1369,8 @@ const filters = new Map<string, number>([
     ['ArgumentList', 2300],
     ['Argument', 2301],
     ['OmittedArgument', 2302],
+    ['AxisPair', 2303],
+    ['SortDirection', 2304],
     ['VariableExpression', 2400],
     ['VariableDeclaration', 2401],
     ['ReturnClause', 2402],
@@ -1411,6 +1427,8 @@ const constructors = new Map<string, typeof LiveNode>([
     ['VisualGroupClause', Group],
     ['VisualTotalClause', Total],
     ['VisualDensifyClause', Densify],
+    ['AxisPair', AxisPair],
+    ['SortDirection', SortDirection],
     ['VariableExpression', Variables],
     ['VariableDeclaration', Variable],
     ['QueryVariableDefinition', QueryVariable],
