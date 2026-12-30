@@ -46,6 +46,7 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         self.climb(EXPR, NATIVE_BUDGET);
     }
 
+    #[inline(always)]
     fn starts_variables(&mut self, max: u8) -> bool {
         if self.kind() != VarKeyword {
             return false;
