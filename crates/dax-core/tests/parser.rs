@@ -103,6 +103,40 @@ fn dotted_calls_keep_segments_and_do_not_start_declarations() {
 }
 
 #[test]
+fn scientific_literals_do_not_form_dotted_function_segments() {
+    for name in ["F.2E3", "F.2E3T"] {
+        for source in [
+            format!("EVALUATE {{ {name}() }}"),
+            format!("DEFINE FUNCTION {name} = () => 1 EVALUATE {{ 42 }}"),
+            format!("DEFINE FUNCTION {name} = () => 1 EVALUATE {{ {name}() }}"),
+        ] {
+            let tree = query(&source);
+            assert!(!tree.diagnostics.is_empty(), "{source}");
+            assert!(
+                !tree.nodes.iter().any(|n| n.kind == N::DottedName),
+                "{source}"
+            );
+        }
+    }
+
+    for name in ["F.2T", "F.2E"] {
+        let source = format!("DEFINE FUNCTION {name} = () => 1 EVALUATE {{ {name}() }}");
+        assert!(query(&source).diagnostics.is_empty(), "{source}");
+    }
+    let source = "EVALUATE { .2E3, .2E+3, .2E-3, .2, 1.25 }";
+    let tree = query(source);
+    assert!(tree.diagnostics.is_empty());
+    assert_eq!(
+        tree.tokens
+            .iter()
+            .filter(|t| t.kind == K::ScientificLiteralToken)
+            .map(|t| t.span.text(source))
+            .collect::<Vec<_>>(),
+        [".2E3", ".2E+3", ".2E-3"]
+    );
+}
+
+#[test]
 fn incomplete_variance_calls_keep_declaration_diagnostics() {
     for source in ["VAR.", "VAR.P", "VAR.S"] {
         let tree = parse(source, ParseOptions::default());
