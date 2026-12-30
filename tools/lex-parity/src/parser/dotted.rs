@@ -1,5 +1,5 @@
 use crate::{ParseArena, Stream, Utf16Mapper};
-use dax_core::{SourceKind, TokenId, TokenKind, TokenState};
+use dax_core::{ParseOptions, SourceKind, TokenId, TokenKind, TokenState, parse};
 use std::collections::HashSet;
 
 mod cases;
@@ -59,21 +59,30 @@ impl Case {
             let entry = (stream.text(), stream.byte(), stream.int(), stream.int());
             assert_eq!(entry, diagnostic, "{id}: pinned diagnostic");
         }
-        assert_eq!(actual, self.control.tree, "{id}: dotted tree");
-        let diagnostics = tree.diagnostics().map(|d| {
-            let (start, len) = units.span_to_utf16(d.span).unwrap();
-            (d.code.as_str(), d.severity as u8, start as i32, len as i32)
-        });
-        assert_eq!(
-            diagnostics.collect::<Vec<_>>(),
-            self.control.diagnostics,
-            "{id}"
+        assert_eq!(actual, self.baseline.tree, "{id}: dotted tree");
+        self.baseline.check_diagnostics(id, tree, units);
+
+        // The equal-width identifier control applies only to the edited source.
+        let mut source = self.source.to_owned();
+        let digit = self.split.0 as usize + 1;
+        source.replace_range(digit..digit + 1, "X");
+        let control = parse(
+            &source,
+            ParseOptions {
+                source_kind: self.kind,
+                allow_leading_equals: self.leading_equals,
+                ..Default::default()
+            },
         );
+        assert_eq!(
+            super::render(&control, units),
+            self.control.tree,
+            "{id}: control"
+        );
+        self.control.check_diagnostics(id, &control, units);
     }
 
-    // Validate the raw pair first. Only change these two slots in the scratch
-    // expectation; the full ordered token and trivia comparisons still run.
-    pub(super) fn adjust_expected_pair(&self, tree: &ParseArena, lexical: &mut ParseArena) {
+    pub(super) fn check_pair(&self, tree: &ParseArena, lexical: &ParseArena) {
         let id = self.id;
         let (start, width, suffix, len) = self.split;
         let i = lexical
@@ -108,11 +117,16 @@ impl Case {
                 "{id}: trailing"
             );
         }
-        lexical.tokens[i].kind = TokenKind::DotToken;
-        lexical.tokens[i].span.length = 1;
-        lexical.tokens[i + 1].kind = TokenKind::IdentifierToken;
-        lexical.tokens[i + 1].span.start = start + 1;
-        lexical.tokens[i + 1].span.length = width + len - 1;
+    }
+}
+
+impl Snapshot {
+    fn check_diagnostics(&self, id: &str, tree: &ParseArena, units: &Utf16Mapper<'_>) {
+        let diagnostics = tree.diagnostics().map(|d| {
+            let (start, len) = units.span_to_utf16(d.span).unwrap();
+            (d.code.as_str(), d.severity as u8, start as i32, len as i32)
+        });
+        assert_eq!(diagnostics.collect::<Vec<_>>(), self.diagnostics, "{id}");
     }
 }
 
@@ -142,7 +156,7 @@ mod tests {
 
     fn replay(id: &str, bytes: &[u8]) {
         let mut stream = Stream(bytes);
-        assert!(parser::compare(
+        assert!(!parser::compare(
             &mut stream,
             id,
             &mut ParseArena::default(),
@@ -153,17 +167,17 @@ mod tests {
     }
 
     #[test]
-    fn seeded_calls_and_recovery_match_the_pinned_controls() {
+    fn seeded_calls_and_recovery_match_the_pinned_baselines() {
         for case in CASES {
             replay(case.id, &record(case));
         }
     }
 
     #[test]
-    fn a_matching_id_or_source_alone_is_not_an_exception() {
+    fn tracked_seeds_require_the_original_input_and_snapshot() {
         let case = &CASES[0];
         let bytes = record(case);
-        assert!(std::panic::catch_unwind(|| replay("fuzz-47", &bytes)).is_err());
+        replay("fuzz-47", &bytes);
         // Kind, leading equals, depth, source, baseline tree and last diagnostic.
         for offset in [0, 1, 2, 10, 14 + case.source.len(), bytes.len() - 1] {
             let mut changed = bytes.clone();

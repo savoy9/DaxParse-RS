@@ -33,8 +33,9 @@ fn dotted_calls_keep_segments_and_do_not_start_declarations() {
         "STDEV.P",
         "T.INV.2T",
         "T.DIST.2T",
+        "t.inv.2t",
+        "t.DiSt.2t",
         "T.DIST.RT",
-        "F.12a.More",
     ] {
         let source = format!("EVALUATE {{ /*😀*/ {name}(T[X]) }}");
         let tree = query(&source);
@@ -62,15 +63,17 @@ fn dotted_calls_keep_segments_and_do_not_start_declarations() {
     }
     let src = "DEFINE VAR x=VAR.P(T[X]) EVALUATE {VAR y=x + VAR.S(T[X]) RETURN y}";
     assert!(query(src).diagnostics.is_empty());
-    let src = "DEFINE FUNCTION F.2T = () => 1 EVALUATE F.2T()";
-    let tree = query(src);
-    assert!(tree.diagnostics.is_empty());
-    let names = tree
-        .descendant_nodes(tree.root().unwrap(), false)
-        .filter(|n| tree.nodes[n.index()].kind == N::DottedName)
-        .map(|n| tree.trimmed_span(n).text(src))
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["F.2T", "F.2T"]);
+    for name in ["F.Probe", "F.Test.Probe"] {
+        let src = format!("DEFINE FUNCTION {name} = () => 1 EVALUATE {name}()");
+        let tree = query(&src);
+        assert!(tree.diagnostics.is_empty());
+        let names = tree
+            .descendant_nodes(tree.root().unwrap(), false)
+            .filter(|n| tree.nodes[n.index()].kind == N::DottedName)
+            .map(|n| tree.trimmed_span(n).text(&src))
+            .collect::<Vec<_>>();
+        assert_eq!(names, [name, name]);
+    }
     let broken = query("EVALUATE { VAR }");
     assert_eq!(
         broken
@@ -100,6 +103,123 @@ fn dotted_calls_keep_segments_and_do_not_start_declarations() {
             "{expr}"
         );
     }
+}
+
+#[test]
+fn only_exact_two_t_calls_repartition_the_decimal() {
+    for name in ["T.INV.2T", "t.dist.2t", "T.iNv.2t", "T.DIST.2T"] {
+        let raw = dax_core::lex(name, Default::default());
+        assert_eq!(raw.tokens[3].kind, K::DecimalLiteralToken);
+        assert_eq!(raw.tokens[3].span.text(name), ".2");
+        assert_eq!(raw.tokens[4].span.text(name), &name[name.len() - 1..]);
+        for args in ["()", " /*gap*/ (0.5, 10)"] {
+            let src = format!("EVALUATE {{ {name}{args} }}");
+            let tree = query(&src);
+            assert!(tree.diagnostics.is_empty(), "{src}");
+            assert_eq!(tree.references(&src).next().unwrap().name, name);
+        }
+        let src = format!("EVALUATE {{ #, {name}() }}");
+        let tree = query(&src);
+        assert!(!tree.diagnostics.is_empty());
+        assert!(tree.references(&src).any(|r| r.name == name));
+        let src = format!("DEFINE FUNCTION {name} = () => 1 EVALUATE {{ {name}() }}");
+        let tree = query(&src);
+        assert!(!tree.diagnostics.is_empty(), "{src}");
+        assert!(tree.references(&src).any(|r| r.name == name), "{src}");
+        for src in [
+            format!("EVALUATE {{ {name} }}"),
+            format!("EVALUATE {{ {name}[X] }}"),
+            format!("DEFINE FUNCTION {name} = () => 1 EVALUATE {{ 42 }}"),
+            format!("DEFINE FUNCTION {name}() => 1 EVALUATE {{ 42 }}"),
+        ] {
+            assert_rejected_digit_name(&src);
+        }
+    }
+}
+
+fn assert_rejected_digit_name(src: &str) {
+    let tree = query(src);
+    assert!(!tree.diagnostics.is_empty(), "{src}");
+    let decimals = |arena: &dax_core::ParseArena| {
+        arena
+            .tokens
+            .iter()
+            .filter(|t| t.kind == K::DecimalLiteralToken)
+            .map(|t| t.span)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        decimals(&tree),
+        decimals(&dax_core::lex(src, Default::default())),
+        "{src}"
+    );
+    assert!(
+        !tree
+            .references(src)
+            .any(|r| r.kind == dax_core::ReferenceKind::Function),
+        "{src}"
+    );
+}
+
+#[test]
+fn digit_segments_are_not_general_dotted_names() {
+    for name in [
+        "F.2T",
+        "F.2E",
+        "F.Test.2T",
+        "F.INV.2T",
+        "T.Foo.2T",
+        "T.INV.3T",
+        "T.INV.2X",
+        "F.12abc",
+        "F.2T.More",
+        "F.12a.More",
+        "F.T.INV.2T",
+        "XT.DIST.2T",
+        "T.DIST.2T.More",
+        "T.INV.2Tail",
+        "T.DIST.2T2",
+        "T .INV.2T",
+        "T. INV.2T",
+        "T.INV .2T",
+        "T.INV.2 T",
+        "T.DIST.2/*x*/T",
+    ] {
+        assert_rejected_digit_name(&format!("EVALUATE {{ {name}() }}"));
+        assert_rejected_digit_name(&format!(
+            "DEFINE FUNCTION {name} = () => 1 EVALUATE {{ 42 }}"
+        ));
+    }
+}
+
+#[test]
+fn scientific_literals_do_not_form_dotted_function_segments() {
+    for name in ["F.2E3", "F.2E3T"] {
+        for source in [
+            format!("EVALUATE {{ {name}() }}"),
+            format!("DEFINE FUNCTION {name} = () => 1 EVALUATE {{ 42 }}"),
+            format!("DEFINE FUNCTION {name} = () => 1 EVALUATE {{ {name}() }}"),
+        ] {
+            let tree = query(&source);
+            assert!(!tree.diagnostics.is_empty(), "{source}");
+            assert!(
+                !tree.nodes.iter().any(|n| n.kind == N::DottedName),
+                "{source}"
+            );
+        }
+    }
+
+    let source = "EVALUATE { .2E3, .2E+3, .2E-3, .2, 1.25 }";
+    let tree = query(source);
+    assert!(tree.diagnostics.is_empty());
+    assert_eq!(
+        tree.tokens
+            .iter()
+            .filter(|t| t.kind == K::ScientificLiteralToken)
+            .map(|t| t.span.text(source))
+            .collect::<Vec<_>>(),
+        [".2E3", ".2E+3", ".2E-3"]
+    );
 }
 
 #[test]
@@ -257,8 +377,8 @@ fn decimal_total_keeps_the_following_query_boundary() {
             ("r", ".5", None),
             ("r GROUP @GROUP", ".5", Some("GROUP")),
             ("r GROUP TOTAL", ".5", Some("TOTAL")),
-            ("r TOTAL TOTAL.2VAR()", ".5", Some("TOTAL.2VAR")),
-            ("r GROUP F.TOTAL.2X()", ".5", Some("F.TOTAL.2X")),
+            ("r TOTAL TOTAL.Probe()", ".5", Some("TOTAL.Probe")),
+            ("r GROUP T.INV.2T()", ".5", Some("T.INV.2T")),
         ] {
             let src = format!("DEFINE TABLE V=T WITH VISUAL SHAPE AXIS {axis} TOTAL {value}{tail}");
             let tree = query(&src);
@@ -333,19 +453,10 @@ fn missing_shape_operands_keep_the_marked_query_var() {
 }
 
 #[test]
-fn visual_total_before_a_digit_segment_is_a_name_not_a_clause() {
+fn visual_total_does_not_license_digit_segments() {
     for name in ["F.TOTAL.2X", "TOTAL.2X", "F.TOTAL.2TABLE"] {
         let src = format!("EVALUATE V WITH VISUAL SHAPE AXIS rows GROUP {name}() TOTAL .2");
-        let tree = query(&src);
-        assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);
-        assert!(tree.references(&src).any(|r| r.name == name));
-        assert_eq!(
-            tree.nodes
-                .iter()
-                .filter(|n| n.kind == N::VisualTotalClause)
-                .count(),
-            1
-        );
+        assert_rejected_digit_name(&src);
     }
 }
 
@@ -415,13 +526,17 @@ fn resumed_var_keeps_keyword_name_diagnostics() {
 #[test]
 fn shape_lookahead_respects_dotted_segments_and_recovers_at_missing_var_names() {
     let prefix = "DEFINE TABLE V=T WITH VISUAL SHAPE AXIS rows GROUP [X]";
-    for (expr, next) in [
-        ("F.2VAR()", ""),
-        ("F.2TABLE.2VAR()", ""),
-        ("F.2EVALUATE()", "VAR a=1"),
-        ("F.TOTAL.2EVALUATE()", "VAR a=1"),
-        ("TOTAL.2VAR()", ""),
+    for expr in [
+        "F.2VAR()",
+        "F.2TABLE.2VAR()",
+        "F.2EVALUATE()",
+        "F.TOTAL.2EVALUATE()",
+        "TOTAL.2VAR()",
     ] {
+        let src = format!("{prefix} DENSIFY {expr} EVALUATE V");
+        assert_rejected_digit_name(&src);
+    }
+    for (expr, next) in [("T.DIST.2T()", ""), ("F.TOTAL.Probe()", "VAR a=1")] {
         let src = format!("{prefix} DENSIFY {expr} {next} EVALUATE V");
         let tree = query(&src);
         assert!(tree.diagnostics.is_empty(), "{src}: {:?}", tree.diagnostics);

@@ -63,11 +63,6 @@ impl<const CST: bool, const REFS: bool, O: Observer> Parser<'_, CST, REFS, O> {
         }
         match self.peek(1) {
             OpenParenToken | DotToken => false,
-            DecimalLiteralToken => !expressions::digit_segment(
-                self.source,
-                *self.input_token(self.index + 1),
-                *self.input_token(self.index + 2),
-            ),
             BracketedIdentifierToken => !self.adjacent(),
             IdentifierToken => !self
                 .input_token(self.index + 1)

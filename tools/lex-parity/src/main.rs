@@ -177,7 +177,7 @@ fn main() {
     if parser {
         dotted.finish();
     }
-    assert_eq!(extensions, if parser { 19 + 6 + 23 } else { 0 });
+    assert_eq!(extensions, if parser { 19 + 6 } else { 0 });
     println!(
         "{fixtures} fixtures, {fuzz}/{generated} fuzz ({} unpaired), {boundaries} boundaries: {extensions} grammar exceptions, rest identical",
         generated - fuzz

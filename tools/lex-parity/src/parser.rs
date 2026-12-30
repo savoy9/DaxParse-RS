@@ -117,7 +117,7 @@ fn check_properties(
         "{id}: lexical diagnostics changed"
     );
     if let Some(case) = dotted {
-        case.adjust_expected_pair(tree, lexical);
+        case.check_pair(tree, lexical);
     }
     let token_key = |t: &dax_core::Token| (t.kind, t.state, t.span);
     assert!(
@@ -372,5 +372,5 @@ pub(super) fn compare(
             baseline = Some(snapshot);
         }
     }
-    var_operand || define_target || dotted.is_some()
+    var_operand || define_target
 }

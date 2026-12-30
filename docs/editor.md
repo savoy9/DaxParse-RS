@@ -44,7 +44,9 @@ delimited names expose a name role. No catalog or intent ranking is involved.
 
 At an expression gap `VAR|` offers a variable name or `.`; `VAR.|` offers
 the dotted segments `P` and `S`, and `VAR.P|` offers `(`. These suggestions
-do not change the diagnostics for an incomplete declaration. In `F(ROWS |`
+do not change the diagnostics for an incomplete declaration. At
+`T.INV.2T|` and `T.DIST.2T|` only `(` completes the callee; neither
+spelling is a `DEFINE FUNCTION` target. In `F(ROWS |`
 the name's ordinary continuations remain available alongside `COLUMNS`.
 At `F(ASC BLANKS |` only `FIRST` and `LAST` fit. To replace an existing
 placement word, ask at its start, not after its first letter. After a
