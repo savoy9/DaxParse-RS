@@ -6,11 +6,13 @@ use dax_analysis::{
     InputError,
     bindings::{Cache, DEPENDENCY_FIELDS, FingerprintFields, check},
 };
+mod mask;
 
 /// Ordered, validated analysis fields. Derived columns cannot be selected directly.
 pub struct Selection {
-    pub(crate) fields: Vec<String>,
-    pub(crate) fingerprints: Option<FingerprintFields>,
+    fields: Vec<String>,
+    fingerprints: Option<FingerprintFields>,
+    masked_text: bool,
 }
 
 impl Selection {
@@ -21,13 +23,16 @@ impl Selection {
             return Err("select at least one analysis field".into());
         }
         let mut selection = FingerprintFields::default();
-        let mut fingerprints = false;
+        let mut masked_text = false;
         for (i, name) in fields.iter().enumerate() {
             if fields[..i].contains(name) {
                 return Err(format!("duplicate analysis field: {name}"));
             }
+            if name == "masked_text" {
+                masked_text = true;
+                continue;
+            }
             if fingerprint::select(&mut selection, name) {
-                fingerprints = true;
                 continue;
             }
             if !DEPENDENCY_FIELDS.contains(&name.as_str())
@@ -41,12 +46,14 @@ impl Selection {
         if selection.template {
             fields.push("placeholders".into());
         }
-        if fingerprints {
+        let products = masked_text || selection != FingerprintFields::default();
+        if products {
             fields.push("fingerprint_error".into());
         }
         Ok(Self {
             fields,
-            fingerprints: fingerprints.then_some(selection),
+            fingerprints: products.then_some(selection),
+            masked_text,
         })
     }
 }
@@ -66,6 +73,7 @@ impl BatchPlan {
             Selection {
                 fields,
                 fingerprints: None,
+                masked_text: false,
             }
         } else {
             Selection::new(fields)?
@@ -90,8 +98,7 @@ impl BatchPlan {
                 source_kind: kind.unwrap_or(dax_core::SourceKind::Expression),
                 ..Default::default()
             },
-            &self.selection.fields,
-            self.selection.fingerprints,
+            &self.selection,
             Some(BatchOptions {
                 inputs,
                 mixed: kind.is_none(),
@@ -208,6 +215,7 @@ enum Selected {
     Canonical(BinaryBuilder),
     Literals(Box<fingerprint::Literals>),
     Template(StringBuilder),
+    MaskedText(StringBuilder),
     Placeholders(Vec<i32>, Ranges),
     Failure(StringBuilder),
     Metric(usize, Int64Builder),
@@ -223,6 +231,7 @@ impl Selected {
             "l1_canonical" | "l2_canonical" => Self::Canonical(Default::default()),
             "literals" => Self::Literals(Box::new(fingerprint::Literals::new())),
             "template" => Self::Template(Default::default()),
+            "masked_text" => Self::MaskedText(Default::default()),
             "placeholders" => Self::Placeholders(vec![0], Ranges::default()),
             "fingerprint_error" => Self::Failure(StringBuilder::with_capacity(rows, 0)),
             "cycles" | "reachable" => Self::Ids(Default::default()),
@@ -253,7 +262,9 @@ impl Selected {
             Self::Digest(mut b) => Arc::new(b.finish()),
             Self::Canonical(mut b) => Arc::new(b.finish()),
             Self::Literals(b) => b.finish(product_nulls),
-            Self::Template(mut b) | Self::Failure(mut b) => Arc::new(b.finish()),
+            Self::Template(mut b) | Self::MaskedText(mut b) | Self::Failure(mut b) => {
+                Arc::new(b.finish())
+            }
             Self::Placeholders(offsets, ranges) => {
                 let mut fields = Vec::new();
                 ranges.finish(&mut fields);
@@ -269,11 +280,13 @@ impl Selected {
 pub(crate) fn rows<'a>(
     rows: impl ExactSizeIterator<Item = Option<&'a str>>,
     opts: ParseOptions,
-    fields: &[String],
-    selection: Option<FingerprintFields>,
+    plan: &Selection,
     batch: Option<BatchOptions<'_>>,
     #[cfg(test)] fail_at: Option<(usize, dax_analysis::FingerprintError)>,
 ) -> Result<ArrayData, String> {
+    let fields = &plan.fields;
+    let selection = plan.fingerprints;
+    let mut masked = String::new();
     let mut arena = ParseArena::default();
     let mut status = StringBuilder::with_capacity(rows.len(), rows.len() * 6);
     let mut valid = NullBufferBuilder::new(rows.len());
@@ -332,7 +345,18 @@ pub(crate) fn rows<'a>(
         let products = if let Some(selected) = selection
             && ok
         {
-            let result = selected.read(&cache, &arena, source, opts.source_kind);
+            let result = if plan.masked_text {
+                mask::read(
+                    selected,
+                    &cache,
+                    &arena,
+                    source,
+                    opts.source_kind,
+                    &mut masked,
+                )
+            } else {
+                selected.read(&cache, &arena, source, opts.source_kind)
+            };
             #[cfg(test)]
             let result = match fail_at {
                 Some((row, error)) if row == status.len() - 1 => Err(error),
@@ -392,6 +416,13 @@ pub(crate) fn rows<'a>(
                 Selected::Template(b) => {
                     if let Some(t) = products.and_then(|out| out.template.as_ref()) {
                         append(b, &t.text)?;
+                    } else {
+                        b.append_null();
+                    }
+                }
+                Selected::MaskedText(b) => {
+                    if products.is_some() {
+                        append(b, &masked)?;
                     } else {
                         b.append_null();
                     }
@@ -549,16 +580,9 @@ fn fingerprint_failure_preserves_valid_arrow_row() {
         "l2_canonical",
         "literals",
         "template",
+        "masked_text",
     ];
-    let mut selection = FingerprintFields::default();
-    for name in products {
-        assert!(fingerprint::select(&mut selection, name));
-    }
-    let fields: Vec<_> = products
-        .into_iter()
-        .chain(["placeholders", "fingerprint_error", "calls", "occurrences"])
-        .map(String::from)
-        .collect();
+    let selection = Selection::new(products.into_iter().chain(["calls", "occurrences"])).unwrap();
     let batch = |failure| {
         let sources = ["(a) => a + 1", "(x: Mystery) => ABS(x + 2)", "(b) => b + 3"];
         let data = rows(
@@ -567,8 +591,7 @@ fn fingerprint_failure_preserves_valid_arrow_row() {
                 source_kind: dax_core::SourceKind::UdfBody,
                 ..Default::default()
             },
-            &fields,
-            Some(selection),
+            &selection,
             None,
             failure,
         )

@@ -80,7 +80,8 @@ impl<'a> Analysis<'a> {
         parameterized: FingerprintMode,
         mode: LiteralMode,
     ) -> Result<LiteralInspection<'a>, FingerprintError> {
-        self.input().inspect(normalized, parameterized, mode)
+        self.input()
+            .inspect(normalized, parameterized, Some(mode), |_| Ok(()))
     }
 }
 
@@ -89,8 +90,16 @@ impl<'a> super::Input<'a, '_> {
         &self,
         normalized: FingerprintMode,
         parameterized: FingerprintMode,
-        mode: LiteralMode,
+        mode: Option<LiteralMode>,
+        visit_literal: impl FnMut(Token) -> Result<(), FingerprintError>,
     ) -> Result<LiteralInspection<'a>, FingerprintError> {
+        let Some(mode) = mode else {
+            return Ok(LiteralInspection {
+                fingerprints: self.encode(normalized, parameterized, None, visit_literal)?,
+                inventory: None,
+                template: None,
+            });
+        };
         let source = self.source;
         let mut out = Inspector {
             inventory: (mode != LiteralMode::Template).then(Vec::new),
@@ -101,7 +110,7 @@ impl<'a> super::Input<'a, '_> {
             },
             slots: 0,
         };
-        let fingerprints = self.encode(normalized, parameterized, Some(&mut out))?;
+        let fingerprints = self.encode(normalized, parameterized, Some(&mut out), visit_literal)?;
         Ok(LiteralInspection {
             fingerprints,
             inventory: out.inventory,

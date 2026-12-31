@@ -107,7 +107,10 @@ def validate_arrow(array, source_kind="Expression"):
 
 
 def analyze_arrow(array, fields, source_kind="Expression"):
-    """Return status, diagnostics and selected metrics, local facts or fingerprints per row."""
+    """Return status, diagnostics and selected analysis fields per row.
+
+    masked_text hides literals and comments for display, not identifiers or other fields.
+    """
     if isinstance(fields, (str, bytes)):
         raise TypeError("expected a sequence of field names")
     return _map(array, _native.analyze_arrow, source_kind, list(fields))

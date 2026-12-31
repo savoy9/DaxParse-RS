@@ -39,8 +39,7 @@ impl Operation<'_> {
             Self::Analysis(opts, selection) => report::analysis::rows(
                 rows,
                 *opts,
-                &selection.fields,
-                selection.fingerprints,
+                selection,
                 None,
                 #[cfg(test)]
                 None,

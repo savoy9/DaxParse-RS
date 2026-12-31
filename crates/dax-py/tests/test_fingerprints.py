@@ -66,7 +66,7 @@ def test_detached_inspection_and_revision():
     assert "l1" not in out and "l2" not in out
     a.release()
     assert a.fingerprints(["template"])["template"] == out["template"]
-    for bad in ([], ["l2", "l2"], ["unknown"], "l2"):
+    for bad in ([], ["l2", "l2"], ["unknown"], ["masked_text"], "l2"):
         with pytest.raises(ValueError):
             a.fingerprints(bad)
     doc.update("1")
@@ -230,6 +230,42 @@ def test_arrow_selection_context_and_partitioning():
     assert empty.num_chunks == 0 and empty.type.field("l1").metadata[b"dax.source_kind"] == b"Measure"
 
 
+def test_masked_query_display_preserves_original_facts_and_partitions():
+    import pyarrow as pa
+
+    values = [
+        'EVALUATE ROW("Display label", "sample", "Count", 42) // private note',
+        None, "", "/*private*/", 'EVALUATE ROW("secret",',
+        "EVALUATE/*gap*/'Sales 😀'[Amount]--private\r\n",
+        '''EVALUATE ROW("a""/*secret*/", '😀'[Value] + @p0 - -4, "a""/*secret*/", DT"2025-01-01")''',
+    ]
+    expected = [
+        "EVALUATE ROW(<string>, <string>, <string>, <number>) ",
+        None, None, None, None,
+        "EVALUATE 'Sales 😀'[Amount]\r\n",
+        "EVALUATE ROW(<string>, '😀'[Value] + @p0 - -<number>, <string>, <datetime>)",
+    ]
+    data = pa.array(values, type=pa.large_string())
+    chunks = pa.chunked_array([data[:2], data[2:2], data[2:]])
+    fields = ["l2", "occurrences"]
+    original = dax.analyze_arrow(data, fields, "Query")
+    report = dax.analyze_arrow(chunks, [*fields, "masked_text"], "Query")
+    report.validate(full=True)
+    assert [len(c) for c in report.chunks] == [2, 0, 5]
+    assert report.type.names == ["status", "diagnostics", *fields, "masked_text", "fingerprint_error"]
+    assert report.type.field("masked_text").equals(pa.field("masked_text", pa.string()), check_metadata=True)
+    combined = report.combine_chunks()
+    assert combined.field("status").to_pylist() == ["valid", "null", "empty", "empty", "invalid", "valid", "valid"]
+    assert combined.field("masked_text").to_pylist() == expected
+    for name in original.type.names:
+        assert combined.field(name).equals(original.field(name))
+    only = dax.analyze_arrow(data, ["masked_text"], "Query")
+    assert only.type.names == ["status", "diagnostics", "masked_text", "fingerprint_error"]
+    assert only.field("masked_text").to_pylist() == expected
+    with pytest.raises(ValueError, match="duplicate"):
+        dax.analyze_arrow(data, ["masked_text", "masked_text"])
+
+
 def test_arrow_limit_keeps_diagnostics_and_next_row():
     import pyarrow as pa
 
@@ -239,3 +275,7 @@ def test_arrow_limit_keeps_diagnostics_and_next_row():
     assert rows[0]["diagnostics"] == dax.Document(deep).diagnostics
     assert rows[0]["l2"] is rows[0]["literals"] is None
     assert rows[1]["fingerprint_error"] is None and rows[1]["calls"] == 0 and len(rows[1]["l2"]) == 16
+    masked = dax.analyze_arrow(pa.array(["2", deep, "1"]), ["masked_text"]).to_pylist()
+    assert masked[1]["status"] == "invalid" and masked[1]["fingerprint_error"] == "LimitExceeded"
+    assert masked[1]["diagnostics"] == rows[0]["diagnostics"]
+    assert [row["masked_text"] for row in masked] == ["<number>", None, "<number>"]

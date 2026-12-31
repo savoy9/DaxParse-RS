@@ -165,7 +165,7 @@ that code; parse rejection remains `SyntaxError` with diagnostics. Arrow
 buffer offset overflow rejects the batch; use smaller chunks. No repaired
 or text-based keys. Valid empty inventories and mappings are `[]`, not null.
 
-Each Arrow product field carries `dax.spec=DAXFP`, `dax.version=1`,
+Each Arrow fingerprint product field carries `dax.spec=DAXFP`, `dax.version=1`,
 `dax.level=1` or `2` (inspection describes L2) and `dax.source_kind`.
 Read `report.type.field("l2").metadata` **before** extracting the array.
 Persist those fields in an Arrow schema or keep the four values in a table
@@ -278,13 +278,47 @@ returns a struct array or chunked struct column. It always includes `status`
 and a list of `diagnostics` matching the scalar format. Select any nonempty
 combination of the structural fields, `outputs`, `declarations`, `occurrences`,
 `edges`, `cycles`, `reachable` and `max_chain`. Builds from main also support
-the [fingerprint fields](#fingerprints-in-python-typescript-and-arrow).
+the [fingerprint fields](#fingerprints-in-python-typescript-and-arrow) and
+[`masked_text`](#masked-display-text-arrow-only).
 Only `edges`, `cycles`, `reachable` and `max_chain` require the graph.
 Lists of facts contain structs; cycles, reachable IDs and edge sites
 are lists of integers. The input order, row count and chunk boundaries stay
 intact. `null`, `empty` and `invalid` rows have null analysis values; `valid`
 rows keep actual zeros and empty lists. Include the input row key when
 exploding nested lists. Use `extract_references_arrow` for syntax alone.
+
+### Masked display text (Arrow only)
+
+Select `masked_text` alone or alongside other fields in Rust `Selection::new`
+or Python `analyze_arrow`. For example:
+
+```python
+import dax_parse as dax
+import pyarrow as pa
+
+queries = pa.array(['EVALUATE ROW("Display label", "sample", "Count", 42) // private note'])
+report = dax.analyze_arrow(queries, ["l2", "occurrences", "masked_text"], "Query")
+assert report.field("masked_text")[0].as_py().rstrip() == (
+    "EVALUATE ROW(<string>, <string>, <string>, <number>)"
+)
+```
+
+Every syntactic literal gets a fixed marker: `<string>` for strings,
+`<number>` for integer, decimal and scientific forms, and `<datetime>` for
+date/time literals. This includes output names, sort directions and uncertain
+roles, even when the inspection template retains them. Comments are removed,
+inserting a space where needed to keep tokens separate. Other text, including
+quoted identifiers, `@p0`, unary signs and existing whitespace, stays intact.
+All facts and source ranges use the original parse; masking alone builds no
+inventory, template, placeholder mapping or digest.
+
+This nullable Arrow string is **display text, not executable DAX or
+anonymization**. Identifiers may contain sensitive data. Other fields and
+diagnostics are not sanitized. The string has no fingerprint metadata, but
+shares `fingerprint_error` and the fingerprint failure rules above, even
+when selected alone. Null, empty (including comments only) and invalid
+inputs produce null, never a partial result or a fallback to the source.
+Valid input without literals still has its comments removed.
 
 ### Native Arrow batches (source only)
 

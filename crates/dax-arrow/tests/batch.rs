@@ -203,11 +203,68 @@ fn shared_fingerprint_goldens() {
 }
 
 #[test]
+fn masked_text_uses_syntax_not_token_kinds_or_slots() {
+    let input = StringViewArray::from(vec![
+        Some(r#"ROW("Display label", "sample", "Count", 42) // private note"#),
+        Some(r#"TOPN(10,T,[A],(1),[B],0)"#),
+        Some(r#"DATATABLE("N",1,2)"#),
+        Some(r#"T.INV.2T(-1.25,+2E-3)+T.DIST.2T(42,@p0)"#),
+        Some(r#"F('😀''//T'[A/*B*/], "a""//b", dt"2025-01-01", "a""//b")"#),
+        Some("/*head*/VAR/*a*//*b*/x=[Sales]-/*gap*/-@p0\r\nRETURN x--tail"),
+        Some(" [Unchanged] "),
+        None,
+        Some("/*only*/"),
+        Some("\"secret\" + /*unfinished"),
+    ]);
+    let run = |fields: &[&str]| {
+        let op = Operation::Analysis(
+            Default::default(),
+            Selection::new(fields.iter().copied()).unwrap(),
+        );
+        let data = op.run(&input).unwrap();
+        data.validate_full().unwrap();
+        StructArray::from(data)
+    };
+    let mask = run(&["masked_text"]);
+    assert_eq!(
+        mask.column_names(),
+        ["status", "diagnostics", "masked_text", "fingerprint_error"]
+    );
+    assert_eq!(mask.column(3).null_count(), input.len());
+    assert_eq!(
+        mask.column(2).as_string::<i32>(),
+        &StringArray::from(vec![
+            Some("ROW(<string>, <string>, <string>, <number>) "),
+            Some("TOPN(<number>,T,[A],(<number>),[B],<number>)"),
+            Some("DATATABLE(<string>,<number>,<number>)"),
+            Some("T.INV.2T(-<number>,+<number>)+T.DIST.2T(<number>,@p0)"),
+            Some("F('😀''//T'[A/*B*/], <string>, <datetime>, <string>)"),
+            Some("VAR x=[Sales]- -@p0\r\nRETURN x"),
+            Some(" [Unchanged] "),
+            None,
+            None,
+            None,
+        ])
+    );
+    let mut fields = PRODUCTS.to_vec();
+    fields.push("occurrences");
+    let control = run(&fields);
+    fields.insert(1, "masked_text");
+    let combined = run(&fields);
+    assert_eq!(combined.column(3), mask.column(2));
+    for (name, column) in control.column_names().iter().zip(control.columns()) {
+        assert_eq!(combined.column_by_name(name).unwrap(), column, "{name}");
+    }
+}
+
+#[test]
 fn rejects_bad_selections_and_non_strings_before_rows() {
     for fields in [
         vec![],
         vec!["unknown"],
         vec!["calls", "calls"],
+        vec!["masked_text", "masked_text"],
+        vec!["maskedText"],
         vec!["placeholders"],
         vec!["fingerprint_error"],
     ] {

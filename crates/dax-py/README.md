@@ -50,6 +50,9 @@ For [local analysis](../../docs/analysis.md), use
 `dax.Document(source).analysis()` or `dax.analyze_arrow(values, ["calls", "edges"])`.
 The analysis column reports null inputs via `status="null"` rather than
 nulling the parent struct; it has no scalar one-shot alias.
+For a display example without literal values or comments, select
+[`masked_text`](../../docs/analysis.md#masked-display-text-arrow-only).
+Identifiers and other fields can still reveal sensitive data.
 
 [Workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow)
 requires a wheel built from main, not v0.3.0. With that wheel, select
