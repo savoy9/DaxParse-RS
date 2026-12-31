@@ -46,7 +46,7 @@ At an expression gap `VAR|` offers a variable name or `.`; `VAR.|` offers
 the dotted segments `P` and `S`, and `VAR.P|` offers `(`. These suggestions
 do not change the diagnostics for an incomplete declaration. At
 `T.INV.2T|` and `T.DIST.2T|` only `(` completes the callee; neither
-spelling is a `DEFINE FUNCTION` target. In `F(ROWS |`
+spelling is a [`DEFINE FUNCTION` target in v0.6.0](compatibility.md#dotted-names-after-v050). In `F(ROWS |`
 the name's ordinary continuations remain available alongside `COLUMNS`.
 At `F(ASC BLANKS |` only `FIRST` and `LAST` fit. To replace an existing
 placement word, ask at its start, not after its first letter. After a
@@ -107,7 +107,7 @@ retain their quotes. The same preview/acceptance contract applies. Renaming
 ## Structural consumers
 
 From the repository root, run `cargo run --locked -p dax-editor --example editor`
-or `python examples/editor.py` with the [v0.3.0 wheel](../README.md#install-v030).
+or `python examples/editor.py` with the [v0.6.0 wheel](../README.md#install-v060).
 For the TypeScript example, build the [WASM package](../packages/dax-wasm/README.md#build-and-measure)
 and run `node --experimental-strip-types examples/editor.ts` from its directory
 (Node 22.6+). For the prebuilt tarball, see the [Node and browser recipes](../examples/cookbook/README.md#node-and-browser).

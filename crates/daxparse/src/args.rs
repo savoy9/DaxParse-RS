@@ -175,6 +175,7 @@ pub struct Options {
 }
 
 pub fn help(out: &mut impl Write) -> io::Result<()> {
+    writeln!(out, "daxparse {}", env!("CARGO_PKG_VERSION"))?;
     writeln!(
         out,
         "\

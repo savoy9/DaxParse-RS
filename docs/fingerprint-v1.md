@@ -1,7 +1,7 @@
 # DAX structural fingerprints, version 1
 
 This is the normative contract for [#6](https://github.com/savoy9/DaxParse-RS/issues/6),
-implemented in [unreleased document analysis](analysis.md#structural-fingerprints).
+implemented in [document analysis](analysis.md#structural-fingerprints) since v0.4.0.
 The [shared vectors](../fixtures/fingerprint-v1.jsonl)
 are synthetic. Rust, Python, TypeScript and Arrow must consume the same file.
 
@@ -235,7 +235,7 @@ Replace each `IdentifierName`, `QuotedName`, `BracketedName` and
 parameter declaration's name token is likewise one atom. Use the most
 specific applicable row; every remaining token is `80`.
 
-For the [source-build argument extensions](v1.0.1-spec.md#rust-grammar-extensions),
+For the [v0.5.0 argument extensions](compatibility.md#upgrading-from-v040),
 `AxisPair` and `SortDirection` are transparent: the `Argument` counts
 the two or three contextual words as direct `80` atoms in source order.
 There is no new wire tag or literal slot. In `T.INV.2T` and `T.DIST.2T`
