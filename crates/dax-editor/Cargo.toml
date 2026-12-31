@@ -1,6 +1,6 @@
 [package]
 name = "daxparse-editor"
-version = "0.1.1"
+version = "0.6.2"
 description = "Caret context, navigation and verified edit proposals for DAX documents"
 repository.workspace = true
 readme.workspace = true

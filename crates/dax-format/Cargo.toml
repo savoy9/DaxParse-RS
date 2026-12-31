@@ -1,6 +1,6 @@
 [package]
 name = "daxparse-format"
-version = "0.1.1"
+version = "0.6.2"
 description = "Comment-preserving formatting for DAX documents"
 repository.workspace = true
 readme.workspace = true

@@ -7,7 +7,7 @@ The library is built on a core parsing engine ported to Rust from the C# project
 [tenfingerseddy/dax-parser](https://github.com/tenfingerseddy/dax-parser).
 The parser preserves the original source text, including comments and whitespace.
 
-**[Install v0.6.0](#install-v060)** · **[What's new since v0.5.0](#changes-since-v050)**
+**[Install v0.6.2 and migrate Rust packages](#changes-since-v061)** · **[v0.6.1 packaging](#changes-since-v060)** · **[Install v0.6.0](#install-v060)**
 
 For a quick check, [extract the CLI](docs/releases.md#standalone-cli)
 and add its directory to `PATH`. The default input is an expression; pass
@@ -40,13 +40,34 @@ and [its declarations](docs/signatures.md) intentionally target **v0.3.0**.
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
 
-## Rust package names after v0.6.1
+## Changes since v0.6.1
 
-The four library package names above apply to this checkout. Rust imports remain
-`dax_core`, `dax_analysis`, `dax_format` and `dax_editor`. Older Git tags still use
-`dax-core`, `dax-analysis`, `dax-format` and `dax-editor`. See the
-[migration instructions](docs/releases.md#rust-package-migration) before switching
-sources. The first crates.io release is planned for v0.6.2, not implied by a Git tag.
+**v0.6.2 changes Rust package names, not parser behavior or Rust imports.**
+Use `daxparse-core`, `daxparse-analysis`, `daxparse-format` and `daxparse-editor`
+in Cargo instead of `dax-core`, `dax-analysis`, `dax-format` and `dax-editor`.
+Keep importing `dax_core`, `dax_analysis`, `dax_format` and `dax_editor`.
+Follow the [migration instructions](docs/releases.md#rust-package-migration)
+to switch all dependencies together. Do not mix Git and registry copies.
+
+Once v0.6.2 is on [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases),
+[download and verify the bundle](docs/releases.md) with `tag=v0.6.2`.
+The `dax-core-0.6.2.crate` download extracts to `daxparse-core-0.6.2/`.
+For the CLI, WASM tarball and Python wheels, use the [v0.6.0 instructions](#install-v060)
+with `0.6.2` in place of `0.6.0`. GitHub publication does not imply availability
+on crates.io or PyPI.
+
+## Changes since v0.6.0
+
+**v0.6.1 is packaging only.** It improves the Python metadata and embedded
+guide and adds separately approved PyPI publication for the same three
+GitHub wheels. No parser, binding API or behavior changes. The v0.6.0
+migration guidance below still applies.
+
+For v0.6.1, use the [v0.6.0 instructions](#install-v060) with `0.6.1` in place of `0.6.0`.
+**Only after PyPI promotion**, install in a virtual environment with
+`python -m pip install "dax-parse==0.6.1"` or `uv pip install "dax-parse==0.6.1"`.
+For Arrow columns use `dax-parse[arrow]==0.6.1` instead.
+[Supported platforms and examples](crates/dax-py/README.md#install).
 
 ## Changes since v0.5.0
 

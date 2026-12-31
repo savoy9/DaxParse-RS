@@ -239,4 +239,5 @@ jobs:
             echo "::error::Release or draft already exists for $tag"
             exit 1
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ./*
+          notes="Rust packaging: four Cargo package names changed; Rust imports and parser behavior are unchanged. Registry publication is separate. [Release notes and installation]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/README.md#changes-since-v061)"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --notes "$notes" --generate-notes ./*

@@ -1,6 +1,6 @@
 [package]
 name = "daxparse"
-version = "0.1.1"
+version = "0.6.2"
 description = "Command-line DAX validation, analysis and rewriting"
 repository.workspace = true
 readme.workspace = true

@@ -11,10 +11,10 @@ readme = "README.md"
 
 [workspace.dependencies]
 # Sibling crates use hidden adapter types from these two libraries.
-dax-core = { package = "daxparse-core", path = "crates/dax-core", version = "=0.1.1" }
-dax-analysis = { package = "daxparse-analysis", path = "crates/dax-analysis", version = "=0.1.1" }
-dax-format = { package = "daxparse-format", path = "crates/dax-format", version = "0.1.1" }
-dax-editor = { package = "daxparse-editor", path = "crates/dax-editor", version = "0.1.1" }
+dax-core = { package = "daxparse-core", path = "crates/dax-core", version = "=0.6.2" }
+dax-analysis = { package = "daxparse-analysis", path = "crates/dax-analysis", version = "=0.6.2" }
+dax-format = { package = "daxparse-format", path = "crates/dax-format", version = "0.6.2" }
+dax-editor = { package = "daxparse-editor", path = "crates/dax-editor", version = "0.6.2" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -1,6 +1,6 @@
 [package]
 name = "dax-arrow"
-version = "0.1.1"
+version = "0.6.2"
 description = "Batch DAX analysis and rewriting over Apache Arrow string arrays"
 repository.workspace = true
 readme.workspace = true
