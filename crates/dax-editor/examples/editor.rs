@@ -113,7 +113,7 @@ fn main() -> Result<(), dax_core::DocumentError> {
         ),
     ])?;
     assert_eq!(doc.source(), "10 /*keep*/ + 20");
-    for line in include_str!("../../../fixtures/editor-structure.tsv").lines() {
+    for line in include_str!("../fixtures/editor-structure.tsv").lines() {
         let mut fields = line.split('\t');
         doc.update(fields.next().unwrap().replace("\\r\\n", "\r\n"))?;
         assert_eq!(

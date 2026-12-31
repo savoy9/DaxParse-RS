@@ -1,9 +1,14 @@
 [package]
 name = "dax-analysis"
 version = "0.1.1"
+description = "Local dependencies, metrics and structural fingerprints for DAX documents"
+repository.workspace = true
+readme.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+# These integration tests use the repository's shared fixtures.
+exclude = ["/tests/analysis.rs", "/tests/fingerprint.rs"]
 
 [dependencies]
 dax-core = { path = "../dax-core", features = ["_bindings"] }

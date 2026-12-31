@@ -1,9 +1,14 @@
 [package]
 name = "daxparse"
 version = "0.1.1"
+description = "Command-line DAX validation, analysis and rewriting"
+repository.workspace = true
+readme.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+# Keep the self-contained Rust batch tests, not checkout fixtures or external harnesses.
+exclude = ["/tests/cli.rs", "/tests/*.py", "/tests/*.ps1"]
 
 [dependencies]
 dax-core = { path = "../dax-core" }
