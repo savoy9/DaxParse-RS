@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Dry run unless you type the exact selected tag (vX.Y.Z) to approve a GitHub Release'
+        description: 'Leave blank for a dry run. Enter the selected tag (vX.Y.Z) to request publication after manual approval.'
         type: string
         required: false
 
@@ -36,6 +36,7 @@ jobs:
           tag=''
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
           python3 tools/generate_syntax.py --check
+          python3 -m unittest discover -s tools/release
           version=$(python3 tools/release/verify.py --tag "$tag")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ -n "$APPROVAL" ]]; then

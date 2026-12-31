@@ -5,11 +5,24 @@ build-backend = "maturin"
 [project]
 name = "dax-parse"
 requires-python = ">=3.9"
-description = "Lossless DAX syntax and vectorized Arrow operations for PySpark"
+description = "Parse, validate, format and rewrite DAX locally, with optional Arrow and PySpark batch support"
+keywords = ["dax", "power-bi", "parser", "arrow", "pyspark"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Typing :: Typed",
+]
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
 dynamic = ["version"]
+
+[project.urls]
+Documentation = "https://github.com/savoy9/DaxParse-RS/blob/main/docs/api.md"
+Source = "https://github.com/savoy9/DaxParse-RS"
+Issues = "https://github.com/savoy9/DaxParse-RS/issues"
+Releases = "https://github.com/savoy9/DaxParse-RS/releases"
 
 [project.optional-dependencies]
 arrow = ["pyarrow>=16"]
