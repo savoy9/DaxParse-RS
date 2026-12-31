@@ -110,7 +110,7 @@ impl<'a> Input<'a, '_> {
         if normalized == FingerprintMode::Skip && parameterized == FingerprintMode::Skip {
             return Err(FingerprintError::NoLevels);
         }
-        self.encode(normalized, parameterized, None)
+        self.encode(normalized, parameterized, None, |_| Ok(()))
     }
 
     fn encode(
@@ -118,6 +118,7 @@ impl<'a> Input<'a, '_> {
         normalized: FingerprintMode,
         parameterized: FingerprintMode,
         mut inspection: Option<&mut Inspector<'a>>,
+        mut visit_literal: impl FnMut(Token) -> Result<(), FingerprintError>,
     ) -> Result<Fingerprints, FingerprintError> {
         let kind = self.kind;
         let mut streams = Streams {
@@ -140,7 +141,7 @@ impl<'a> Input<'a, '_> {
                     N::DefineSection | N::VariableExpression | N::LambdaExpression => {
                         // Only DEFINE can shadow a built-in. No ordinal map
                         // is needed when inspecting without keys.
-                        if encoding || kind == N::DefineSection {
+                        if encoding || (classify && kind == N::DefineSection) {
                             bindings.get_or_insert_with(|| Bindings::new(self, encoding));
                         }
                     }
@@ -197,6 +198,7 @@ impl<'a> Input<'a, '_> {
                 N::LiteralExpression => {
                     let role = roles.role(parent);
                     streams.literal(token, source, role == LiteralRole::Value)?;
+                    visit_literal(token)?;
                     if let Some(out) = inspection.as_deref_mut() {
                         out.literal(tree, parent, token, source, role, &roles)?;
                     }

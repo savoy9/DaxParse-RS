@@ -230,7 +230,7 @@ pub mod bindings {
         true
     }
 
-    #[derive(Default, Clone, Copy)]
+    #[derive(Default, Clone, Copy, PartialEq, Eq)]
     pub struct FingerprintFields {
         pub l1: bool,
         pub l2: bool,
@@ -262,6 +262,22 @@ pub mod bindings {
             source: &'a str,
             kind: dax_core::SourceKind,
         ) -> Result<LiteralInspection<'a>, FingerprintError> {
+            if self == Self::default() {
+                return Err(FingerprintError::NoLevels);
+            }
+            self.read_with_literals(cache, tree, source, kind, |_| Ok(()))
+        }
+
+        /// Visit every syntactic literal in source order, even with no other
+        /// products selected. Discard visitor output if the walk fails.
+        pub fn read_with_literals<'a>(
+            self,
+            cache: &Cache,
+            tree: &'a ParseArena,
+            source: &'a str,
+            kind: dax_core::SourceKind,
+            visit_literal: impl FnMut(dax_core::Token) -> Result<(), FingerprintError>,
+        ) -> Result<LiteralInspection<'a>, FingerprintError> {
             use FingerprintMode::*;
             let input = fingerprint::Input {
                 tree,
@@ -277,18 +293,12 @@ pub mod bindings {
             let l1 = mode(self.l1, self.l1_canonical);
             let l2 = mode(self.l2, self.l2_canonical);
             let inspect = match (self.literals, self.template) {
-                (true, true) => LiteralMode::Both,
-                (true, false) => LiteralMode::Inventory,
-                (false, true) => LiteralMode::Template,
-                (false, false) => {
-                    return Ok(LiteralInspection {
-                        fingerprints: input.keys(l1, l2)?,
-                        inventory: None,
-                        template: None,
-                    });
-                }
+                (true, true) => Some(LiteralMode::Both),
+                (true, false) => Some(LiteralMode::Inventory),
+                (false, true) => Some(LiteralMode::Template),
+                (false, false) => None,
             };
-            input.inspect(l1, l2, inspect)
+            input.inspect(l1, l2, inspect, visit_literal)
         }
     }
 
@@ -309,6 +319,33 @@ pub mod bindings {
 mod tests {
     use super::*;
     use dax_core::{ParseOptions, SourceKind};
+
+    #[cfg(feature = "_bindings")]
+    #[test]
+    fn literal_visitor_alone_skips_inspection_keys_and_scope() {
+        use bindings::{FingerprintFields, select};
+        let opts = ParseOptions {
+            source_kind: SourceKind::Query,
+            ..Default::default()
+        };
+        let source = r#"DEFINE VAR x=1 EVALUATE ROW("A""B",x)"#;
+        let doc = Document::parse(source.into(), opts).unwrap();
+        let a = Analysis::new(&doc).unwrap();
+        let mut fields = FingerprintFields::default();
+        assert!(!select(&mut fields, "masked_text"));
+        assert_eq!(fields.read_analysis(&a), Err(FingerprintError::NoLevels));
+        let mut seen = Vec::new();
+        let out = fields
+            .read_with_literals(&a.cache, doc.arena(), source, opts.source_kind, |token| {
+                seen.push(token.span.text(source));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(seen, ["1", r#""A""B""#]);
+        assert!(out.inventory.is_none() && out.template.is_none());
+        assert!(out.fingerprints.normalized.is_none() && out.fingerprints.parameterized.is_none());
+        assert!(a.cache.scope.get().is_none() && a.cache.graph.get().is_none());
+    }
 
     #[cfg(feature = "_bindings")]
     #[test]
