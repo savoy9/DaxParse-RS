@@ -106,7 +106,7 @@ retain their quotes. The same preview/acceptance contract applies. Renaming
 
 ## Structural consumers
 
-From the repository root, run `cargo run --locked -p dax-editor --example editor`
+From the repository root, run `cargo run --locked -p daxparse-editor --example editor`
 or `python examples/editor.py` with the [v0.6.0 wheel](../README.md#install-v060).
 For the TypeScript example, build the [WASM package](../packages/dax-wasm/README.md#build-and-measure)
 and run `node --experimental-strip-types examples/editor.ts` from its directory
@@ -133,7 +133,7 @@ See the [Rust](../crates/dax-editor/examples/editor.rs),
 ## Local measurements
 
 Windows x64, Ryzen 9 5950X, rustc 1.100.1 release, `SUM(Sales[Amount])`.
-`cargo run --locked --release -p dax-editor --example cost` (median of 15
+`cargo run --locked --release -p daxparse-editor --example cost` (median of 15
 timed batches, pinned to logical processor 6): warmed reusable lossless
 parse 125 ns, cold document 657 ns, cursor + both neighbors + calls 82 ns,
 update + calls 259 ns. The separate 1 us warm parse and local lookup goals
@@ -146,7 +146,7 @@ unpinned run). The tree indexes skipped runs. Inside a damaged statement,
 delimiter recovery can still walk back to the preceding query keyword.
 
 For a batch of independent errors, run
-`cargo run --locked --release -p dax-editor --example batch_explain`.
+`cargo run --locked --release -p daxparse-editor --example batch_explain`.
 Each size uses one query document containing `EVALUATE {1 + }\n` repeated
 once per diagnostic. The timer covers only explaining every ordinal with
 grouping enabled, consuming hints and grouped ordinals and discarding any
@@ -176,8 +176,8 @@ including conversion and cursor creation where applicable; optimized WASM):
 | Correction preview | 7.95 | 6.60 |
 | Rename preview | 18.21 | 12.84 |
 
-For ordinary fast paths, build `dax-core` separately from `825868d` and
-the feature source with `cargo build --locked --release -p dax-core`. Link
+For ordinary fast paths, build the core separately from `825868d` and
+the feature source with `cargo build --locked --release --manifest-path crates/dax-core/Cargo.toml`. Link
 `tools/bench/paired.rs` against each `libdax_core.rlib` with `rustc --edition
 2024 -O -C lto=thin -C codegen-units=1 --extern dax_core=...`. Alternate
 process order on one logical processor and compare the second batch per

@@ -96,9 +96,12 @@ jobs:
         run: |
           export PYO3_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           cargo test --locked --workspace
-          cargo package --locked -p dax-core
+          cargo package --locked -p daxparse-core -p daxparse-analysis -p daxparse-format -p daxparse-editor
+          python tools/release/check_rust.py target/package
           mkdir assets
-          cp target/package/dax-core-*.crate assets/
+          # Keep the existing GitHub Release inventory; only the core archive ships here.
+          version="${{ needs.version.outputs.version }}"
+          cp "target/package/daxparse-core-$version.crate" "assets/dax-core-$version.crate"
       - name: Package standalone CLI
         env:
           VERSION: ${{ needs.version.outputs.version }}

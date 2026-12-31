@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
+RUST_LIBRARIES = ("core", "analysis", "format", "editor")
 PLATFORMS = {
     "linux": "manylinux_2_28_x86_64",
     "macos": "macosx_11_0_arm64",
@@ -37,10 +38,26 @@ def version(tag):
     require(re.fullmatch(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}", core, re.ASCII), f"Invalid version {core}")
     if tag:
         require(tag == f"v{core}", f"Expected v{core}, got {tag}")
-    for path in [*manifest(".")["workspace"]["members"], "examples/downstream-wasm"]:
-        require(manifest(path)["package"]["version"] == core, f"Version mismatch: {path}")
+    workspace = manifest(".")["workspace"]
+    libraries = {f"crates/dax-{part}": f"daxparse-{part}" for part in RUST_LIBRARIES}
+    for path in [*workspace["members"], "examples/downstream-wasm"]:
+        member = manifest(path)
+        package = member["package"]
+        require(package["version"] == core, f"Version mismatch: {path}")
+        if path not in libraries:
+            require(package["publish"] is False, f"Unexpected publishable package: {path}")
+            continue
+        name = libraries[path]
+        key = Path(path).name
+        require(package["name"] == name and package["publish"] == ["crates-io"]
+                and member["lib"]["name"] == key.replace("-", "_"), f"Wrong Rust identity: {path}")
+        requirement = f"={core}" if key in ("dax-core", "dax-analysis") else core
+        require(workspace["dependencies"][key] == {"package": name, "path": path, "version": requirement},
+                f"Stale workspace dependency: {key}")
+    require(libraries.keys() <= set(workspace["members"]), "Missing Rust library")
     example = manifest("examples/downstream-wasm")
-    require(example["dependencies"]["dax-core"]["version"] == f"={core}", "Stale downstream pin")
+    pin = example["dependencies"]["dax-core"]
+    require(pin["package"] == "daxparse-core" and pin["version"] == f"={core}", "Stale downstream pin")
     js = ROOT / "packages/dax-wasm"
     package = json.loads((js / "package.json").read_bytes())
     lock = json.loads((js / "package-lock.json").read_bytes())
@@ -84,11 +101,26 @@ def check_cli(path, platform):
     require(matches, f"Wrong CLI format or architecture: {path}")
 
 
-def check_crate(path, release):
-    files = tar_files(path, f"dax-core-{release}")
-    package = tomllib.loads(files["Cargo.toml"].decode())["package"]
-    require(package["name"] == "dax-core" and package["version"] == release
-            and package["license"] == "MIT" and package["publish"] is False, "Invalid crate metadata")
+def check_crate(path, release, part="core"):
+    name = f"daxparse-{part}"
+    files = tar_files(path, f"{name}-{release}")
+    manifest = tomllib.loads(files["Cargo.toml"].decode())
+    package = manifest["package"]
+    require(package["name"] == name and package["version"] == release
+            and package["license"] == "MIT" and package["publish"] == ["crates-io"]
+            and manifest["lib"]["name"] == f"dax_{part}", f"Invalid crate metadata: {name}")
+    if part != "core":
+        for key in (["dax-core", "dax-analysis"] if part == "editor" else ["dax-core"]):
+            dep = manifest["dependencies"][key]
+            require(dep["package"] == key.replace("dax-", "daxparse-") and dep["version"] == f"={release}"
+                    and not dep.keys() & {"path", "git", "registry", "registry-index"},
+                    f"Invalid dependency: {name} -> {key}")
+        if part == "editor":
+            for fixture in ("fixtures/editor-structure.tsv", "fixtures/LICENSE"):
+                require(files[fixture] == (ROOT / fixture).read_bytes(), f"Stale editor fixture: {fixture}")
+        return
+    require(not any(key.endswith("dependencies") for table in [manifest, *manifest.get("target", {}).values()]
+                    for key in table), "Core must be dependency-free")
     base = ROOT / "crates/dax-core"
     sources = {file.relative_to(base).as_posix() for folder in ("src", "tests")
                for file in (base / folder).rglob("*.rs")}

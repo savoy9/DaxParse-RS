@@ -9,11 +9,11 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-dax-core = { path = "../dax-core", features = ["_bindings"] }
-dax-analysis = { path = "../dax-analysis", features = ["_bindings"] }
+dax-core = { workspace = true, features = ["_bindings"] }
+dax-analysis = { workspace = true, features = ["_bindings"] }
 dax-diagnostics = { path = "../dax-diagnostics" }
-dax-editor = { path = "../dax-editor", features = ["_bindings"] }
-dax-format = { path = "../dax-format", features = ["_bindings"] }
+dax-editor = { workspace = true, features = ["_bindings"] }
+dax-format = { workspace = true, features = ["_bindings"] }
 wasm-bindgen = "=0.2.130"
 
 [lints]

@@ -1,6 +1,6 @@
 # Document-local analysis
 
-Use the optional `dax-analysis` workspace crate alongside `dax-core`, or
+Use the optional `daxparse-analysis` workspace crate alongside `daxparse-core`, or
 use the [Python](../crates/dax-py/README.md) or
 [TypeScript](../packages/dax-wasm/README.md) bindings in [v0.6.0](../README.md#install-v060).
 No model or engine is involved.
@@ -328,11 +328,11 @@ Valid input without literals still has its comments removed.
 
 ### Native Arrow batches
 
-Use the optional `dax-arrow` crate from the [same Git tag](../README.md#install-v060)
-as `dax-core` with `arrow-array` 60.2.
+Use the optional `dax-arrow` crate from the [same Git revision](releases.md#rust-package-migration)
+as the core with `arrow-array` 60.2.
 It implements the same five in-memory operations as the Python Arrow
 adapter. It does not depend on Python, read files or choose an IPC format.
-Neither `dax-core` nor ordinary `dax-analysis` users need Arrow.
+Neither `daxparse-core` nor ordinary `daxparse-analysis` users need Arrow.
 
 ```rust
 use arrow_array::{StringArray, StructArray};
@@ -409,7 +409,7 @@ these synthetic results do not establish cost neutrality or a speedup.
 
 ## Run consumers from the repository root
 
-* [Rust](../crates/dax-analysis/examples/local.rs): `cargo run --locked -p dax-analysis --example local`.
+* [Rust](../crates/dax-analysis/examples/local.rs): `cargo run --locked -p daxparse-analysis --example local`.
 * [Rust and Arrow](../crates/dax-arrow/examples/batch.rs): `cargo run --locked -p dax-arrow --example batch`.
 * [TypeScript](../packages/dax-wasm/examples/analysis.ts): build the package, then `node --experimental-strip-types packages/dax-wasm/examples/analysis.ts` with Node 22.6+.
 * [Python and Arrow](../examples/analysis.py): install the [wheel and PyArrow](../crates/dax-py/README.md), then run `python examples/analysis.py`. With a compatible Java, PySpark and pandas, add `--spark` to run `mapInArrow` and `explode` locally. Set `PYSPARK_PYTHON` to the same interpreter for workers.
