@@ -203,10 +203,15 @@ have verified the settings below; this repository does not provision them.
 1. A GitHub administrator must ensure the reviewed
    [pypi.yml](../.github/workflows/pypi.yml) is on the default branch (needed
    for dispatch) **and** in the release tag. Protect workflow changes and
-   restrict creation of `v*` tags to trusted maintainers. Verify that updates
-   and deletions are prohibited without bypass. `github.ref_protected` alone
-   does not prove which rules apply. Review the tagged workflow, action pins
-   and release tooling before approving anything.
+   restrict creation of `v*` tags to trusted maintainers using a separate
+   rule. Verify that updates and deletions are prohibited without bypass.
+   As an administrator, run `gh api repos/savoy9/DaxParse-RS/rulesets/30400908`
+   and confirm `bypass_actors` is present and empty. The workflow checks
+   this active `refs/tags/v*` ruleset and pins its reviewed `updated_at`
+   (UTC) because read-only API responses can omit bypass actors and
+   `github.ref_protected` can misreport tags. If the policy changes, review
+   it again and update the pin **before tagging**. Review the tagged workflow,
+   action pins and release tooling before approving anything.
 2. In **Settings > Environments**, create a separate `pypi` environment.
    Require `@savoy9` as the sole reviewer, disable administrator bypass,
    and select **Selected branches and tags** with exactly one **Tag** rule

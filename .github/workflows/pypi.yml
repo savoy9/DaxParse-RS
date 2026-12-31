@@ -13,6 +13,7 @@ on:
         required: true
 
 permissions:
+  actions: read
   contents: read
 
 concurrency: pypi-${{ github.ref }}
@@ -39,19 +40,30 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == savoy9/DaxParse-RS && "$GITHUB_REF_TYPE" == tag &&
-             "${GITHUB_REF_PROTECTED,,}" == true && "$GITHUB_REF_NAME" == "$APPROVAL" &&
+             "$GITHUB_REF_NAME" == "$APPROVAL" &&
              "$APPROVAL" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
           remote=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_REF" "$GITHUB_REF^{}")
           [[ "$(tail -1 <<< "$remote" | cut -f1)" == "$GITHUB_SHA" ]]
 
+          # ref_protected can be false for tags. Pin the owner-reviewed revision
+          # because read-only responses can omit the bypass list.
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/rulesets/30400908")
+          jq -e '
+            .target == "tag" and .enforcement == "active" and
+            .conditions.ref_name == {"include":["refs/tags/v*"],"exclude":[]} and
+            ([.rules[].type] | contains(["update","deletion"])) and
+            (has("bypass_actors") == false or .bypass_actors == [])' <<< "$rules"
+          revision=$(jq -er '.updated_at' <<< "$rules")
+          [[ "$(date -u -d "$revision" +%FT%T.%3NZ)" == 2026-12-24T06:10:44.669Z ]]
+
           # Never rely on GitHub's implicit creation of an unprotected environment.
-          policy="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/pypi"
-          curl -fsS "$policy" | jq -e '
+          policy="repos/$GITHUB_REPOSITORY/environments/pypi"
+          gh api "$policy" | jq -e '
             .name == "pypi" and .can_admins_bypass == false and
             .deployment_branch_policy.custom_branch_policies == true and
             any(.protection_rules[]; .type == "required_reviewers" and
               [.reviewers[] | [.type, .reviewer.login]] == [["User", "savoy9"]])'
-          curl -fsS "$policy/deployment-branch-policies" | jq -e '
+          gh api "$policy/deployment-branch-policies" | jq -e '
             .total_count == 1 and .branch_policies[0].type == "tag" and .branch_policies[0].name == "v*"'
 
           record="$RUNNER_TEMP/release.json"
@@ -86,6 +98,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: pypi
     permissions:
+      actions: read
       contents: read
       id-token: write
     steps:
