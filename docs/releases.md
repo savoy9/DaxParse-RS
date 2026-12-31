@@ -117,7 +117,10 @@ For Git, once tagged, use e.g.
 and the same Git URL and tag for every other DaxParse dependency, including
 `dax-arrow` if needed. Arrow is not on the registry.
 
-Switch all workspace members together. Git, path and registry copies produce
+Use compatible requirements as above and update the libraries together.
+The published siblings pin core and analysis to their own exact version so
+Cargo cannot mix revisions of the hidden adapter types. Switch all workspace
+members together. Git, path and registry copies produce
 distinct `Document` and `ParseArena` types even at identical versions.
 Check `cargo tree -d` and the lockfile for old names or mixed sources, then
 commit the refreshed lockfile. Internal adapter features are not supported API.
@@ -176,7 +179,8 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    fixes and migration guidance without reverting newer work.
    Update every workspace package (including `daxparse` and the internal
    `dax-diagnostics`), the standalone downstream WASM example and its
-   exact core requirement, all four `[workspace.dependencies]` versions,
+   exact core requirement, all four `[workspace.dependencies]` versions
+   (retain the `=` on core and analysis),
    their Cargo lockfiles, and the WASM npm package and
    lockfile. The core archive remains dependency-free. Leave the separate
    [cookbook](../examples/cookbook/README.md) pinned to its published release

@@ -51,7 +51,8 @@ def version(tag):
         key = Path(path).name
         require(package["name"] == name and package["publish"] == ["crates-io"]
                 and member["lib"]["name"] == key.replace("-", "_"), f"Wrong Rust identity: {path}")
-        require(workspace["dependencies"][key] == {"package": name, "path": path, "version": core},
+        requirement = f"={core}" if key in ("dax-core", "dax-analysis") else core
+        require(workspace["dependencies"][key] == {"package": name, "path": path, "version": requirement},
                 f"Stale workspace dependency: {key}")
     require(libraries.keys() <= set(workspace["members"]), "Missing Rust library")
     example = manifest("examples/downstream-wasm")
@@ -111,7 +112,7 @@ def check_crate(path, release, part="core"):
     if part != "core":
         for key in (["dax-core", "dax-analysis"] if part == "editor" else ["dax-core"]):
             dep = manifest["dependencies"][key]
-            require(dep["package"] == key.replace("dax-", "daxparse-") and dep["version"] == release
+            require(dep["package"] == key.replace("dax-", "daxparse-") and dep["version"] == f"={release}"
                     and not dep.keys() & {"path", "git", "registry", "registry-index"},
                     f"Invalid dependency: {name} -> {key}")
         if part == "editor":
