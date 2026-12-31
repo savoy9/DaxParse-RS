@@ -7,7 +7,7 @@ The library is built on a core parsing engine ported to Rust from the C# project
 [tenfingerseddy/dax-parser](https://github.com/tenfingerseddy/dax-parser).
 The parser preserves the original source text, including comments and whitespace.
 
-**[Install v0.6.0](#install-v060)** · **[What's new since v0.5.0](#changes-since-v050)**
+**[v0.6.1 packaging](#changes-since-v060)** · **[Install v0.6.0](#install-v060)** · **[What's new since v0.5.0](#changes-since-v050)**
 
 For a quick check, [extract the CLI](docs/releases.md#standalone-cli)
 and add its directory to `PATH`. The default input is an expression; pass
@@ -39,6 +39,20 @@ and [its declarations](docs/signatures.md) intentionally target **v0.3.0**.
 
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
+
+## Changes since v0.6.0
+
+**v0.6.1 is packaging only.** It improves the Python metadata and embedded
+guide and adds separately approved PyPI publication for the same three
+GitHub wheels. No parser, binding API or behavior changes. The v0.6.0
+migration guidance below still applies.
+
+Once v0.6.1 appears in [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases),
+use the [v0.6.0 instructions](#install-v060) with `0.6.1` in place of `0.6.0`.
+**Only after PyPI promotion**, install in a virtual environment with
+`python -m pip install "dax-parse==0.6.1"` or `uv pip install "dax-parse==0.6.1"`.
+For Arrow columns use `dax-parse[arrow]==0.6.1` instead.
+[Supported platforms and examples](crates/dax-py/README.md#install).
 
 ## Changes since v0.5.0
 

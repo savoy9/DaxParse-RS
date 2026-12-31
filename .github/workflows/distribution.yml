@@ -236,4 +236,5 @@ jobs:
             echo "::error::Release or draft already exists for $tag"
             exit 1
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ./*
+          notes="Packaging only: updated Python metadata and documentation, with separate approval for PyPI promotion. No parser or binding changes. [Release notes and installation]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/README.md#changes-since-v060)"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --notes "$notes" --generate-notes ./*
