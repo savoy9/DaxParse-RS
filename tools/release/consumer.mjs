@@ -1,7 +1,11 @@
-import { init, validate, references, applyEdits, parse, formatDiagnostics } from '@daxparse/wasm';
+import { init, validate, references, applyEdits, parse, format, formatDiagnostics } from '@daxparse/wasm';
 
 export async function check(bytes) {
     await init(bytes);
+    if (!validate('T.INV.2T(VAR.P(T[X]), ROWS COLUMNS, DESC BLANKS FIRST)') ||
+        format('sum(T[X])', { knownFunctions: ['SUM'] }) !== 'SUM ( T[X] )') {
+        throw new Error('Packed module failed argument syntax or formatting check');
+    }
     const source = '/*\u{1f600}*/ [x]';
     const [ref] = references(source);
     if (!validate(source) || validate('SUM(') || ref.start !== 7 || ref.length !== 3 ||

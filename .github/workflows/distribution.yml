@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Dry run unless you type the exact selected tag (vX.Y.Z) to approve a GitHub Release'
+        description: 'Leave blank for a dry run. Enter the selected tag (vX.Y.Z) to request publication after manual approval.'
         type: string
         required: false
 
@@ -235,4 +235,5 @@ jobs:
             echo "::error::Release or draft already exists for $tag"
             exit 1
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ./*
+          notes="Stricter dotted function names and masked display text for Rust and Python Arrow batches. [Release notes and migration guidance]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/README.md#changes-since-v050)"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --notes "$notes" --generate-notes ./*

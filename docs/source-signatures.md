@@ -1,4 +1,4 @@
-# Binding signatures (source build)
+# Binding signatures (v0.6.0 source build)
 
 [API guide and Rust reference](api.md) · [Cookbook](../examples/cookbook/README.md)
 
