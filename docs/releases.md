@@ -5,23 +5,25 @@ not crates.io, npm or PyPI. Choose a published tag. The commands below use
 Bash (Git Bash on Windows), GitHub CLI and a fresh download directory.
 
 ```sh
-tag=v0.3.0
+tag=v0.6.0
 v=${tag#v}
 mkdir downloads && cd downloads
 gh release download "$tag" --repo savoy9/DaxParse-RS
 sha256sum --check SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-Check the complete set before selecting one package. Checksums detect damage,
+Check the complete set before selecting one package. For v0.6.0, expect
+eight packages: one Rust crate, one WASM tarball, three wheels and three
+standalone CLI archives, plus `SHA256SUMS`. Checksums detect damage,
 not a compromised release account. For a dry run, extract the `release-vX.Y.Z`
 Actions artifact here instead and set `v` to its version.
 
 ## Platform policy
 
-The **v0.3.0 Distribution workflow** targets the following hosts. These are build and smoke-test
+The release matrix targets the following hosts. These are build and smoke-test
 targets, not a claim that a particular run passed. Check the Distribution run
 for the selected revision. The `.crate` and `.tgz` are platform-independent;
-only wheels vary by host.
+wheels and standalone CLI archives vary by host.
 
 | Runner | Architecture | Standard CPython 3.9+ wheel suffix |
 |---|---|---|
@@ -37,8 +39,33 @@ JS runtimes and browsers are not covered by this matrix.
 
 **Historical v0.1.1 and v0.2.0** have Windows x64 and Linux x86-64 **glibc 2.34+**
 wheels only. Neither has a macOS wheel. This workflow does not replace old assets.
+v0.3.0 added the current wheel matrix. CLI archives start at v0.4.0.
 
 ## Consume the downloads
+
+### Standalone CLI
+
+Choose one CLI archive from the verified downloads. Each contains `LICENSE`
+and `daxparse` (`daxparse.exe` on Windows). The Linux CLI is built on
+Ubuntu 24.04, not in the manylinux wheel environment. Do not assume the
+wheel's glibc baseline for the executable. The Windows CLI statically links
+the MSVC runtime and needs no separate Visual C++ Redistributable.
+
+```sh
+host=x86_64-unknown-linux-gnu   # Linux x86-64
+# host=aarch64-apple-darwin    # Apple silicon macOS
+# host=x86_64-pc-windows-msvc  # Windows x64 (Git Bash)
+dir="daxparse-$v-$host"
+tar -xzf "$dir.tar.gz"
+"./$dir/daxparse" --help
+"./$dir/daxparse" check -e 'SUM(Sales[Amount])'
+```
+
+Add the extracted directory to `PATH` for the [CLI examples](cli.md).
+Alternatively, install from the tag with an edition 2024 Rust toolchain:
+`cargo install --locked --git https://github.com/savoy9/DaxParse-RS.git --tag "$tag" daxparse`.
+
+### Libraries
 
 **Cargo** requires an edition 2024 Rust toolchain. Extract the crate beside the
 consumer's `Cargo.toml` and reference the directory, not the compressed file.
@@ -56,7 +83,7 @@ tar -xzf "dax-core-$v.crate" -C consumer
 
 Keep the extracted dependency with the project and commit the consumer lockfile.
 For a source dependency instead, use
-`dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.3.0" }`
+`dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.6.0" }`
 with the selected tag. CI tests the extracted archive path, not a future remote tag.
 
 **npm** installs the actual tarball without a Rust compiler or build scripts.
@@ -77,8 +104,8 @@ uses esbuild's binary loader and runs the minified ESM in Chrome.
 ```sh
 suffix=win_amd64                        # Windows x64
 # suffix=manylinux_2_34_x86_64          # Linux v0.1.1 and v0.2.0
-# suffix=manylinux_2_28_x86_64          # Linux v0.3.0
-# suffix=macosx_11_0_arm64              # Apple silicon v0.3.0
+# suffix=manylinux_2_28_x86_64          # Linux since v0.3.0
+# suffix=macosx_11_0_arm64              # Apple silicon since v0.3.0
 uv venv --python 3.13
 uv pip install --no-index "./dax_parse-$v-cp39-abi3-$suffix.whl"
 uv run --no-project python -I -c "import dax_parse as d; print(d.validate('[x]'))"
@@ -94,15 +121,20 @@ uvx --from maturin==1.12.6 maturin build --manifest-path crates/dax-py/Cargo.tom
 uv pip install target/wheels/dax_parse-*.whl
 ```
 
-Use an empty output directory. Older tags such as v0.1.1 use a parent-relative
+Use an empty output directory and a fresh environment. Development manifests
+can carry older version numbers; record the Git revision for builds from source.
+Older tags such as v0.1.1 use a parent-relative
 license path rejected by recent maturin; use the matching prebuilt wheel or
 the project-local license metadata from this revision. Source builds on other
 platforms are best effort, not a workaround for unsupported Python ABIs.
 
 ## Maintainer procedure
 
-1. Update every workspace package (including the internal `dax-diagnostics`
-   used by both bindings), the standalone downstream WASM example and its
+1. Start a dedicated release branch at the reviewed `main` commit. Compare the
+   previous release tag with its merge base with `main`. Carry forward release-only
+   fixes and migration guidance without reverting newer work.
+   Update every workspace package (including `daxparse` and the internal
+   `dax-diagnostics`), the standalone downstream WASM example and its
    exact core requirement, their Cargo lockfiles, and the WASM npm package and
    lockfile. The core archive remains dependency-free. Leave the separate
    [cookbook](../examples/cookbook/README.md) pinned to its published release
@@ -112,24 +144,28 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    and their license in sync with `fixtures/` so extracted crate tests work
    offline. Run `python3 tools/release/verify.py`
    with Python 3.11+ to check versions. Only `vMAJOR.MINOR.PATCH` is accepted.
-2. Run **Distribution** on a branch with the approval field empty. On PRs,
-   `assemble` checks both Linux and Windows wheels against the common Linux
-   archives without waiting for advisory macOS. PRs produce no release bundle.
+   Refresh the README release notes and check the summary and link used for
+   publication. For v0.6.0, link to [Changes since v0.5.0](../README.md#changes-since-v050).
+2. Run [Distribution](../.github/workflows/distribution.yml) on a branch with
+   `publish_tag` empty. On PRs, `assemble` verifies the Linux and Windows
+   wheels and CLI archives with the shared crate and WASM tarball from Linux.
+   macOS is advisory and does not block PR assembly. PRs produce no release bundle.
    Main pushes, `v*` tag pushes and empty dispatches are full dry runs. The
    workflow compares the public pinned .NET oracle with both Rust replay
    streams, runs locked native and downstream builds, packs all bindings and
    installs them in a temporary directory on each OS. It checks the
    [source-build signatures](source-signatures.md) against the new tarball and
    wheel; refresh with `python docs/generate_signatures.py --source assets`
-   after building both in `assets`. No private corpus is
-   needed. Linux supplies the common archives. The final artifact contains
-   five packages and `SHA256SUMS`; inspect and verify it before proceeding.
+   after building both in `assets`. No private corpus is needed. Full
+   release assembly requires Linux, Windows **and** macOS. Inspect all
+   eight packages and verify `SHA256SUMS` before proceeding.
 3. Before tagging, verify `v*` tags cannot be updated or deleted, with no
-   bypass. The `github-release` environment must allow only `v*` tags and
+   bypass. Check for conflicting tags, releases (including drafts) and
+   unexpected branch movement. The `github-release` environment must allow only `v*` tags and
    require manual approval by `@savoy9`, with administrator bypass disabled.
    The solo maintainer may approve their own run; automation must never
    approve it. These are repository settings, **not** created by YAML.
-   Use a reviewed, immutable tag pointing at the intended commit. Run the
+   Tag the exact reviewed commit that passed the full dry run. Run the
    same workflow on that tag with `publish_tag` set to the exact tag name
    (for example, `gh workflow run distribution.yml --ref "$tag" -f publish_tag="$tag"`).
    This is a new build. Review **that run's** assembled artifact before approving
@@ -141,11 +177,13 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    If an upload fails, inspect any partial draft manually. Never replace an
    existing published version; fix the cause and cut a new version.
 
-For a local one-host check, put the three fresh packages in `assets` and run
+For a local one-host check, put exactly four fresh packages in `assets`:
+the crate, WASM tarball, host wheel and matching CLI archive. Run
 `python tools/release/verify.py --platform windows assets` (or `linux`/`macos`)
 then `bash tools/release/smoke.sh assets` after `npm ci` in `packages/dax-wasm`.
 The smoke test needs Chrome, Node 22, Cargo, Python 3.13 and uv. For a complete
-set run `python tools/release/verify.py assets` once to create `SHA256SUMS`.
+set, start with just the eight packages and run `python tools/release/verify.py assets`
+once to create `SHA256SUMS`.
 
 **Registry publication is disabled.** Do not infer ownership from package names.
 Before any separate proposal to enable it, verify `dax-core` on crates.io,

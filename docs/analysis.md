@@ -2,20 +2,19 @@
 
 Use the optional `dax-analysis` workspace crate alongside `dax-core`, or
 use the [Python](../crates/dax-py/README.md) or
-[TypeScript](../packages/dax-wasm/README.md) bindings in v0.3.0.
+[TypeScript](../packages/dax-wasm/README.md) bindings in [v0.6.0](../README.md#install-v060).
 No model or engine is involved.
 
-**Source only:** [Structural fingerprints](#structural-fingerprints), literal
-inspection and their Arrow selectors require a build of main. They are not in
-the v0.3.0 tag or packages. Compare the [source-build declarations](source-signatures.md)
-with the [released declarations](signatures.md).
+[Structural fingerprints](#structural-fingerprints), literal inspection,
+templates and their Arrow selectors shipped in v0.4.0, after the v0.3.0
+cookbook. [Masked display text](#masked-display-text-arrow-only) is new in v0.6.0.
 
 | Request | Rust | Python / TypeScript |
 | --- | --- | --- |
 | Open | `let a = Analysis::new(&doc)?;` | `a = doc.analysis()` / `const a = doc.analysis()` |
 | Measure syntax | `a.metrics()` | `a.metrics()` |
-| Group workloads (source only) | `a.fingerprints(Digest, Digest)?` | `a.fingerprints()` |
-| Inspect literals (source only) | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | `a.fingerprints(["literals", "template"])` |
+| Group workloads | `a.fingerprints(Digest, Digest)?` | `a.fingerprints()` |
+| Inspect literals | `a.inspect_literals(Skip, Skip, LiteralMode::Both)?` | `a.fingerprints(["literals", "template"])` |
 | Inspect a destination | `a.visible(*call)?` | `a.visible(call)` |
 | Inspect the document | `a.graph()` | `a.graph()` |
 | Follow one result | `a.traverse(*evaluation, Direction::Above)?` | `a.traverse(evaluation)` |
@@ -43,7 +42,10 @@ of paging. For raw inventories without a document, keep using
 
 ## Structural fingerprints
 
-Build from main for this section, including the [Python, TypeScript and Arrow examples](#fingerprints-in-python-typescript-and-arrow).
+Use L1 to group normalized syntax while retaining literal values. Use L2
+to group queries that differ in parameterizable values. For example,
+`[Sales] > 10` and `[Sales] > 20` have distinct L1 keys but share L2.
+See [Python, TypeScript and Arrow examples](#fingerprints-in-python-typescript-and-arrow).
 
 On a validated `Analysis`, import `dax_analysis::FingerprintMode::*` and
 choose `Skip`, `Digest` or `Canonical` for each level, normalized first:
@@ -175,11 +177,11 @@ Spark fields; for sinks that drop it, persist the manifest separately. Never
 pool unlike contexts. Group across models or add tenant/model columns to
 group within them; neither is part of the DAX identity.
 
-Install the [Python wheel built from main](../crates/dax-py/README.md) and
+Install the [Python wheel](../crates/dax-py/README.md) and
 PyArrow, then run the [Python/Arrow example](../examples/fingerprints.py) with
 `python examples/fingerprints.py` (add `--spark` with PySpark 4, pandas,
 a full Java 17 runtime and the same worker Python). For the
-[WASM package built from main](../packages/dax-wasm/README.md#build-and-measure), run the
+[WASM package built from the tag](../packages/dax-wasm/README.md#build-and-measure), run the
 [TypeScript example](../packages/dax-wasm/examples/fingerprints.ts) with
 `node --experimental-strip-types packages/dax-wasm/examples/fingerprints.ts`.
 Four executions give three exact texts, two L1
@@ -277,8 +279,8 @@ Python and Arrow names; TypeScript uses camelCase.
 returns a struct array or chunked struct column. It always includes `status`
 and a list of `diagnostics` matching the scalar format. Select any nonempty
 combination of the structural fields, `outputs`, `declarations`, `occurrences`,
-`edges`, `cycles`, `reachable` and `max_chain`. Builds from main also support
-the [fingerprint fields](#fingerprints-in-python-typescript-and-arrow) and
+`edges`, `cycles`, `reachable`, `max_chain`, the
+[fingerprint fields](#fingerprints-in-python-typescript-and-arrow) and
 [`masked_text`](#masked-display-text-arrow-only).
 Only `edges`, `cycles`, `reachable` and `max_chain` require the graph.
 Lists of facts contain structs; cycles, reachable IDs and edge sites
@@ -289,24 +291,26 @@ exploding nested lists. Use `extract_references_arrow` for syntax alone.
 
 ### Masked display text (Arrow only)
 
-Select `masked_text` alone or alongside other fields in Rust `Selection::new`
-or Python `analyze_arrow`. For example:
+In [v0.6.0](../README.md#changes-since-v050), select `masked_text` alone or alongside other fields in
+Rust `Selection::new` or Python `analyze_arrow`. It is not a scalar
+`fingerprints()` field, a WASM option or a CLI selector.
 
 ```python
 import dax_parse as dax
 import pyarrow as pa
 
-queries = pa.array(['EVALUATE ROW("Display label", "sample", "Count", 42) // private note'])
+queries = pa.array(['EVALUATE ROW("Count", -42, "Date", dt"2025-01-01") // private note'])
 report = dax.analyze_arrow(queries, ["l2", "occurrences", "masked_text"], "Query")
 assert report.field("masked_text")[0].as_py().rstrip() == (
-    "EVALUATE ROW(<string>, <string>, <string>, <number>)"
+    "EVALUATE ROW(<string>, -<number>, <string>, <datetime>)"
 )
 ```
 
 Every syntactic literal gets a fixed marker: `<string>` for strings,
 `<number>` for integer, decimal and scientific forms, and `<datetime>` for
-date/time literals. This includes output names, sort directions and uncertain
-roles, even when the inspection template retains them. Comments are removed,
+date/time literals. This includes literals used as output names or sort
+directions and those in uncertain roles, even when the inspection template
+retains them. Keywords such as `DESC` are not literals. Comments are removed,
 inserting a space where needed to keep tokens separate. Other text, including
 quoted identifiers, `@p0`, unary signs and existing whitespace, stays intact.
 All facts and source ranges use the original parse; masking alone builds no
@@ -315,14 +319,17 @@ inventory, template, placeholder mapping or digest.
 This nullable Arrow string is **display text, not executable DAX or
 anonymization**. Identifiers may contain sensitive data. Other fields and
 diagnostics are not sanitized. The string has no fingerprint metadata, but
-shares `fingerprint_error` and the fingerprint failure rules above, even
-when selected alone. Null, empty (including comments only) and invalid
-inputs produce null, never a partial result or a fallback to the source.
+shares `fingerprint_error` and the [fingerprint failure rules](#fingerprints-in-python-typescript-and-arrow),
+even when selected alone. Null, empty (including comments only) and invalid
+inputs produce null text. `UnsupportedSyntax` or `LimitExceeded` also gives
+null text, never partial output or a fallback to the source. Other valid
+analysis facts survive. Arrow offset overflow rejects the batch.
 Valid input without literals still has its comments removed.
 
-### Native Arrow batches (source only)
+### Native Arrow batches
 
-Use the optional `dax-arrow` workspace crate with `arrow-array` 60.2.
+Use the optional `dax-arrow` crate from the [same Git tag](../README.md#install-v060)
+as `dax-core` with `arrow-array` 60.2.
 It implements the same five in-memory operations as the Python Arrow
 adapter. It does not depend on Python, read files or choose an IPC format.
 Neither `dax-core` nor ordinary `dax-analysis` users need Arrow.
@@ -405,4 +412,4 @@ these synthetic results do not establish cost neutrality or a speedup.
 * [Rust](../crates/dax-analysis/examples/local.rs): `cargo run --locked -p dax-analysis --example local`.
 * [Rust and Arrow](../crates/dax-arrow/examples/batch.rs): `cargo run --locked -p dax-arrow --example batch`.
 * [TypeScript](../packages/dax-wasm/examples/analysis.ts): build the package, then `node --experimental-strip-types packages/dax-wasm/examples/analysis.ts` with Node 22.6+.
-* [Python and Arrow](../examples/analysis.py): use the [cookbook wheel and PyArrow](../examples/cookbook/README.md#python-names-and-comment-preserving-edits), then `python examples/analysis.py`. With a compatible Java, PySpark and pandas, add `--spark` to run `mapInArrow` and `explode` locally. Set `PYSPARK_PYTHON` to the same interpreter for workers.
+* [Python and Arrow](../examples/analysis.py): install the [wheel and PyArrow](../crates/dax-py/README.md), then run `python examples/analysis.py`. With a compatible Java, PySpark and pandas, add `--spark` to run `mapInArrow` and `explode` locally. Set `PYSPARK_PYTHON` to the same interpreter for workers.

@@ -1,18 +1,28 @@
 # dax-parse
 
 Python 3.9+ bindings to `dax-core`. Download the matching `cp39-abi3` wheel
-from [v0.3.0](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0)
+from [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases)
 for standard CPython on Linux x86-64 (glibc 2.28+), macOS 11+ (Apple silicon)
 or Windows x64.
-In a virtual environment, run the command for your platform:
+In a virtual environment, run the command for your platform, matching the
+version to your download (shown for v0.6.0):
 
 ```sh
 # Linux
-uv pip install ./dax_parse-0.3.0-cp39-abi3-manylinux_2_28_x86_64.whl
+uv pip install ./dax_parse-0.6.0-cp39-abi3-manylinux_2_28_x86_64.whl
 # macOS
-uv pip install ./dax_parse-0.3.0-cp39-abi3-macosx_11_0_arm64.whl
+uv pip install ./dax_parse-0.6.0-cp39-abi3-macosx_11_0_arm64.whl
 # Windows
-uv pip install ./dax_parse-0.3.0-cp39-abi3-win_amd64.whl
+uv pip install ./dax_parse-0.6.0-cp39-abi3-win_amd64.whl
+```
+
+Check and [format DAX](../../docs/api.md#format-dax) locally without PyArrow:
+
+```python
+import dax_parse as dax
+
+assert dax.validate("EVALUATE { T.INV.2T(0.5, 10) }", "Query")["valid"]
+assert dax.format("sum(T[C])", known_functions=["SUM"]) == "SUM ( T[C] )"
 ```
 
 To build and test from `crates/dax-py` with Rust and `uv`, use a fresh
@@ -50,14 +60,17 @@ For [local analysis](../../docs/analysis.md), use
 `dax.Document(source).analysis()` or `dax.analyze_arrow(values, ["calls", "edges"])`.
 The analysis column reports null inputs via `status="null"` rather than
 nulling the parent struct; it has no scalar one-shot alias.
-For a display example without literal values or comments, select
-[`masked_text`](../../docs/analysis.md#masked-display-text-arrow-only).
-Identifiers and other fields can still reveal sensitive data.
 
-[Workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow)
-requires a wheel built from main, not v0.3.0. With that wheel, select
-`analysis.fingerprints(["l2"])` or `dax.analyze_arrow(values, ["l2"], "Query")`.
+For [workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
+use `dax.Document(source).analysis().fingerprints(["l2"])` or
+`dax.analyze_arrow(values, ["l2"])` for the expressions above.
 The [runnable example](../../examples/fingerprints.py) includes local PySpark.
+
+**New in v0.6.0:** request
+[`masked_text`](../../docs/analysis.md#masked-display-text-arrow-only) in
+`analyze_arrow` for display without literal values or comments.
+This is not anonymization: identifiers,
+diagnostics and other fields can still reveal sensitive data.
 
 `validate_arrow`, `extract_references_arrow`, `strip_comments_arrow` and
 `rename_references_arrow` take **one string column**, not an entire table.

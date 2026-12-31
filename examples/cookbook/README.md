@@ -1,7 +1,7 @@
 # DAX cookbook: run against v0.3.0
 
 [Choose an API](../../docs/api.md) · [Syntax compatibility](../../docs/compatibility.md) ·
-[Installation and platforms](../../README.md#install-v030)
+[v0.3.0 release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0)
 
 Start with a checkout containing this cookbook. Each linked file is a
 complete example with assertions, not a fragment to paste into the parser.
@@ -124,9 +124,11 @@ count; the third is false with errors. Only this tiny demo collects results.
 On a cluster install a compatible wheel and dependencies on **each executor**;
 don't ship a native extension as a zipped Python source file.
 
-## Format a measure (source builds only)
+## Format a measure from source
 
-This recipe is **not in v0.3.0**. Skip the release setup above. Run either
+Formatting is **not in v0.3.0**. For prebuilt packages use the
+[formatting examples](../../docs/api.md#format-dax) for v0.5.0 or later. To build from this checkout,
+skip the release setup above. Run either
 example from the repository root with Rust installed. Both compare a one-shot
 call with formatting a retained document and check that its source is unchanged.
 
@@ -158,7 +160,7 @@ RETURN
     x + 1
 ```
 
-See [formatting options and refusal](../../docs/api.md#format-dax-source-builds-only).
+See [formatting options and refusal](../../docs/api.md#format-dax).
 
 ## Maintaining the examples
 

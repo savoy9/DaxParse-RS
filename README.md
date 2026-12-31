@@ -1,16 +1,34 @@
 # DaxParse-RS
-AI Port of [tenfingerseddy/dax-parser](https://github.com/tenfingerseddy/dax-parser) to Rust.
+Parse, check, format and rewrite DAX locally. This Rust port of
+[tenfingerseddy/dax-parser](https://github.com/tenfingerseddy/dax-parser)
+preserves source text, including comments and whitespace. It does not
+evaluate DAX or resolve names against a semantic model.
 
-Lossless DAX syntax, diagnostics, reference extraction and source rewriting.
-This workspace does not evaluate DAX or bind names to a semantic model.
+**[Install v0.6.0](#install-v060)** · **[What's new since v0.5.0](#changes-since-v050)**
+
+For a quick check, [extract the CLI](docs/releases.md#standalone-cli)
+and add its directory to `PATH`. The default input is an expression; pass
+`--query` for a complete query.
+
+```sh
+daxparse check -e 'SUM(Sales[Amount])'
+daxparse refs --query -e 'EVALUATE { VAR.P(Sales[Amount]) }'
+daxparse analyze --select metrics,dependencies,l2 -e 'VAR x = [Sales] RETURN x + 1'
+```
+
+For library use, [choose an API](docs/api.md), [reuse a document](docs/documents.md)
+or [check syntax compatibility](docs/compatibility.md). See the [binding declarations](docs/source-signatures.md)
+for Python and TypeScript. The [cookbook](examples/cookbook/README.md)
+and [its declarations](docs/signatures.md) intentionally target **v0.3.0**.
 
 | Module | Use |
 |---|---|
-| [`daxparse`](docs/cli.md) | Source-build CLI: validate DAX, inspect syntax and references, analyze dependencies, stream [JSONL and Arrow IPC](docs/cli.md#batch-pipelines), or try [interactive assistance](docs/cli.md#interactive-assistance) |
+| [`daxparse`](docs/cli.md) | Standalone CLI for validation, inspection, analysis, [JSONL and Arrow IPC pipelines](docs/cli.md#batch-pipelines) and [interactive assistance](docs/cli.md#interactive-assistance) |
 | [`dax-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
-| [`dax-analysis`](docs/analysis.md) | Optional, revision-bound local uses, dependency families and structural metrics (v0.3.0 Git tag, not the core archive); [workload fingerprints](docs/analysis.md#structural-fingerprints) require a build of main |
-| [`dax-editor`](docs/editor.md) | Optional caret context, grammar, local navigation, recovery explanations and verified edit proposals (v0.3.0 Git tag, not the core archive) |
-| [`dax-format`](docs/format.md) | Optional Rust formatter for retained documents, with comment preservation and checked output (source build only) |
+| [`dax-analysis`](docs/analysis.md) | Local dependencies, metrics, [structural fingerprints](docs/analysis.md#structural-fingerprints), literal inventories and inspection templates |
+| [`dax-arrow`](docs/analysis.md#native-arrow-batches) | In-memory Arrow columns for Rust and Python |
+| [`dax-editor`](docs/editor.md) | Caret context, local navigation, recovery explanations and verified edit proposals |
+| [`dax-format`](docs/format.md) | Comment-preserving Rust formatter for retained documents, with checked output |
 | [`dax-diagnostics`](crates/dax-diagnostics) | Internal source-build helper for shared Python and WASM diagnostic ranges and excerpts |
 | [`dax-wasm`](packages/dax-wasm/README.md) | Typed browser/Node ESM, one-shot operations and reusable `DaxDocument` |
 | [`dax-py`](crates/dax-py/README.md) | CPython 3.9+ stable-ABI wheel, scalar helpers, Arrow columns and PySpark examples |
@@ -19,14 +37,48 @@ This workspace does not evaluate DAX or bind names to a semantic model.
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
 
-**Start here (v0.3.0):** [Choose an API](docs/api.md) ·
-[Run the cookbook](examples/cookbook/README.md) ·
-[Work with a document](docs/documents.md) ·
-[Check C# syntax compatibility](docs/compatibility.md).
+## Changes since v0.5.0
 
-The cookbook uses the published packages, not the workspace manifests.
-Compare the [released declarations](docs/signatures.md) with the
-[source-build declarations](docs/source-signatures.md) when working from main.
+**Stricter dotted function names.** v0.5.0 accepted `F.2T()` and allowed
+`F.2T` as a `DEFINE FUNCTION` target. In v0.6.0, digit-leading segments are valid
+only in calls to `T.INV.2T` and `T.DIST.2T`, ignoring case. If you generate
+custom functions, rename both the definition and its calls to use a name
+such as `F.Probe`. [Compare queries across versions](docs/compatibility.md#dotted-names-after-v050).
+
+**Masked Arrow display text.** Select [`masked_text`](docs/analysis.md#masked-display-text-arrow-only)
+alone or with other fields in Rust `dax-arrow` or Python `analyze_arrow`.
+It removes comments and replaces literals, including output labels:
+
+```diff
+- EVALUATE ROW("Count", -42, "Date", dt"2025-01-01") // private note
++ EVALUATE ROW(<string>, -<number>, <string>, <datetime>)
+```
+
+Null, empty and invalid inputs return null text. Unsupported syntax or
+per-row limits yield null text with `fingerprint_error`, never a source fallback.
+Arrow offset overflow rejects the batch. Other fields still refer to the
+original parse. **Display only, not executable DAX or anonymization:**
+identifiers, other fields and diagnostics can still
+disclose sensitive data.
+
+## Changes since v0.4.0
+
+**v0.5.0** added [local formatting](docs/api.md#format-dax) for Python and
+TypeScript (text or document) and [Rust](docs/format.md) (document).
+Formatting preserves comments and validates the result without changing the
+input. The CLI has no format command. Rust's [`Editor::explain_recovery`](docs/editor.md)
+skips completion expectations when you only need a diagnostic explanation.
+
+Calls can use `VAR.P`, `VAR.S`, axis pairs such as `ROWS COLUMNS` and
+sort arguments such as `DESC BLANKS LAST`. A `DEFINE TABLE` with a visual
+shape can precede another definition. See [upgrading from v0.4.0](docs/compatibility.md#upgrading-from-v040)
+for dotted names and new Rust `NodeKind` variants.
+
+## Changes since v0.3.0
+
+**v0.4.0** added standalone CLI archives, native Rust Arrow batches and
+[workload fingerprints](docs/analysis.md#structural-fingerprints) with
+literal inspection and templates in Rust, Python and TypeScript.
 
 ## Changes since v0.2.0
 
@@ -51,34 +103,40 @@ Python table renames skip them and reject renames that would capture a local.
 Duplicate `DEFINE VAR` names can leave `Reference::declaration` as `None`
 even for a `Variable`. Reacquire live syntax views after document updates.
 
-## Install v0.3.0
+## Install v0.6.0
 
-Use the [GitHub release](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.3.0),
-not crates.io, npm or PyPI. To download and verify all five packages in a
-fresh directory with GitHub CLI and GNU coreutils:
+Use [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases),
+not crates.io, npm or PyPI. Check that your tag and platform are listed.
+The commands below target v0.6.0. For [v0.5.0](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.5.0),
+substitute `0.5.0` throughout; that version lacks `masked_text` and uses
+the older dotted-name rules. In a fresh directory with GitHub CLI and GNU coreutils:
 
 ```sh
-gh release download v0.3.0 --repo savoy9/DaxParse-RS
+gh release download v0.6.0 --repo savoy9/DaxParse-RS
 sha256sum --check SHA256SUMS
 ```
+
+**CLI**: [choose one archive](docs/releases.md#standalone-cli) for Windows x64,
+Linux x86-64 or Apple silicon macOS. The library packages do not install it.
 
 **Rust** (edition 2024 toolchain): add the tagged dependency to `Cargo.toml`.
 
 ```toml
 [dependencies]
-dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.3.0" }
+dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.6.0" }
 ```
 
 Commit the consumer's `Cargo.lock` to pin the resolved commit and build with
-`--locked`. Alternatively, extract `tar -xzf dax-core-0.3.0.crate` beside
-`Cargo.toml` and use `dax-core = { path = "dax-core-0.3.0" }` instead.
+`--locked`. Use the same Git tag for `dax-analysis`, `dax-editor`, `dax-format`
+or `dax-arrow`. For core alone, you can instead extract `tar -xzf dax-core-0.6.0.crate`
+beside `Cargo.toml` and use `dax-core = { path = "dax-core-0.6.0" }`.
 
 **JavaScript / TypeScript** (Node 22 or browser ESM): install the tarball
 in your project. It includes the WASM binary, loaders and type declarations.
 Call `await init()` before parsing; see the [binding examples](packages/dax-wasm/README.md).
 
 ```sh
-npm install ./daxparse-wasm-0.3.0.tgz
+npm install ./daxparse-wasm-0.6.0.tgz
 ```
 
 **Python** (standard CPython 3.9+): in a virtual environment, install
@@ -88,11 +146,19 @@ Only column operations need PyArrow 16+.
 
 ```sh
 # Linux x86-64 (glibc 2.28+)
-uv pip install ./dax_parse-0.3.0-cp39-abi3-manylinux_2_28_x86_64.whl
+uv pip install ./dax_parse-0.6.0-cp39-abi3-manylinux_2_28_x86_64.whl
 # macOS 11+ (Apple silicon)
-uv pip install ./dax_parse-0.3.0-cp39-abi3-macosx_11_0_arm64.whl
+uv pip install ./dax_parse-0.6.0-cp39-abi3-macosx_11_0_arm64.whl
 # Windows x64
-uv pip install ./dax_parse-0.3.0-cp39-abi3-win_amd64.whl
+uv pip install ./dax_parse-0.6.0-cp39-abi3-win_amd64.whl
+```
+
+```python
+import dax_parse as dax
+
+doc = dax.Document("sum(Sales[Amount])", source_kind="Measure")
+assert doc.format(known_functions=["SUM"]) == "SUM ( Sales[Amount] )"
+assert doc.analysis().metrics()["calls"] == 1
 ```
 
 ## Measured results
