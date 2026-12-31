@@ -108,8 +108,8 @@ even for a `Variable`. Reacquire live syntax views after document updates.
 
 ## Install v0.6.0
 
-Use [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases),
-not crates.io, npm or PyPI. Check that your tag and platform are listed.
+Use [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases)
+for v0.6.0, not crates.io, npm or PyPI. Check that your tag and platform are listed.
 The commands below target v0.6.0. For [v0.5.0](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.5.0),
 substitute `0.5.0` throughout; that version lacks `masked_text` and uses
 the older dotted-name rules. In a fresh directory with GitHub CLI and GNU coreutils:
@@ -145,7 +145,8 @@ npm install ./daxparse-wasm-0.6.0.tgz
 **Python** (standard CPython 3.9+): in a virtual environment, install
 one wheel matching your system. For other platforms, see
 the [platform policy and source build options](docs/releases.md).
-Only column operations need PyArrow 16+.
+Only column operations need PyArrow 16+. For versions separately published
+to PyPI, see [pip and uv installation](crates/dax-py/README.md#install).
 
 ```sh
 # Linux x86-64 (glibc 2.28+)

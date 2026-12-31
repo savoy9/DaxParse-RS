@@ -1,7 +1,10 @@
 # Installing and releasing DaxParse
 
-Packages come from [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases),
-not crates.io, npm or PyPI. Choose a published tag. The commands below use
+All packages come from [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases).
+Python wheels can also be [promoted separately to PyPI](#pypi-trusted-publishing).
+**v0.6.0 and earlier are GitHub-only.** A GitHub release does not imply
+PyPI availability. There is no crates.io or npm registry publication.
+Choose a published tag. The commands below use
 Bash (Git Bash on Windows), GitHub CLI and a fresh download directory.
 
 ```sh
@@ -98,7 +101,10 @@ For a browser build, import `@daxparse/wasm/wasm` as binary bytes and pass
 them to `await init(bytes)`. The [production smoke test](../packages/dax-wasm/test/bundle.mjs)
 uses esbuild's binary loader and runs the minified ESM in Chrome.
 
-**uv** installs one matching wheel without Rust. In `downloads`, choose
+**Python**: for versions already promoted to PyPI, see
+[pip and uv installation](../crates/dax-py/README.md#install).
+For GitHub downloads, `uv pip install` or `python -m pip install` installs
+one matching wheel without Rust. In `downloads`, choose
 **one** suffix and install into a new virtual environment:
 
 ```sh
@@ -145,7 +151,7 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    offline. Run `python3 tools/release/verify.py`
    with Python 3.11+ to check versions. Only `vMAJOR.MINOR.PATCH` is accepted.
    Refresh the README release notes and check the summary and link used for
-   publication. For v0.6.0, link to [Changes since v0.5.0](../README.md#changes-since-v050).
+   publication. Link to the corresponding "Changes since" section on the tag.
 2. Run [Distribution](../.github/workflows/distribution.yml) on a branch with
    `publish_tag` empty. On PRs, `assemble` verifies the Linux and Windows
    wheels and CLI archives with the shared crate and WASM tarball from Linux.
@@ -185,8 +191,101 @@ The smoke test needs Chrome, Node 22, Cargo, Python 3.13 and uv. For a complete
 set, start with just the eight packages and run `python tools/release/verify.py assets`
 once to create `SHA256SUMS`.
 
-**Registry publication is disabled.** Do not infer ownership from package names.
-Before any separate proposal to enable it, verify `dax-core` on crates.io,
-the `@daxparse` npm scope and `@daxparse/wasm`, and `dax-parse` on PyPI,
-including normalized-name conflicts, organization permissions and trusted
-publisher identities. No registry credentials or upload steps are needed here.
+## PyPI Trusted Publishing
+
+This is an **optional second approval after GitHub publication**. Only the
+three `dax-parse` wheels above are eligible. No rebuild, source distribution,
+API token, crates.io or npm publication. Do not dispatch until the owners
+have verified the settings below; this repository does not provision them.
+
+### One-time owner setup
+
+1. A GitHub administrator must ensure the reviewed
+   [pypi.yml](../.github/workflows/pypi.yml) is on the default branch (needed
+   for dispatch) **and** in the release tag. Protect workflow changes and
+   restrict creation of `v*` tags to trusted maintainers using a separate
+   rule. Verify that updates and deletions are prohibited without bypass.
+   As an administrator, run `gh api repos/savoy9/DaxParse-RS/rulesets/30400908`
+   and confirm `bypass_actors` is present and empty. The workflow checks
+   this active `refs/tags/v*` ruleset and pins its reviewed `updated_at`
+   (UTC) because read-only API responses can omit bypass actors and
+   `github.ref_protected` can misreport tags. If the policy changes, review
+   it again and update the pin **before tagging**. Review the tagged workflow,
+   action pins and release tooling before approving anything.
+2. In **Settings > Environments**, create a separate `pypi` environment.
+   Require `@savoy9` as the sole reviewer, disable administrator bypass,
+   and select **Selected branches and tags** with exactly one **Tag** rule
+   `v*` and no branch rules. Permit self-review only if the solo maintainer
+   needs to dispatch and approve. No automation may approve. No environment
+   secrets are needed. Confirm the policy in GitHub; if review protection
+   is unavailable, stop. Do not alter `github-release`.
+3. The authorized PyPI owner needs a verified account with 2FA. Check
+   [name normalization](https://packaging.python.org/en/latest/specifications/name-normalization/)
+   (`dax-parse`, `dax_parse` and `dax.parse` collide), project ownership
+   and any organization permissions. A JSON 404 does **not** prove availability
+   or ownership. Stop on a conflict or unclear authority.
+   For a new project use **Account settings > Publishing > Add a new pending
+   publisher > GitHub** ([pending publisher guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)).
+   A pending publisher does not reserve the name; first use creates the
+   project and converts the publisher. For an existing project you control,
+   use **Your projects > Manage > Publishing > GitHub**
+   ([existing project guide](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)).
+   Enter exactly:
+
+   | PyPI field | Value |
+   |---|---|
+   | Project (new only) | `dax-parse` |
+   | Owner | `savoy9` |
+   | Repository name | `DaxParse-RS` |
+   | Workflow name | `pypi.yml` (filename only) |
+   | Environment name | `pypi` (do not leave blank) |
+
+   Do not share this publisher identity with other projects. Recheck it
+   before dispatch. See PyPI's [OIDC workflow](https://docs.pypi.org/trusted-publishers/using-a-publisher/)
+   and [security model](https://docs.pypi.org/trusted-publishers/security-model/).
+
+### Promote and verify
+
+1. Complete the GitHub procedure above. Check the stable release, tag commit,
+   Distribution **publish** run and absence of this version on PyPI. Use the
+   `release-vX.Y.Z` artifact from that exact run, **not** a dry run or a
+   digest obtained solely from mutable release assets. Keep the reviewed
+   artifact for comparison. In Bash, set `tag` and `run` to the published
+   tag and Distribution run ID, and use a fresh directory:
+
+   ```sh
+   repo=savoy9/DaxParse-RS
+   gh run download "$run" --repo "$repo" -n "release-$tag" -D reviewed
+   (cd reviewed && sha256sum --strict --check SHA256SUMS)
+   digest=$(sha256sum reviewed/SHA256SUMS | cut -d' ' -f1)
+   gh workflow run pypi.yml --repo "$repo" --ref "$tag" \
+     -f publish_tag="$tag" -f manifest_sha256="$digest"
+   ```
+
+2. Before manually approving `pypi`, compare the run's SHA, tag and three
+   wheel hashes in its summary with the reviewed artifact. The read-only job
+   checks all nine asset names and GitHub digests against the approved
+   manifest, downloads only that manifest and the three wheels by asset ID,
+   checks their bytes and inspects the wheels against the tagged source.
+   The isolated publishing job rechecks the remote tag, environment, release
+   identity and staged inventory and hashes. It has no checkout or build.
+   Only this job can request an OIDC token. PyPA uploads with metadata
+   validation and attestations enabled. If a check fails, do not bypass it.
+3. After publication, verify the owner, publisher, rendered README, links
+   and attestations on PyPI. Compare the **entire** file list and digests
+   for this version (exactly three wheels) with the approved manifest:
+
+   ```sh
+   v=${tag#v}
+   curl -fsS "https://pypi.org/pypi/dax-parse/$v/json" -o pypi.json
+   jq -er '.urls[] | "\(.digests.sha256)  \(.filename)"' pypi.json | LC_ALL=C sort > uploaded
+   grep '\.whl$' reviewed/SHA256SUMS | LC_ALL=C sort > expected
+   diff -u expected uploaded
+   ```
+
+   On supported hosts, install `dax-parse==$v` in a clean environment using
+   pip and `dax-parse[arrow]==$v` in another using uv from PyPI or a verified
+   mirror. Run the [scalar and Arrow examples](../crates/dax-py/README.md).
+   If publication fails or is partial, inspect PyPI and the run manually.
+   Do not skip existing files, overwrite, delete and re-upload, or blindly
+   retry. Fix the cause and cut a new version for a partial release.

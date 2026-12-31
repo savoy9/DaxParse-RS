@@ -114,6 +114,29 @@ def check_js(path, release):
     require(b"function init(" in files["dist/index.d.ts"], "Missing type declarations")
 
 
+def check_metadata(data, release):
+    base = ROOT / "crates/dax-py"
+    project = tomllib.loads((base / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    metadata = BytesParser().parsebytes(data)
+    for field, value in {
+        "Name": "dax-parse", "Version": release, "Requires-Python": ">=3.9",
+        "License-Expression": "MIT", "License-File": "LICENSE", "Summary": project["description"],
+    }.items():
+        require(metadata.get_all(field) == [value], f"Invalid wheel {field}")
+    require(sorted(metadata.get_all("Provides-Extra", [])) == ["arrow", "test"]
+            and sorted(metadata.get_all("Requires-Dist", [])) == [
+                "pyarrow>=16 ; extra == 'arrow'", "pyarrow>=16 ; extra == 'test'", "pytest>=8 ; extra == 'test'",
+            ], "Unexpected wheel dependencies")
+    urls = [f"{label}, {url}" for label, url in project["urls"].items()]
+    require(sorted(metadata.get_all("Project-URL", [])) == sorted(urls), "Stale wheel URLs")
+    readme = (base / "README.md").read_text(encoding="utf-8")
+    content_type, = metadata.get_all("Description-Content-Type", [])
+    require(content_type.split(";")[0] == "text/markdown"
+            and metadata.get_payload(decode=True).decode().rstrip("\r\n").splitlines()
+            == readme.rstrip("\n").splitlines(),
+            "Missing or stale wheel README")
+
+
 def check_wheel(path, release, platform):
     info = f"dax_parse-{release}.dist-info/"
     native = "dax_parse/_native" + (".pyd" if platform == "windows" else ".abi3.so")
@@ -133,20 +156,22 @@ def check_wheel(path, release, platform):
         header = {"linux": b"\x7fELF", "macos": b"\xcf\xfa\xed\xfe", "windows": b"MZ"}[platform]
         with wheel.open(native) as extension:
             require(extension.read(len(header)) == header, f"Wrong native binary format: {path}")
-        metadata = BytesParser().parsebytes(wheel.read(info + "METADATA"))
-        require(metadata["Name"] == "dax-parse" and metadata["Version"] == release
-                and metadata["License-Expression"] == "MIT" and metadata["License-File"] == "LICENSE"
-                and metadata["Requires-Python"] == ">=3.9", f"Invalid wheel metadata: {path}")
+        check_metadata(wheel.read(info + "METADATA"), release)
         wheel_info = BytesParser().parsebytes(wheel.read(info + "WHEEL"))
         require(wheel_info.get_all("Tag") == [f"cp39-abi3-{PLATFORMS[platform]}"], f"Wrong ABI: {path}")
 
 
-def verify(directory, release, platform):
+def packages(directory, release, platform=None):
     crate = directory / f"dax-core-{release}.crate"
     js = directory / f"daxparse-wasm-{release}.tgz"
     wheels = {key: directory / f"dax_parse-{release}-cp39-abi3-{value}.whl"
               for key, value in PLATFORMS.items() if not platform or platform == key}
     clis = {key: directory / f"daxparse-{release}-{CLI_TARGETS[key]}.tar.gz" for key in wheels}
+    return crate, js, wheels, clis
+
+
+def verify(directory, release, platform):
+    crate, js, wheels, clis = packages(directory, release, platform)
     expected = {crate, js, *wheels.values(), *clis.values()}
     require(set(directory.iterdir()) == expected, f"Expected exactly: {sorted(p.name for p in expected)}")
     check_crate(crate, release)
