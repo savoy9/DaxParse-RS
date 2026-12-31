@@ -1,8 +1,11 @@
 # DaxParse-RS
-Parse, check, format and rewrite DAX locally. This Rust port of
-[tenfingerseddy/dax-parser](https://github.com/tenfingerseddy/dax-parser)
-preserves source text, including comments and whitespace. It does not
-evaluate DAX or resolve names against a semantic model.
+
+DaxParse-RS lets you parse, validate, analyze, format and rewrite DAX locally.
+It does not evaluate DAX or resolve names against a semantic model.
+
+The library is built on a core parsing engine ported to Rust from the C# project
+[tenfingerseddy/dax-parser](https://github.com/tenfingerseddy/dax-parser).
+The parser preserves the original source text, including comments and whitespace.
 
 **[Install v0.6.0](#install-v060)** · **[What's new since v0.5.0](#changes-since-v050)**
 
