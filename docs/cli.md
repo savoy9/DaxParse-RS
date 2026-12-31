@@ -149,7 +149,7 @@ before accepting them in an application and discard stale cursors.
 
 | Example | Run |
 | --- | --- |
-| [Rust](../crates/dax-editor/examples/editor.rs) | `cargo run --locked -p dax-editor --example editor` |
+| [Rust](../crates/dax-editor/examples/editor.rs) | `cargo run --locked -p daxparse-editor --example editor` |
 | [Python](../examples/editor.py) | `python examples/editor.py` with the [installed wheel](../examples/cookbook/README.md#python-names-and-comment-preserving-edits) |
 | [TypeScript](../packages/dax-wasm/examples/editor.ts) | After the [WASM build](../packages/dax-wasm/README.md#build-and-measure), `node --experimental-strip-types packages/dax-wasm/examples/editor.ts` (Node 22.12+) |
 

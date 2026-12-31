@@ -1,17 +1,20 @@
 [package]
-name = "dax-analysis"
+name = "daxparse-analysis"
 version = "0.1.1"
 description = "Local dependencies, metrics and structural fingerprints for DAX documents"
 repository.workspace = true
 readme.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+publish = ["crates-io"]
 # These integration tests use the repository's shared fixtures.
 exclude = ["/tests/analysis.rs", "/tests/fingerprint.rs"]
 
+[lib]
+name = "dax_analysis"
+
 [dependencies]
-dax-core = { path = "../dax-core", features = ["_bindings"] }
+dax-core = { workspace = true, features = ["_bindings"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]

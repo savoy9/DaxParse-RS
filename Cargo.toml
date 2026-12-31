@@ -9,6 +9,12 @@ license = "MIT"
 repository = "https://github.com/savoy9/DaxParse-RS"
 readme = "README.md"
 
+[workspace.dependencies]
+dax-core = { package = "daxparse-core", path = "crates/dax-core", version = "0.1.1" }
+dax-analysis = { package = "daxparse-analysis", path = "crates/dax-analysis", version = "0.1.1" }
+dax-format = { package = "daxparse-format", path = "crates/dax-format", version = "0.1.1" }
+dax-editor = { package = "daxparse-editor", path = "crates/dax-editor", version = "0.1.1" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
@@ -29,7 +35,7 @@ strip = "debuginfo"
 
 # Optimize the parser's hot loops and the warmed calls through the bindings for
 # speed, not their dependencies.
-[profile.wasm-release.package.dax-core]
+[profile.wasm-release.package.daxparse-core]
 opt-level = 2
 
 [profile.wasm-release.package.dax-wasm]

@@ -11,10 +11,10 @@ publish = false
 exclude = ["/tests/cli.rs", "/tests/*.py", "/tests/*.ps1"]
 
 [dependencies]
-dax-core = { path = "../dax-core" }
-dax-analysis = { path = "../dax-analysis", features = ["_bindings"] }
+dax-core.workspace = true
+dax-analysis = { workspace = true, features = ["_bindings"] }
 dax-diagnostics = { path = "../dax-diagnostics" }
-dax-editor = { path = "../dax-editor" }
+dax-editor.workspace = true
 dax-arrow = { path = "../dax-arrow", features = ["_bindings"] }
 arrow-array = "60.2"
 arrow-buffer = "60.2"

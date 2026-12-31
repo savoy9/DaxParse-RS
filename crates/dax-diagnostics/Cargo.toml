@@ -9,7 +9,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-dax-core = { path = "../dax-core" }
+dax-core.workspace = true
 
 [lints]
 workspace = true

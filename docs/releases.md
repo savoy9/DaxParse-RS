@@ -1,9 +1,9 @@
 # Installing and releasing DaxParse
 
-All packages come from [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases).
+Download the release bundle from [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases).
 Python wheels can also be [promoted separately to PyPI](#pypi-trusted-publishing).
 **v0.6.0 and earlier are GitHub-only.** A GitHub release does not imply
-PyPI availability. There is no crates.io or npm registry publication.
+PyPI or [crates.io availability](#rust-package-migration). There is no npm registry publication.
 Choose a published tag. The commands below use
 Bash (Git Bash on Windows), GitHub CLI and a fresh download directory.
 
@@ -79,15 +79,50 @@ cargo new --bin consumer
 tar -xzf "dax-core-$v.crate" -C consumer
 (
   cd consumer
-  cargo add --path "dax-core-$v" --offline
+  core="dax-core-$v"
+  if [[ -d "daxparse-core-$v" ]]; then core="daxparse-core-$v"; fi
+  cargo add --path "$core" --offline
   cargo build --locked --offline
 )
 ```
 
 Keep the extracted dependency with the project and commit the consumer lockfile.
-For a source dependency instead, use
+For a v0.6.0 source dependency instead, use
 `dax-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.6.0" }`
-with the selected tag. CI tests the extracted archive path, not a future remote tag.
+in `[dependencies]`. CI tests the extracted archive path, not a future remote tag.
+
+#### Rust package migration
+
+Through v0.6.1, use the old Git package names (`dax-core`, `dax-analysis`,
+`dax-format`, `dax-editor`). Starting with the planned v0.6.2 release, Git
+and crates.io use the same new names. The GitHub asset is still called
+`dax-core-$v.crate`, but its root directory becomes `daxparse-core-$v`.
+It contains only the dependency-free core.
+
+**Only after all four crates are published**, a consumer can use:
+
+```toml
+[dependencies]
+daxparse-core = "0.6.2"
+daxparse-analysis = "0.6.2"
+daxparse-format = "0.6.2"
+daxparse-editor = "0.6.2"
+```
+
+Omit unused libraries. The Rust imports remain `dax_core`, `dax_analysis`,
+`dax_format` and `dax_editor`. To keep an old Cargo key, use e.g.
+`dax-core = { package = "daxparse-core", version = "0.6.2" }` instead.
+For Git, once tagged, use e.g.
+`daxparse-core = { git = "https://github.com/savoy9/DaxParse-RS.git", tag = "v0.6.2" }`
+and the same Git URL and tag for every other DaxParse dependency, including
+`dax-arrow` if needed. Arrow is not on the registry.
+
+Switch all workspace members together. Git, path and registry copies produce
+distinct `Document` and `ParseArena` types even at identical versions.
+Check `cargo tree -d` and the lockfile for old names or mixed sources, then
+commit the refreshed lockfile. Internal adapter features are not supported API.
+
+#### Other bindings
 
 **npm** installs the actual tarball without a Rust compiler or build scripts.
 From an adjacent JS project:
@@ -141,11 +176,12 @@ platforms are best effort, not a workaround for unsupported Python ABIs.
    fixes and migration guidance without reverting newer work.
    Update every workspace package (including `daxparse` and the internal
    `dax-diagnostics`), the standalone downstream WASM example and its
-   exact core requirement, their Cargo lockfiles, and the WASM npm package and
+   exact core requirement, all four `[workspace.dependencies]` versions,
+   their Cargo lockfiles, and the WASM npm package and
    lockfile. The core archive remains dependency-free. Leave the separate
    [cookbook](../examples/cookbook/README.md) pinned to its published release
    until deliberately retargeting it.
-   Python derives its version from `dax-py`. Keep both packaged `LICENSE`
+   Python derives its version from `dax-py`. Keep packaged `LICENSE`
    copies identical to the root MIT text. Keep the crate's four fixture TSVs
    and their license in sync with `fixtures/` so extracted crate tests work
    offline. Run `python3 tools/release/verify.py`
@@ -190,6 +226,53 @@ then `bash tools/release/smoke.sh assets` after `npm ci` in `packages/dax-wasm`.
 The smoke test needs Chrome, Node 22, Cargo, Python 3.13 and uv. For a complete
 set, start with just the eight packages and run `python tools/release/verify.py assets`
 once to create `SHA256SUMS`.
+
+## First crates.io publication
+
+This is a **separate manual owner action**, not part of Distribution or PyPI.
+Do not publish development versions from `main`. The first candidate is
+v0.6.2 on a dedicated release commit. Only the following four packages are
+eligible, in this order: `daxparse-core`, `daxparse-analysis`, `daxparse-format`,
+`daxparse-editor`. Analysis and format need core; editor needs core and analysis.
+
+1. Before tagging, on the reviewed release commit, run the full maintainer
+   procedure above. Distribution uses Cargo's multi-package staging registry
+   to build the real archives before any name exists. Rehearse locally with
+   current stable Cargo, a clean checkout and Python 3.13:
+
+   ```sh
+   python tools/release/verify.py --tag v0.6.2
+   cargo test --locked --workspace
+   cargo package --locked -p daxparse-core -p daxparse-analysis -p daxparse-format -p daxparse-editor
+   python tools/release/check_rust.py target/package
+   ```
+
+   The offline consumer patches only those four archives, checks the resolved
+   graph, and exercises one shared document including the internal arena reader.
+   Inspect the normalized manifests and files. Checkout-only corpus tests are
+   intentionally excluded; Cargo may warn about skipping those targets.
+   A source replacement can prevent Cargo from resolving the temporary registry;
+   stop if staging fails. Do not substitute unverified registry packages.
+2. The authorized owner must [sign in with GitHub and verify email](https://doc.rust-lang.org/cargo/reference/publishing.html#before-your-first-publish).
+   Check ownership and both hyphen and underscore spellings for each name
+   on crates.io immediately before release. A 404 is not a reservation.
+   Stop on conflict or uncertain authority; never upload placeholders.
+   [Trusted Publishing](https://crates.io/docs/trusted-publishing) requires
+   an existing crate. For first uploads the owner needs a short-lived token
+   scoped to publishing new crates. Keep it private and out of CI and chat.
+3. Wait for the protected tag, successful full checks, approved GitHub Release
+   and explicit human approval for crates.io. From a clean checkout of the
+   verified tag, repeat the rehearsal. For **one package at a time**, the owner
+   runs `cargo publish --locked --registry crates-io --dry-run -p NAME`,
+   inspects the result, then uses the same command without `--dry-run` only
+   if approved. Wait for indexing and verify the owner, version and registry
+   checksum against the uploaded archive before proceeding. On error or rate
+   limit, inspect the index and wait; never blindly retry. Versions are immutable.
+4. After all four are indexed, rerun the [compatibility consumer](../tools/release/consumer.rs)
+   with the registry dependencies above, without patches or Git dependencies.
+   For this check only, enable the internal `_bindings` feature on `daxparse-analysis`.
+   Revoke the bootstrap token,
+   confirm owners and review any future trusted publisher setup separately.
 
 ## PyPI Trusted Publishing
 

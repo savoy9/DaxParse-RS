@@ -1,18 +1,21 @@
 [package]
-name = "dax-editor"
+name = "daxparse-editor"
 version = "0.1.1"
 description = "Caret context, navigation and verified edit proposals for DAX documents"
 repository.workspace = true
 readme.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+publish = ["crates-io"]
 # The integration tests use the repository's shared editor fixtures.
 exclude = ["/tests/editor.rs"]
 
+[lib]
+name = "dax_editor"
+
 [dependencies]
-dax-core = { path = "../dax-core", features = ["_bindings"] }
-dax-analysis = { path = "../dax-analysis", features = ["_bindings"] }
+dax-core = { workspace = true, features = ["_bindings"] }
+dax-analysis = { workspace = true, features = ["_bindings"] }
 
 [features]
 _bindings = []
