@@ -1,7 +1,20 @@
+import { execFileSync } from 'node:child_process';
+import { constants, copyFile, unlink } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 
 // Resolve the consumer's installed tarball, not the workspace's self-reference.
+await copyFile(new URL('../examples/format.ts', import.meta.url), 'format.mts', constants.COPYFILE_EXCL);
+try {
+    execFileSync(process.execPath, [
+        fileURLToPath(import.meta.resolve('typescript/bin/tsc')),
+        '--strict', '--noEmit', '--module', 'NodeNext', '--target', 'ES2022', 'format.mts',
+    ], { stdio: 'inherit' });
+} finally {
+    await unlink('format.mts');
+}
+
 const { outputFiles } = await build({
     stdin: {
         contents: `
