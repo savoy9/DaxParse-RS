@@ -241,6 +241,55 @@ the result uses `b`, `b` uses `c` and owns `[Adjustment]`, `c` uses `a` and
 owns `[Rate]`, and `a` owns `[Revenue]`. Filter occurrences by `target` to
 get direct uses. Declarations absent from all targets are unreferenced.
 
+### Field-list candidates (Python source builds)
+
+`T[M]` is a `Column` in syntax even when your field list calls it a measure.
+Pass `catalog=` to compare names without changing the syntax facts, graph or
+fingerprints. No Daxwright installation is needed. **A candidate is not a
+binding**, even with a complete list: in `SUMX(ROW("T[M]", 1), T[M])` the
+iterator can use a query-created column with the same qualified name.
+
+```python
+import dax_parse as dax
+import pyarrow as pa
+
+source = "T[M] + [M]"
+catalog = [("T", "M", "Column"), ("U", "M", "Measure")]
+analysis = dax.Document(source, source_kind="CalculatedColumn").analysis()
+uses = analysis.occurrences(catalog=catalog, home_table="T")
+assert catalog[uses[0]["catalog_index"]] == ("T", "M", "Column")
+assert uses[1]["catalog_status"] == "conflict"
+assert uses[1]["catalog_index"] is None
+
+batch = dax.analyze_arrow(pa.array([source, None]), ["occurrences", "l2"],
+                          "CalculatedColumn", catalog=catalog, home_table="T")
+assert batch.field("occurrences").to_pylist() == [uses, None]
+```
+
+Use a sequence of `(table, name, kind)` tuples with nonempty decoded names
+and kind `"Column"` or `"Measure"`. Spelling compares by Unicode lowercase,
+not a model collation. `home_table` is an optional nonempty table name, not an
+inferred row context. It requires `catalog`. Arrow also requires `occurrences`
+in the selection. One lookup serves every chunk and worker in the call; group
+rows by catalog and home table first.
+
+Only the two candidate statuses carry a zero-based `catalog_index` into the
+supplied sequence. Keep its original order when interpreting the results.
+
+| `catalog_status` | Evidence from the supplied list |
+| --- | --- |
+| `qualified_candidate` | One entry with that table and member name, regardless of syntax kind. |
+| `bare_candidate` | One column on the home table and no measure of that name, or one measure anywhere and no column of that name anywhere. |
+| `conflict` | Competing entries, including duplicates, multiple measures for a bare name, or a bare measure competing with any listed column. No precedence is inferred from source kind. |
+| `blocked` | A member has a local target or ambiguous syntax, collides with a query table or applicable `DEFINE` member, or occurs in a visual calculation, a `VISUAL SHAPE` clause or its enclosing `EVALUATE`. This does not validate the declaration. |
+| `no_candidate` | No eligible entry. A bare column needs a home table. A partial list can miss both matches and conflicts. |
+| `None` | Not a column or measure occurrence. |
+
+Omitting the catalog or passing `None` keeps the original output schema.
+`catalog=[]` still requests both fields. You can compare multiple catalogs on
+the same analysis without reparsing. The recovery-capable reference extractors
+do not accept catalogs.
+
 ## Relationships
 
 `graph()` includes all unique owner-to-target `edges`, even in unused

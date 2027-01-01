@@ -26,6 +26,16 @@ def _items(values):
         raise _error("InvalidInput", "expected an iterable") from exc
 
 
+def _catalog(catalog, home_table):
+    if catalog is None:
+        if home_table is not None:
+            raise _error("InvalidOptions", "home_table requires catalog")
+        return None
+    if isinstance(catalog, (str, bytes, bytearray, memoryview)):
+        raise _error("InvalidInput", "expected a sequence of field tuples")
+    return _native.Catalog(catalog, home_table)
+
+
 def _range(start, length):
     if (type(start) is not int or type(length) is not int or min(start, length) < 0
             or start + length > 0xffffffff):
@@ -232,8 +242,17 @@ class _Analysis:
     def declarations(self):
         return self._doc._handle.declarations(self._revision)
 
-    def occurrences(self):
-        return self._doc._handle.occurrences(self._revision)
+    def occurrences(self, *, catalog=None, home_table=None):
+        """Return syntax uses, optionally with field-list candidates, not bindings.
+
+        catalog is a sequence of (table, name, "Column" or "Measure") tuples.
+        home_table enables bare column candidates. Only a single candidate
+        has a catalog_index; it points into the supplied sequence.
+        """
+        if (catalog is not None or home_table is not None) and self._revision != self._doc.revision:
+            raise DocumentError("StaleRevision")
+        lookup = _catalog(catalog, home_table)
+        return self._doc._handle.occurrences(self._revision, lookup)
 
     def _key(self, node):
         if not isinstance(node, NodeView):

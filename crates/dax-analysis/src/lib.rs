@@ -11,6 +11,8 @@ pub use fingerprint::{
 mod graph;
 mod metrics;
 pub use metrics::Metrics;
+#[cfg(feature = "_bindings")]
+mod catalog;
 mod scope;
 use dax_core::DocumentError;
 use dax_core::syntax::{NodeView, bindings::checked_id};
@@ -190,6 +192,7 @@ pub mod bindings {
         validate(tree)
     }
     pub use super::cache::Cache;
+    pub use super::catalog::Catalog;
 
     pub const FINGERPRINT_VERSION: u8 = fingerprint::VERSION;
 

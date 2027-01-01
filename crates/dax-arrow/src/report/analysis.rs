@@ -4,7 +4,7 @@ use super::*;
 use arrow_array::builder::{BinaryBuilder, FixedSizeBinaryBuilder, ListBuilder};
 use dax_analysis::{
     InputError,
-    bindings::{Cache, DEPENDENCY_FIELDS, FingerprintFields, check},
+    bindings::{Cache, Catalog, DEPENDENCY_FIELDS, FingerprintFields, check},
 };
 mod mask;
 
@@ -13,6 +13,7 @@ pub struct Selection {
     fields: Vec<String>,
     fingerprints: Option<FingerprintFields>,
     masked_text: bool,
+    catalog: Option<Arc<Catalog>>,
 }
 
 impl Selection {
@@ -54,7 +55,18 @@ impl Selection {
             fields,
             fingerprints: products.then_some(selection),
             masked_text,
+            catalog: None,
         })
+    }
+
+    #[doc(hidden)]
+    #[cfg(feature = "_bindings")]
+    pub fn with_catalog(mut self, catalog: Arc<Catalog>) -> Result<Self, String> {
+        if !self.fields.iter().any(|name| name == "occurrences") {
+            return Err("catalog requires the occurrences field".into());
+        }
+        self.catalog = Some(catalog);
+        Ok(self)
     }
 }
 
@@ -74,6 +86,7 @@ impl BatchPlan {
                 fields,
                 fingerprints: None,
                 masked_text: false,
+                catalog: None,
             }
         } else {
             Selection::new(fields)?
@@ -137,6 +150,12 @@ impl Ranges {
 }
 
 #[derive(Default)]
+struct CatalogFields {
+    status: StringBuilder,
+    index: Int64Builder,
+}
+
+#[derive(Default)]
 struct Records {
     offsets: Vec<i32>,
     ranges: Ranges,
@@ -148,6 +167,7 @@ struct Records {
     ambiguous: BooleanBuilder,
     arguments: Int64Builder,
     sites: ListBuilder<Int64Builder>,
+    catalog: Option<Box<CatalogFields>>,
 }
 
 impl Records {
@@ -193,6 +213,10 @@ impl Records {
         if name != "edges" {
             self.ranges.finish(&mut fields);
         }
+        if let Some(mut catalog) = self.catalog {
+            fields.push(("catalog_status", Arc::new(catalog.status.finish())));
+            fields.push(("catalog_index", Arc::new(catalog.index.finish())));
+        }
         Arc::new(lists(structure(fields, None), self.offsets, nulls))
     }
 }
@@ -225,7 +249,7 @@ enum Selected {
 }
 
 impl Selected {
-    fn new(name: &str, rows: usize) -> Self {
+    fn new(name: &str, rows: usize, catalog: bool) -> Self {
         match name {
             "l1" | "l2" => Self::Digest(FixedSizeBinaryBuilder::with_capacity(rows, 16)),
             "l1_canonical" | "l2_canonical" => Self::Canonical(Default::default()),
@@ -239,6 +263,7 @@ impl Selected {
             "outputs" | "declarations" | "occurrences" | "edges" | "refs" => {
                 Self::Facts(Box::new(Records {
                     offsets: vec![0],
+                    catalog: (catalog && name == "occurrences").then(Default::default),
                     ..Default::default()
                 }))
             }
@@ -300,7 +325,7 @@ pub(crate) fn rows<'a>(
     offsets.push(0);
     let mut builders: Vec<_> = fields
         .iter()
-        .map(|name| Selected::new(name, rows.len()))
+        .map(|name| Selected::new(name, rows.len(), plan.catalog.is_some()))
         .collect();
     let validation = batch.as_ref().is_some_and(|b| b.validation);
     let mut present = NullBufferBuilder::new(rows.len());
@@ -497,7 +522,23 @@ pub(crate) fn rows<'a>(
                                 }
                             }
                             "occurrences" => {
-                                for u in cache.occurrences(&arena, source) {
+                                let uses = cache.occurrences(&arena, source);
+                                if let (Some(catalog), Some(fields)) =
+                                    (&plan.catalog, &mut b.catalog)
+                                {
+                                    let row =
+                                        catalog.for_row(&cache, &arena, source, opts.source_kind);
+                                    for u in uses {
+                                        let (status, index) = row.candidate(u);
+                                        if let Some(status) = status {
+                                            append(&mut fields.status, status)?;
+                                        } else {
+                                            fields.status.append_null();
+                                        }
+                                        fields.index.append_option(index);
+                                    }
+                                }
+                                for u in uses {
                                     b.ids.append_value(u.owner.into());
                                     b.links.append_option(u.target.map(i64::from));
                                     b.ambiguous.append_value(u.ambiguous);

@@ -5,7 +5,21 @@ use dax_arrow::bindings::{
 use dax_core::{DiagCode, LineIndex, ParseArena, ParseOptions, TextSpan, Utf16Mapper};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::borrow::Cow;
+use std::sync::Arc;
 mod fingerprint;
+
+#[pyclass(frozen, module = "dax_parse._native")]
+pub(super) struct Catalog(pub(super) Arc<dax_analysis::bindings::Catalog>);
+
+#[pymethods]
+impl Catalog {
+    #[new]
+    fn new(fields: Vec<(String, String, String)>, home_table: Option<&str>) -> PyResult<Self> {
+        dax_analysis::bindings::Catalog::new(fields, home_table)
+            .map(|catalog| Self(Arc::new(catalog)))
+            .map_err(PyValueError::new_err)
+    }
+}
 
 #[derive(IntoPyObject)]
 pub(super) struct DiagnosticDefault {
@@ -419,14 +433,27 @@ impl Document {
             })
             .collect())
     }
-    fn occurrences(&self, revision: u64) -> PyResult<Vec<Occurrence<'_>>> {
-        Ok(self
-            .index(revision)?
+    fn occurrences<'py>(
+        &self,
+        py: Python<'py>,
+        revision: u64,
+        catalog: Option<&Catalog>,
+    ) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        let cache = self.index(revision)?;
+        let row = catalog.map(|c| {
+            c.0.for_row(
+                cache,
+                self.0.arena(),
+                self.source(),
+                self.0.options().source_kind,
+            )
+        });
+        cache
             .occurrences(self.0.arena(), self.source())
             .iter()
             .map(|u| {
                 let (start, length) = self.span(u.span);
-                Occurrence {
+                let item = Occurrence {
                     owner: u.owner,
                     target: u.target,
                     ambiguous: u.ambiguous,
@@ -437,8 +464,15 @@ impl Document {
                     length,
                     argument: u.argument,
                 }
+                .into_pyobject(py)?;
+                if let Some(row) = &row {
+                    let (status, index) = row.candidate(u);
+                    item.set_item("catalog_status", status)?;
+                    item.set_item("catalog_index", index)?;
+                }
+                Ok(item)
             })
-            .collect())
+            .collect()
     }
     fn visible(&self, revision: u64, id: u32) -> PyResult<Vec<u32>> {
         let at = self.checked_node(revision, id)?;
