@@ -1,9 +1,19 @@
 {
   "name": "@daxparse/wasm",
   "version": "0.1.1",
+  "description": "Parse, format, analyze and edit DAX in Node.js and browsers with WebAssembly and TypeScript declarations.",
+  "keywords": ["dax", "powerbi", "parser", "formatter", "webassembly"],
+  "homepage": "https://github.com/savoy9/DaxParse-RS/tree/main/packages/dax-wasm#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/savoy9/DaxParse-RS.git",
+    "directory": "packages/dax-wasm"
+  },
+  "bugs": "https://github.com/savoy9/DaxParse-RS/issues",
   "license": "MIT",
   "private": true,
   "type": "module",
+  "types": "./dist/index.d.ts",
   "files": ["dist", "node.js", "pkg/*.js", "pkg/*.wasm"],
   "exports": {
     ".": {

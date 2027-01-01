@@ -1,16 +1,29 @@
 # @daxparse/wasm
 
-Install the prebuilt package from [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases).
-Use the same version for the tag and tarball (shown for v0.6.0):
+Parse, format, analyze and edit DAX locally in Node.js or the browser.
+The package includes ESM, TypeScript declarations and a prebuilt WebAssembly
+binary. No Rust toolchain or runtime npm dependencies are required.
+
+## Install
+
+This project distributes `@daxparse/wasm` through
+[GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases), **not the npm registry**.
+From your project, download the tarball with the GitHub CLI, then install
+the local file. Match the tag and tarball versions (shown for v0.6.0):
 
 ```sh
 gh release download v0.6.0 --repo savoy9/DaxParse-RS --pattern daxparse-wasm-0.6.0.tgz
-npm install ./daxparse-wasm-0.6.0.tgz
+npm install --ignore-scripts ./daxparse-wasm-0.6.0.tgz
 ```
 
-Typed ESM for Node and browsers. Call `await init()` once. Node reads the
-bundled WASM file; browsers fetch it relative to the module. For a separate
-asset pipeline, `@daxparse/wasm/wasm` exports the binary and `init(bytes)`
+See the [release guide](https://github.com/savoy9/DaxParse-RS/blob/main/docs/releases.md)
+for checksum verification.
+
+## Use in Node.js and browsers
+
+Call `await init()` once. Node reads the bundled WASM file; browsers fetch
+it relative to the module. For a separate asset pipeline,
+`@daxparse/wasm/wasm` exports the binary and `init(bytes)`
 accepts a `Uint8Array` or `ArrayBuffer`. With Vite, exclude `@daxparse/wasm`
 from dependency prebundling to retain relative asset URLs, or import the
 binary with `?url` and supply bytes explicitly.
@@ -30,14 +43,14 @@ try {
 }
 ```
 
-For [local formatting](../../docs/api.md#format-dax), import `format` for
+For [local formatting](https://github.com/savoy9/DaxParse-RS/blob/main/docs/api.md#format-dax), import `format` for
 one-shot text or call `doc.format()` on a retained document. Neither edits the input.
 
-For [local analysis](../../docs/analysis.md), use
+For [local analysis](https://github.com/savoy9/DaxParse-RS/blob/main/docs/analysis.md), use
 `doc.analysis()` and select `metrics()`, `occurrences()` or `graph()`.
 `release()` drops the shared analysis indexes without freeing `doc`.
 Use `doc.analysis()?.fingerprints(['l2'])` for
-[workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow).
+[workload grouping](https://github.com/savoy9/DaxParse-RS/blob/main/docs/analysis.md#fingerprints-in-python-typescript-and-arrow).
 
 For one-shot calls use `parse` (validity and diagnostics), `validate`,
 `references`, `lex` (tokens including EOF and lexer diagnostics), `syntaxFacts`
@@ -66,7 +79,7 @@ returns the last attached comment containing the marker, or `undefined`.
 Structured reads decode packed records directly from WASM memory. The
 wrapper consumes the temporary view synchronously. Records from `references()`,
 `diagnostics()` and `nodeAtUtf16()` are detached snapshots. Reacquire live
-[syntax views](../../docs/documents.md), cursors and analysis after an edit.
+[syntax views](https://github.com/savoy9/DaxParse-RS/blob/main/docs/documents.md), cursors and analysis after an edit.
 `free()` is idempotent; dispose of each
 document when its buffer closes. TypeScript 5.2+ callers can also use
 `using doc = new DaxDocument(...)` on runtimes with `Symbol.dispose`.
@@ -102,14 +115,15 @@ diagnostic. Invalid spans or unknown code/severity pairs throw `RangeError`.
 
 ## Build and measure
 
-From this directory, with a POSIX shell, Rust and Node 22:
+From [packages/dax-wasm in a source checkout](https://github.com/savoy9/DaxParse-RS/tree/main/packages/dax-wasm),
+with a POSIX shell, Rust and Node 22:
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version '=0.2.130' --locked --bin wasm-bindgen
 npm ci
 npm run build
-npm test
+node --test test/*.test.js
 npm run bench
 ```
 
@@ -120,7 +134,10 @@ single-caller inlining when available, and compiles the typed
 wrapper and declarations into `dist/`. No SIMD runtime support is required.
 The one-shot `parse` and `validate` APIs share the document parser to keep
 one grammar in the bundle; both temporarily construct a syntax tree.
-`npm pack` builds the local package. No runtime npm dependencies are required.
+`npm pack` builds the local package. The
+[release smoke test](https://github.com/savoy9/DaxParse-RS/blob/main/tools/release/smoke.sh)
+installs the tarball outside the checkout, runs it in Node and Chrome, and
+type-checks the formatting example against the installed declarations.
 
 Tests and benchmarks use only the built-in query by default. Set
 `SPACEPARTS_DIR` to a directory containing `.dax` files to load additional
