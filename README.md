@@ -27,11 +27,11 @@ and [its declarations](docs/signatures.md) intentionally target **v0.3.0**.
 | Module | Use |
 |---|---|
 | [`daxparse`](docs/cli.md) | Standalone CLI for validation, inspection, analysis, [JSONL and Arrow IPC pipelines](docs/cli.md#batch-pipelines) and [interactive assistance](docs/cli.md#interactive-assistance) |
-| [`dax-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
-| [`dax-analysis`](docs/analysis.md) | Local dependencies, metrics, [structural fingerprints](docs/analysis.md#structural-fingerprints), literal inventories and inspection templates |
+| [`daxparse-core`](crates/dax-core) | Dependency-free `no_std` + `alloc` Rust lexer, CST parser, navigation, span patches and editor positions |
+| [`daxparse-analysis`](docs/analysis.md) | Local dependencies, metrics, [structural fingerprints](docs/analysis.md#structural-fingerprints), literal inventories and inspection templates |
 | [`dax-arrow`](docs/analysis.md#native-arrow-batches) | In-memory Arrow columns for Rust and Python |
-| [`dax-editor`](docs/editor.md) | Caret context, local navigation, recovery explanations and verified edit proposals |
-| [`dax-format`](docs/format.md) | Comment-preserving Rust formatter for retained documents, with checked output |
+| [`daxparse-editor`](docs/editor.md) | Caret context, local navigation, recovery explanations and verified edit proposals |
+| [`daxparse-format`](docs/format.md) | Comment-preserving Rust formatter for retained documents, with checked output |
 | [`dax-diagnostics`](crates/dax-diagnostics) | Internal source-build helper for shared Python and WASM diagnostic ranges and excerpts |
 | [`dax-wasm`](packages/dax-wasm/README.md) | Typed browser/Node ESM, one-shot operations and reusable `DaxDocument` |
 | [`dax-py`](crates/dax-py/README.md) | CPython 3.9+ stable-ABI wheel, scalar helpers, Arrow columns and PySpark examples |
@@ -39,6 +39,14 @@ and [its declarations](docs/signatures.md) intentionally target **v0.3.0**.
 
 Rust spans use UTF-8 bytes. Python and JavaScript expose UTF-16 units.
 All edits address the original revision.
+
+## Rust package names after v0.6.1
+
+The four library package names above apply to this checkout. Rust imports remain
+`dax_core`, `dax_analysis`, `dax_format` and `dax_editor`. Older Git tags still use
+`dax-core`, `dax-analysis`, `dax-format` and `dax-editor`. See the
+[migration instructions](docs/releases.md#rust-package-migration) before switching
+sources. The first crates.io release is planned for v0.6.2, not implied by a Git tag.
 
 ## Changes since v0.5.0
 
@@ -108,8 +116,8 @@ even for a `Variable`. Reacquire live syntax views after document updates.
 
 ## Install v0.6.0
 
-Use [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases),
-not crates.io, npm or PyPI. Check that your tag and platform are listed.
+Use [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases)
+for v0.6.0, not crates.io, npm or PyPI. Check that your tag and platform are listed.
 The commands below target v0.6.0. For [v0.5.0](https://github.com/savoy9/DaxParse-RS/releases/tag/v0.5.0),
 substitute `0.5.0` throughout; that version lacks `masked_text` and uses
 the older dotted-name rules. In a fresh directory with GitHub CLI and GNU coreutils:
@@ -145,7 +153,8 @@ npm install ./daxparse-wasm-0.6.0.tgz
 **Python** (standard CPython 3.9+): in a virtual environment, install
 one wheel matching your system. For other platforms, see
 the [platform policy and source build options](docs/releases.md).
-Only column operations need PyArrow 16+.
+Only column operations need PyArrow 16+. For versions separately published
+to PyPI, see [pip and uv installation](crates/dax-py/README.md#install).
 
 ```sh
 # Linux x86-64 (glibc 2.28+)
@@ -296,7 +305,7 @@ Workspace tests require a Python with development libraries for PyO3. Set
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
-cargo check -p dax-core --target wasm32-unknown-unknown
+cargo check -p daxparse-core --target wasm32-unknown-unknown
 ```
 
 ## Rewriting and editor positions

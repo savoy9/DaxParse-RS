@@ -2,6 +2,18 @@ use dax_core::{Document, DocumentError};
 use dax_editor::Editor;
 
 #[test]
+fn packaged_example_matches_shared_fixtures() {
+    assert_eq!(
+        include_str!("../fixtures/editor-structure.tsv"),
+        include_str!("../../../fixtures/editor-structure.tsv")
+    );
+    assert_eq!(
+        include_str!("../fixtures/LICENSE"),
+        include_str!("../../../fixtures/LICENSE")
+    );
+}
+
+#[test]
 fn prefix_decisions() {
     use dax_core::{ParseOptions, SourceKind::*};
     for line in include_str!("../../../fixtures/editor-grammar.tsv").lines() {

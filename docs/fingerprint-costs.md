@@ -242,7 +242,7 @@ for rev in 2fdcb7a98d0ebcb9543d40709363d733ac7d6c8b HEAD; do
     mkdir "$d/$rev"
     git archive "$rev" Cargo.toml Cargo.lock crates tools | tar xf - -C "$d/$rev"
     (cd "$d/$rev"; unset CARGO_TARGET_DIR
-     cargo build --locked -j 2 --release -p dax-core
+     cargo build --locked -j 2 --release --manifest-path crates/dax-core/Cargo.toml
      rustc --edition=2024 -C opt-level=3 -C codegen-units=1 -C lto=thin \
        tools/bench/paired.rs --extern dax_core=target/release/libdax_core.rlib -o paired)
 done

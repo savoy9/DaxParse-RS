@@ -6,11 +6,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
-dax-core = { path = "../../crates/dax-core" }
+dax-core.workspace = true
 
 [dev-dependencies]
-dax-analysis = { path = "../../crates/dax-analysis" }
-dax-format = { path = "../../crates/dax-format" }
+dax-analysis.workspace = true
+dax-format.workspace = true
 
 # Only the shared allocation counter implements GlobalAlloc.
 [lints.rust]

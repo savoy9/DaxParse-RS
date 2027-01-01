@@ -7,13 +7,14 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 
 tar -xzf "$assets"/dax-core-*.crate
-crate=$(basename "$assets"/dax-core-*.crate .crate)
+asset=$(basename "$assets"/dax-core-*.crate .crate)
+crate="daxparse-core-${asset#dax-core-}"
 archive=$(basename "$assets"/daxparse-*.tar.gz .tar.gz)
 tar -xzf "$assets/$archive.tar.gz"
 cli="./$archive/daxparse"
 if [[ -f "$cli.exe" ]]; then cli="$cli.exe"; fi
 "$cli" --help >help.txt
-grep -Fx "daxparse ${crate#dax-core-}" help.txt
+grep -Fx "daxparse ${crate#daxparse-core-}" help.txt
 "$cli" check --quiet -e 'SUM(Sales[Amount])'
 "$cli" check --quiet -e 'T.INV.2T(VAR.P(T[X]), ROWS COLUMNS, DESC BLANKS FIRST)'
 status=0
@@ -30,7 +31,7 @@ name = "consumer"
 version = "0.0.0"
 edition = "2024"
 [dependencies]
-dax-core = { path = "$crate" }
+daxparse-core = { path = "$crate" }
 EOF
 cat >src/main.rs <<'EOF'
 fn main() {
