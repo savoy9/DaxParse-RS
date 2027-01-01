@@ -13,12 +13,12 @@ crate-type = ["cdylib"]
 arrow-array = "60.2"
 arrow-data = "60.2"
 arrow-pyarrow = "60.2"
-dax-core = { path = "../dax-core", features = ["_bindings"] }
-dax-analysis = { path = "../dax-analysis", features = ["_bindings"] }
+dax-core = { workspace = true, features = ["_bindings"] }
+dax-analysis = { workspace = true, features = ["_bindings"] }
 dax-arrow = { path = "../dax-arrow", features = ["_bindings"] }
 dax-diagnostics = { path = "../dax-diagnostics" }
-dax-editor = { path = "../dax-editor", features = ["_bindings"] }
-dax-format = { path = "../dax-format" }
+dax-editor = { workspace = true, features = ["_bindings"] }
+dax-format.workspace = true
 pyo3 = { version = "0.29", features = ["abi3-py39"] }
 
 [lints]

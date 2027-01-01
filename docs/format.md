@@ -3,7 +3,7 @@
 [Python and TypeScript examples](api.md#format-dax)
 use this same formatter in the wheel and WASM package.
 
-Use `dax-format` and `dax-core` from the [same Git tag](../README.md#install-v060). Both use `no_std` +
+Use `daxparse-format` and `daxparse-core` from the [same source](releases.md#rust-package-migration). Both use `no_std` +
 `alloc`. The formatter is a separate dependency, not a parser feature.
 
 ```rust
@@ -84,7 +84,7 @@ or non-comma anchors produce `FormatError::Validation`, never partial text.
 [Shared JSONL examples](../fixtures/format.jsonl) use `source_kind`, `source`,
 optional `allow_leading_equals`, the three optional fields above and optional
 `known_functions`. `expected` is the exact string or `null` for refusal.
-`cargo test --locked --release -p dax-format` also checks repeated formatting
+`cargo test --locked --release -p daxparse-format` also checks repeated formatting
 at widths 24 and 100 with both switches in every combination on the existing
 cases, stress, BMP and fingerprint JSONL sources.
 

@@ -1,12 +1,20 @@
 [package]
-name = "dax-format"
+name = "daxparse-format"
 version = "0.1.1"
+description = "Comment-preserving formatting for DAX documents"
+repository.workspace = true
+readme.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+publish = ["crates-io"]
+# The formatting tests replay the repository's full conformance corpora.
+exclude = ["/tests/format.rs"]
+
+[lib]
+name = "dax_format"
 
 [dependencies]
-dax-core = { path = "../dax-core" }
+dax-core.workspace = true
 
 [features]
 _bindings = []

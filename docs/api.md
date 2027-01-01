@@ -62,11 +62,11 @@ before relying on results from recovered input.
 From the repository root, generate the public reference:
 
 ```sh
-cargo doc --locked --no-deps -p dax-core -p dax-analysis -p dax-arrow -p dax-editor -p dax-format --open
+cargo doc --locked --no-deps -p daxparse-core -p daxparse-analysis -p dax-arrow -p daxparse-editor -p daxparse-format --open
 ```
 
-The [archive](releases.md#libraries) contains only `dax-core`. For the optional
-crates, use the [same Git tag](../README.md#install-v060) for all DaxParse dependencies.
+The [GitHub archive](releases.md#libraries) contains only the core. Use
+[one source](releases.md#rust-package-migration) for all DaxParse dependencies.
 
 | Entry point | Result and lifetime |
 |---|---|

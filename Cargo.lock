@@ -263,15 +263,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
-name = "dax-analysis"
-version = "0.1.1"
-dependencies = [
- "dax-core",
- "serde_json",
- "xxhash-rust",
-]
-
-[[package]]
 name = "dax-arrow"
 version = "0.1.1"
 dependencies = [
@@ -279,8 +270,8 @@ dependencies = [
  "arrow-buffer",
  "arrow-data",
  "arrow-schema",
- "dax-analysis",
- "dax-core",
+ "daxparse-analysis",
+ "daxparse-core",
  "serde_json",
 ]
 
@@ -288,36 +279,16 @@ dependencies = [
 name = "dax-bench"
 version = "0.1.1"
 dependencies = [
- "dax-analysis",
- "dax-core",
- "dax-format",
+ "daxparse-analysis",
+ "daxparse-core",
+ "daxparse-format",
 ]
-
-[[package]]
-name = "dax-core"
-version = "0.1.1"
 
 [[package]]
 name = "dax-diagnostics"
 version = "0.1.1"
 dependencies = [
- "dax-core",
-]
-
-[[package]]
-name = "dax-editor"
-version = "0.1.1"
-dependencies = [
- "dax-analysis",
- "dax-core",
-]
-
-[[package]]
-name = "dax-format"
-version = "0.1.1"
-dependencies = [
- "dax-core",
- "serde_json",
+ "daxparse-core",
 ]
 
 [[package]]
@@ -327,12 +298,12 @@ dependencies = [
  "arrow-array",
  "arrow-data",
  "arrow-pyarrow",
- "dax-analysis",
  "dax-arrow",
- "dax-core",
  "dax-diagnostics",
- "dax-editor",
- "dax-format",
+ "daxparse-analysis",
+ "daxparse-core",
+ "daxparse-editor",
+ "daxparse-format",
  "pyo3",
 ]
 
@@ -340,11 +311,11 @@ dependencies = [
 name = "dax-wasm"
 version = "0.1.1"
 dependencies = [
- "dax-analysis",
- "dax-core",
  "dax-diagnostics",
- "dax-editor",
- "dax-format",
+ "daxparse-analysis",
+ "daxparse-core",
+ "daxparse-editor",
+ "daxparse-format",
  "wasm-bindgen",
 ]
 
@@ -359,11 +330,11 @@ dependencies = [
  "arrow-schema",
  "arrow-select",
  "base64",
- "dax-analysis",
  "dax-arrow",
- "dax-core",
  "dax-diagnostics",
- "dax-editor",
+ "daxparse-analysis",
+ "daxparse-core",
+ "daxparse-editor",
  "globset",
  "ignore",
  "lexopt",
@@ -371,6 +342,35 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "daxparse-analysis"
+version = "0.1.1"
+dependencies = [
+ "daxparse-core",
+ "serde_json",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "daxparse-core"
+version = "0.1.1"
+
+[[package]]
+name = "daxparse-editor"
+version = "0.1.1"
+dependencies = [
+ "daxparse-analysis",
+ "daxparse-core",
+]
+
+[[package]]
+name = "daxparse-format"
+version = "0.1.1"
+dependencies = [
+ "daxparse-core",
+ "serde_json",
 ]
 
 [[package]]
@@ -540,7 +540,7 @@ dependencies = [
 name = "lex-parity"
 version = "0.1.1"
 dependencies = [
- "dax-core",
+ "daxparse-core",
 ]
 
 [[package]]

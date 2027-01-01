@@ -1,12 +1,15 @@
 [package]
 name = "dax-diagnostics"
 version = "0.1.1"
+description = "Internal diagnostic ranges and excerpts for DaxParse bindings and CLI"
+repository.workspace = true
+readme.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [dependencies]
-dax-core = { path = "../dax-core" }
+dax-core.workspace = true
 
 [lints]
 workspace = true

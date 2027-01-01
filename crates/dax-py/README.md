@@ -1,11 +1,39 @@
 # dax-parse
 
-Python 3.9+ bindings to `dax-core`. Download the matching `cp39-abi3` wheel
-from [GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases)
-for standard CPython on Linux x86-64 (glibc 2.28+), macOS 11+ (Apple silicon)
-or Windows x64.
-In a virtual environment, run the command for your platform, matching the
-version to your download (shown for v0.6.0):
+Parse, validate, analyze, format and rewrite Data Analysis Expressions (DAX)
+in Python, without a running Power BI instance. This library preserves comments
+and whitespace. It does not evaluate formulas or resolve names against a model.
+The core parsing engine was ported to Rust from the C# project
+[tenfingerseddy/dax-parser](https://github.com/tenfingerseddy/dax-parser).
+
+## Install
+
+Use standard CPython 3.9+ on Linux x86-64 (glibc 2.28+), macOS 11+ (Apple
+silicon) or Windows x64. The `cp39-abi3` wheels need no Rust compiler.
+There is no source distribution on PyPI, or wheel for musl, Intel Macs,
+PyPy or free-threaded Python.
+
+For a version **published on PyPI**, install `dax-parse` in a virtual
+environment with either pip or uv. Import it as `dax_parse`. Scalar
+operations need no PyArrow; choose the `arrow` extra for columns.
+
+```sh
+python -m pip install dax-parse
+# or
+uv pip install dax-parse
+```
+
+```sh
+python -m pip install "dax-parse[arrow]"
+# or
+uv pip install "dax-parse[arrow]"
+```
+
+**Before the first PyPI publication and for v0.6.0**, use
+[GitHub Releases](https://github.com/savoy9/DaxParse-RS/releases).
+[Verify the downloads](https://github.com/savoy9/DaxParse-RS/blob/main/docs/releases.md),
+then install one matching wheel with `uv pip install` or `python -m pip install`
+(shown for v0.6.0):
 
 ```sh
 # Linux
@@ -16,33 +44,23 @@ uv pip install ./dax_parse-0.6.0-cp39-abi3-macosx_11_0_arm64.whl
 uv pip install ./dax_parse-0.6.0-cp39-abi3-win_amd64.whl
 ```
 
-Check and [format DAX](../../docs/api.md#format-dax) locally without PyArrow:
+## Check and format a query
+
+Check and [format DAX](https://github.com/savoy9/DaxParse-RS/blob/main/docs/api.md#format-dax)
+locally without PyArrow:
 
 ```python
 import dax_parse as dax
 
 assert dax.validate("EVALUATE { T.INV.2T(0.5, 10) }", "Query")["valid"]
+assert not dax.validate("SUM(")["valid"]
 assert dax.format("sum(T[C])", known_functions=["SUM"]) == "SUM ( T[C] )"
 ```
 
-To build and test from `crates/dax-py` with Rust and `uv`, use a fresh
-output directory and environment. For example, on Linux:
+## Rewrite references and process Arrow columns
 
-```sh
-uv venv --python 3.13
-source .venv/bin/activate
-uvx --from maturin==1.12.6 maturin build --release --locked -i python --out ../../target/wheels
-uv pip install ../../target/wheels/dax_parse-*.whl 'pyarrow>=16' 'pytest>=8'
-python -m pytest -q tests
-python bench.py
-```
-
-The wheel uses CPython's stable ABI (`abi3-py39`); OS, architecture and libc
-must match the workers. Maturin sets `PYO3_BUILD_EXTENSION_MODULE` only for
-wheel builds. For `cargo test --workspace`, use a Python with development
-libraries, e.g. `PYO3_PYTHON=$(which python)` in the activated uv environment.
-Scalar functions do not require PyArrow. Install the `arrow` extra or a
-Spark-compatible PyArrow (16+) on every worker for batches.
+Install the `arrow` extra or a Spark-compatible PyArrow (16+) on every
+worker for batches. Match the wheel to each worker's OS, architecture and libc.
 
 ```python
 import dax_parse as dax
@@ -56,18 +74,18 @@ values = pa.array([source, None])
 assert dax.rename_references_arrow(values, "Measure", "Tax", "VAT")[0].as_py() == updated
 ```
 
-For [local analysis](../../docs/analysis.md), use
+For [local analysis](https://github.com/savoy9/DaxParse-RS/blob/main/docs/analysis.md), use
 `dax.Document(source).analysis()` or `dax.analyze_arrow(values, ["calls", "edges"])`.
 The analysis column reports null inputs via `status="null"` rather than
 nulling the parent struct; it has no scalar one-shot alias.
 
-For [workload grouping](../../docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
+For [workload grouping](https://github.com/savoy9/DaxParse-RS/blob/main/docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
 use `dax.Document(source).analysis().fingerprints(["l2"])` or
 `dax.analyze_arrow(values, ["l2"])` for the expressions above.
-The [runnable example](../../examples/fingerprints.py) includes local PySpark.
+The [runnable example](https://github.com/savoy9/DaxParse-RS/blob/main/examples/fingerprints.py) includes local PySpark.
 
 **New in v0.6.0:** request
-[`masked_text`](../../docs/analysis.md#masked-display-text-arrow-only) in
+[`masked_text`](https://github.com/savoy9/DaxParse-RS/blob/main/docs/analysis.md#masked-display-text-arrow-only) in
 `analyze_arrow` for display without literal values or comments.
 This is not anonymization: identifiers,
 diagnostics and other fields can still reveal sensitive data.
@@ -99,7 +117,7 @@ width; `string_view` produces `string`. Nested strings and list offsets are
 32-bit; split very large batches. Each DAX source must fit in 32-bit bytes.
 
 The scalar counterparts omit `_arrow`. `source_kind` defaults to `Expression`
-and accepts the [13 core names](../../docs/v1.0.1-spec.md), case-insensitively.
+and accepts the [13 core names](https://github.com/savoy9/DaxParse-RS/blob/main/docs/v1.0.1-spec.md), case-insensitively.
 `validate` returns `valid`, `error_count`, `warning_count` and `diagnostics`
 (code, severity, start, length). Warnings alone do not invalidate a row.
 `extract_references` returns syntax-only candidates with kind, decoded name,
@@ -191,3 +209,21 @@ def valid_dax(formulas: pa.Array) -> pa.Array:
 
 checked = df.withColumn("valid", valid_dax("formula"))
 ```
+
+## Build from a checkout
+
+To build and test from `crates/dax-py` with Rust and `uv`, use a fresh
+output directory and environment. For example, on Linux:
+
+```sh
+uv venv --python 3.13
+source .venv/bin/activate
+uvx --from maturin==1.12.6 maturin build --release --locked -i python --out ../../target/wheels
+uv pip install ../../target/wheels/dax_parse-*.whl 'pyarrow>=16' 'pytest>=8'
+python -m pytest -q tests
+python bench.py
+```
+
+Maturin sets `PYO3_BUILD_EXTENSION_MODULE` only for wheel builds.
+For `cargo test --workspace`, use a Python with development libraries,
+e.g. `PYO3_PYTHON=$(which python)` in the activated uv environment.
