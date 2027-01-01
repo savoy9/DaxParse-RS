@@ -1,7 +1,7 @@
 """DAX syntax operations for Python and Arrow string arrays."""
 
 from . import _native
-from .document import Document, apply_edits_in_span
+from .document import Document, _catalog, apply_edits_in_span
 from .syntax import DocumentError
 from ._native import (
     apply_edits,
@@ -106,14 +106,17 @@ def validate_arrow(array, source_kind="Expression"):
     return _map(array, _native.validate_arrow, source_kind)
 
 
-def analyze_arrow(array, fields, source_kind="Expression"):
+def analyze_arrow(array, fields, source_kind="Expression", *, catalog=None, home_table=None):
     """Return status, diagnostics and selected analysis fields per row.
 
+    With occurrences selected, catalog and home_table have the same
+    candidate-only meaning as in analysis.occurrences(), for all chunks.
     masked_text hides literals and comments for display, not identifiers or other fields.
     """
     if isinstance(fields, (str, bytes)):
         raise TypeError("expected a sequence of field names")
-    return _map(array, _native.analyze_arrow, source_kind, list(fields))
+    lookup = _catalog(catalog, home_table)
+    return _map(array, _native.analyze_arrow, source_kind, list(fields), lookup)
 
 
 def extract_references(source, source_kind="Expression"):

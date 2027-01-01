@@ -79,6 +79,12 @@ For [local analysis](https://github.com/savoy9/DaxParse-RS/blob/main/docs/analys
 The analysis column reports null inputs via `status="null"` rather than
 nulling the parent struct; it has no scalar one-shot alias.
 
+In source builds, pass `catalog=[("Sales", "Amount", "Column")]` to
+`analysis.occurrences()` or `analyze_arrow` with `occurrences` selected.
+The [field-list candidates](https://github.com/savoy9/DaxParse-RS/blob/main/docs/analysis.md#field-list-candidates-python-source-builds)
+compare names, not model bindings. Supply `home_table="Sales"` to include
+that table's columns for bare names.
+
 For [workload grouping](https://github.com/savoy9/DaxParse-RS/blob/main/docs/analysis.md#fingerprints-in-python-typescript-and-arrow),
 use `dax.Document(source).analysis().fingerprints(["l2"])` or
 `dax.analyze_arrow(values, ["l2"])` for the expressions above.

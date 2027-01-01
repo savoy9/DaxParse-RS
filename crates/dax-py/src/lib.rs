@@ -63,8 +63,14 @@ fn analyze_arrow(
     array: Column,
     source_kind: String,
     fields: Vec<String>,
+    catalog: Option<&report::Catalog>,
 ) -> PyResult<Column> {
-    let selection = Selection::new(fields).map_err(PyValueError::new_err)?;
+    let mut selection = Selection::new(fields).map_err(PyValueError::new_err)?;
+    if let Some(catalog) = catalog {
+        selection = selection
+            .with_catalog(catalog.0.clone())
+            .map_err(PyValueError::new_err)?;
+    }
     batch(
         py,
         array,
@@ -86,7 +92,7 @@ fn strip_comments(source: String) -> PyResult<String> {
 #[pymodule]
 mod _native {
     #[pymodule_export]
-    use super::report::Document;
+    use super::report::{Catalog, Document};
     #[pymodule_export]
     use super::report::{
         diagnostic_catalog, diagnostic_locations, extract_references, extract_references_arrow,
