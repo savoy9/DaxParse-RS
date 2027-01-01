@@ -1,5 +1,5 @@
 use super::{Cache, Occurrence};
-use dax_core::{NodeKind, ParseArena, ReferenceKind, SourceKind};
+use dax_core::{NodeKind, ParseArena, ReferenceKind, SourceKind, TextSpan};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Default)]
@@ -26,9 +26,14 @@ struct Members {
     has_column: bool,
 }
 
+struct Field {
+    table: String,
+    measure: bool,
+}
+
 pub struct Catalog {
     names: HashMap<String, Members>,
-    fields: Vec<(String, bool)>,
+    fields: Vec<Field>,
     home: Option<String>,
 }
 
@@ -36,7 +41,7 @@ pub struct CatalogRow<'a> {
     catalog: &'a Catalog,
     tables: HashSet<String>,
     measures: HashSet<String>,
-    visual: bool,
+    visual: Vec<TextSpan>,
 }
 
 impl Catalog {
@@ -55,7 +60,7 @@ impl Catalog {
             let measure = kind == "Measure";
             let table = table.to_lowercase();
             members.qualified.entry(table.clone()).or_default().add(i);
-            identities.push((table, measure));
+            identities.push(Field { table, measure });
             if measure {
                 members.measures.add(i);
             } else {
@@ -80,13 +85,26 @@ impl Catalog {
             catalog: self,
             tables: HashSet::new(),
             measures: HashSet::new(),
-            visual: kind == SourceKind::VisualCalculation,
+            visual: Vec::new(),
         };
+        if kind == SourceKind::VisualCalculation {
+            row.visual
+                .push(tree.nodes[tree.root().unwrap().index()].full_span);
+        }
         if kind == SourceKind::Query {
-            row.visual = tree
-                .nodes
-                .iter()
-                .any(|n| n.kind == NodeKind::VisualShapeClause);
+            // A shape can stand alone, belong to a TABLE or qualify just one EVALUATE.
+            for id in tree.descendant_nodes(tree.root().unwrap(), false) {
+                let node = tree.nodes[id.index()];
+                if node.kind == NodeKind::VisualShapeClause {
+                    let parent = tree.nodes[node.parent.unwrap().index()];
+                    row.visual
+                        .push(if parent.kind == NodeKind::EvaluateStatement {
+                            parent.full_span
+                        } else {
+                            node.full_span
+                        });
+                }
+            }
             for d in cache.declarations(tree, source) {
                 match d.kind {
                     NodeKind::TableDefinition => {
@@ -109,9 +127,13 @@ impl CatalogRow<'_> {
             return (None, None);
         }
         let table = usage.qualifier.as_deref().map(str::to_lowercase);
+        let next = self.visual.partition_point(|s| s.end() <= usage.span.start);
         if usage.target.is_some()
             || usage.ambiguous
-            || self.visual
+            || self
+                .visual
+                .get(next)
+                .is_some_and(|s| s.start <= usage.span.start)
             || table.as_ref().is_some_and(|t| self.tables.contains(t))
         {
             return (Some("blocked"), None);
@@ -136,8 +158,10 @@ impl CatalogRow<'_> {
         };
         match hit {
             Hit::Single(index) => {
-                let (table, measure) = &self.catalog.fields[index];
-                if self.tables.contains(table) || (*measure && self.measures.contains(&name)) {
+                let field = &self.catalog.fields[index];
+                if self.tables.contains(&field.table)
+                    || (field.measure && self.measures.contains(&name))
+                {
                     return (Some("blocked"), None);
                 }
                 let status = if usage.qualifier.is_some() {

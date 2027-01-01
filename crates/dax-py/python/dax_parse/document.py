@@ -31,6 +31,8 @@ def _catalog(catalog, home_table):
         if home_table is not None:
             raise _error("InvalidOptions", "home_table requires catalog")
         return None
+    if isinstance(catalog, (str, bytes, bytearray, memoryview)):
+        raise _error("InvalidInput", "expected a sequence of field tuples")
     return _native.Catalog(catalog, home_table)
 
 
@@ -247,6 +249,8 @@ class _Analysis:
         home_table enables bare column candidates. Only a single candidate
         has a catalog_index; it points into the supplied sequence.
         """
+        if (catalog is not None or home_table is not None) and self._revision != self._doc.revision:
+            raise DocumentError("StaleRevision")
         lookup = _catalog(catalog, home_table)
         return self._doc._handle.occurrences(self._revision, lookup)
 

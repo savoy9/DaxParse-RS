@@ -281,7 +281,7 @@ supplied sequence. Keep its original order when interpreting the results.
 | `qualified_candidate` | One entry with that table and member name, regardless of syntax kind. |
 | `bare_candidate` | One column on the home table and no measure of that name, or one measure anywhere and no column of that name anywhere. |
 | `conflict` | Competing entries, including duplicates, multiple measures for a bare name, or a bare measure competing with any listed column. No precedence is inferred from source kind. |
-| `blocked` | A member has a local target or ambiguous syntax, collides with a query table or applicable `DEFINE` member, or occurs in a visual calculation or a query with `VISUAL SHAPE`. This does not validate the declaration. |
+| `blocked` | A member has a local target or ambiguous syntax, collides with a query table or applicable `DEFINE` member, or occurs in a visual calculation, a `VISUAL SHAPE` clause or its enclosing `EVALUATE`. This does not validate the declaration. |
 | `no_candidate` | No eligible entry. A bare column needs a home table. A partial list can miss both matches and conflicts. |
 | `None` | Not a column or measure occurrence. |
 

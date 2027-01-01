@@ -75,7 +75,8 @@ def test_catalog_guards_are_not_binding_or_validation():
         ("DEFINE VAR T=1 EVALUATE {T,T[M]}", [None, "qualified_candidate"]),
         ("DEFINE MEASURE T[M]=7 EVALUATE {T[M],[M]}", ["blocked", "blocked"]),
         ("DEFINE MEASURE U[M]=7 EVALUATE {T[M]}", ["blocked"]),
-        ("EVALUATE {1} WITH VISUAL SHAPE AXIS 0 GROUP [M] TOTAL [Flag]", ["blocked", "blocked"]),
+        ("EVALUATE {T[M]} EVALUATE {1} WITH VISUAL SHAPE AXIS 0 GROUP [M] TOTAL [Flag]",
+         ["qualified_candidate", "blocked", "blocked"]),
         ('EVALUATE {SUMX(ROW("T[M]",1),T[M])}', [None, None, "qualified_candidate"]),
         ('EVALUATE {SUMX(ROW("M",1),[M])}', [None, None, "bare_candidate"]),
     ]:
@@ -96,13 +97,15 @@ def test_catalog_validation_and_revision():
     a = doc.analysis()
     for options in [
         dict(home_table="T"), dict(catalog=[], home_table=""),
+        dict(catalog=b""),
         dict(catalog=[("T", "", "Column")]), dict(catalog=[("T", "X", "Table")]),
     ]:
         with pytest.raises(ValueError):
             a.occurrences(**options)
     doc.update("T[X]")
-    with pytest.raises(dax.DocumentError, match="StaleRevision"):
-        a.occurrences(catalog=[("T", "X", "Column")])
+    for options in [dict(catalog=[("T", "X", "Column")]), dict(home_table="T")]:
+        with pytest.raises(dax.DocumentError, match="StaleRevision"):
+            a.occurrences(**options)
 
 
 def test_visibility():
